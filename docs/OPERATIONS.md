@@ -155,6 +155,60 @@ longest expected stream; above 90 seconds, also raise the unit's
 agent serving a model drains, new requests for that model get 404; run two
 agents per model for restarts without a gap.
 
+### Agent on macOS, without root
+
+A Mac that serves models to an edge needs no root and no service account:
+the agent runs as the logged-in user. With the `darwin-arm64` release
+binary:
+
+```sh
+./mellomting-darwin-arm64 install --prefix ~/.local
+echo "$AGENT_KEY" | mellomting init --user --edge https://edge.example.org \
+  --server http://127.0.0.1:11434
+mellomting install --launchd --config ~/.config/mellomting/config.yaml
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mellomting.plist
+```
+
+`--user` writes to the per-user directory, as for a proxy (see
+[Without root](#without-root)); an agent has no admin socket.
+
+`--server` defaults to vLLM's port. Local servers on a Mac usually listen
+elsewhere: Ollama on 11434, LM Studio on 1234, `llama-server` and
+`mlx_lm.server` on 8080. Any server that lists its models at `/v1/models`
+attaches.
+
+`install --launchd` writes `~/Library/LaunchAgents/mellomting.plist`,
+which starts the agent at login and restarts it if it exits. It allows
+`shutdown.grace_period` plus ten seconds for a drain before launchd kills
+the process. After replacing `agent.key` or editing the configuration,
+restart it:
+
+```sh
+launchctl kickstart -k gui/$(id -u)/mellomting
+```
+
+launchd reads the plist only when the job is loaded, so after rerunning
+`install --launchd` (a new binary path or grace period), reload it:
+
+```sh
+launchctl bootout gui/$(id -u)/mellomting
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mellomting.plist
+```
+
+To remove it, run `launchctl bootout gui/$(id -u)/mellomting` and delete
+the plist. The log, `~/Library/Logs/mellomting/mellomting.log`, is not
+rotated.
+
+The agent runs only while you are logged in and the Mac is awake. During
+sleep it is gone from the edge, which returns 404 for models only it
+serves, and it reattaches on wake. Keep the Mac awake with
+`caffeinate -s` (on AC power) or serve the same models from a second
+agent.
+
+Seatbelt applies as on any macOS daemon. A process started inside
+another sandbox cannot apply it: `best-effort` warns and runs
+unconfined, `required` refuses to start.
+
 ### Scaling to hundreds of sessions
 
 One agent connection carries any number of concurrent streams: each is an
@@ -223,6 +277,34 @@ Existing configuration and auth files are never rewritten. With an existing
 configuration, a missing default auth file is created only when the
 configuration explicitly names that exact default path. Custom auth paths
 remain operator-managed.
+
+On macOS, `bin/mellomting install --launchd --config PATH` installs the
+binary in `~/.local/bin` and a LaunchAgent for the current user instead;
+see [Agent on macOS, without root](#agent-on-macos-without-root).
+
+### Without root
+
+A proxy for your own use, on Linux or macOS, can run as you. `init --user`
+writes the configuration, users file and pepper to
+`$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`) and names an
+admin socket in `$XDG_STATE_HOME/mellomting` (default
+`~/.local/state/mellomting`), creating both at 0700:
+
+```sh
+mellomting install --prefix ~/.local
+mellomting init --user --server http://127.0.0.1:11434
+mellomting key create me --config ~/.config/mellomting/config.yaml
+mellomting serve --config ~/.config/mellomting/config.yaml
+```
+
+The directories are resolved once, by `init`, and recorded as absolute
+paths; every other command takes `--config`, as `serve` does under a service
+manager, so what the daemon loads never depends on its environment. Without
+`--user` or `--config`, `init` run as a user refuses rather than failing at
+`/etc`. If you enable accounting, set `accounting.path` under the state
+directory too: its default under `/var/log` needs root. On macOS, `install --launchd` runs the
+proxy at login just as it runs an agent; see
+[Agent on macOS, without root](#agent-on-macos-without-root).
 
 ### Debian package
 
@@ -386,7 +468,7 @@ the file does not redirect the running writer to a replacement.
 
 `mellomting top` shows what the daemon is doing and what is holding it back,
 through the admin socket: `/run/mellomting/admin.sock` by default, which the
-systemd unit's runtime directory holds.
+systemd unit's runtime directory holds, or the path `init --user` wrote.
 Run `mellomting top` with the daemon's `--config`. To try the view without a
 daemon, run `mellomting top --simulate`.
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -182,16 +183,27 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		return 1
 	}
 	restore(true)
-	configFlag := " --config " + abs
-	if abs == config.DefaultConfigPath {
+	fmt.Fprint(os.Stdout, attachNextSteps(abs, a.unitInstalled, os.Geteuid() == 0, runtime.GOOS))
+	return 0
+}
+
+// attachNextSteps is what init --edge prints once the files are written:
+// the systemd unit where root installed one, otherwise the serve command,
+// and on macOS the LaunchAgent that runs it at login, which install
+// --launchd only sets up for a user, never for root.
+func attachNextSteps(configPath string, unitInstalled, root bool, goos string) string {
+	if unitInstalled {
+		return fmt.Sprintf("initialized %s\nnext:\n  sudo systemctl enable --now %s\n", configPath, systemd.UnitName)
+	}
+	configFlag := " --config " + configPath
+	if configPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
-	if a.unitInstalled {
-		fmt.Fprintf(os.Stdout, "initialized %s\nnext:\n  sudo systemctl enable --now %s\n", abs, systemd.UnitName)
-	} else {
-		fmt.Fprintf(os.Stdout, "initialized %s\nnext:\n  mellomting serve%s\n", abs, configFlag)
+	s := fmt.Sprintf("initialized %s\nnext:\n  mellomting serve%s\n", configPath, configFlag)
+	if !root && goos == "darwin" {
+		s += fmt.Sprintf("or, to run it at login:\n  mellomting install --launchd --config %s\n", configPath)
 	}
-	return 0
+	return s
 }
 
 // setScaffoldAside moves the placeholder `install --systemd` writes out

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
 	"mellomting/internal/version"
 )
@@ -362,6 +363,129 @@ func TestSystemdNextSteps(t *testing.T) {
 			if !strings.Contains(got, want) {
 				t.Errorf("next steps missing %q:\n%s", want, got)
 			}
+		}
+	}
+}
+
+func TestInstallLaunchdUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--launchd"}, // no --config
+		{"--launchd", "--systemd", "--config", "/c"}, // both service managers
+		{"--config", "/c"},                           // --config without --launchd
+	} {
+		code, _, _ := captureOutput(t, func() int { return installCmd(args) })
+		if code != 2 {
+			t.Errorf("installCmd %q exit = %d, want 2", args, code)
+		}
+	}
+}
+
+func TestCheckLaunchdHost(t *testing.T) {
+	if err := checkLaunchdHost("darwin", 501); err != nil {
+		t.Errorf("darwin user: %v", err)
+	}
+	if err := checkLaunchdHost("linux", 501); err == nil {
+		t.Error("linux accepted")
+	}
+	if err := checkLaunchdHost("darwin", 0); err == nil {
+		t.Error("root accepted: a LaunchAgent belongs to a user")
+	}
+}
+
+// On a host that cannot take a LaunchAgent, nothing is installed.
+func TestInstallLaunchdFailClosedBeforeWrite(t *testing.T) {
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		t.Skip("host can take a LaunchAgent")
+	}
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	code, _, _ := captureOutput(t, func() int {
+		return installCmd([]string{"--launchd", "--config", "/c/config.yaml", "--prefix", prefix})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "bin", version.Name)); !os.IsNotExist(err) {
+		t.Fatalf("binary written before the preflight failed: %v", err)
+	}
+}
+
+// A configuration that would not load is refused before anything is
+// written, so launchd is never left restarting a daemon that cannot start.
+func TestInstallLaunchdRefusesBadConfig(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		t.Skip("needs a macOS user")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := filepath.Join(home, "config.yaml")
+	writeFile(t, cfg, "version: 1\nbogus: true\n")
+	code, _, errOut := captureOutput(t, func() int {
+		return installCmd([]string{"--launchd", "--config", cfg})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1; stderr %q", code, errOut)
+	}
+	for _, p := range []string{filepath.Join(home, ".local", "bin", version.Name), launchd.PlistPath(home)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s written: %v", p, err)
+		}
+	}
+}
+
+func TestInstallLaunchd(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		t.Skip("needs a macOS user")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := filepath.Join(home, "config.yaml")
+	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/agent.key\n  servers: [\"http://127.0.0.1:11434\"]\nshutdown:\n  grace_period: 60s\n")
+	code, out, errOut := captureOutput(t, func() int {
+		return installCmd([]string{"--launchd", "--config", cfg})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d; stderr %q", code, errOut)
+	}
+	bin := filepath.Join(home, ".local", "bin", version.Name)
+	if _, err := os.Stat(bin); err != nil {
+		t.Fatalf("binary not under ~/.local: %v", err)
+	}
+	plist, err := os.ReadFile(launchd.PlistPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"<string>" + bin + "</string>", "<string>" + cfg + "</string>", "<integer>70</integer>"} {
+		if !strings.Contains(string(plist), want) {
+			t.Errorf("plist lacks %q:\n%s", want, plist)
+		}
+	}
+	if !strings.Contains(out, "launchctl bootstrap gui/") || strings.Contains(out, "sudo") {
+		t.Errorf("next steps:\n%s", out)
+	}
+}
+
+// A relative prefix is refused before anything is copied.
+func TestInstallLaunchdRelativePrefix(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
+		t.Skip("needs a macOS user")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	chdirIn(t, home)
+	cfg := filepath.Join(home, "config.yaml")
+	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/agent.key\n  servers: [\"http://127.0.0.1:11434\"]\n")
+	for _, prefix := range []string{"", "~/.local"} {
+		code, _, _ := captureOutput(t, func() int {
+			return installCmd([]string{"--launchd", "--config", cfg, "--prefix", prefix})
+		})
+		if code != 2 {
+			t.Errorf("--prefix %q: exit = %d, want 2", prefix, code)
+		}
+	}
+	entries, _ := os.ReadDir(home)
+	for _, e := range entries {
+		if e.Name() != "config.yaml" {
+			t.Errorf("left behind: %s", e.Name())
 		}
 	}
 }

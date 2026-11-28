@@ -2,14 +2,18 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"mellomting/internal/securefile"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"mellomting/internal/config"
+	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
 	"mellomting/internal/version"
 )
@@ -35,15 +39,35 @@ var errAlreadyInstalled = errors.New("already installed")
 // Exit codes: 0 ok (including the already-installed no-op), 1 install
 // failure, 2 usage error.
 func installCmd(args []string) int {
-	flags := commandFlags("install", "Install this binary. With --systemd, also prepare the service and configuration.\nExisting configuration and auth files are preserved; the service is not started.")
-	prefix := flags.String("prefix", defaultInstallPrefix, "install the binary in `DIR`/bin")
+	flags := commandFlags("install", "Install this binary. With --systemd, also prepare the service and configuration.\n"+
+		"With --launchd, also install a LaunchAgent that runs serve --config PATH at login.\n"+
+		"Existing configuration and auth files are preserved; the service is not started.")
+	prefix := flags.String("prefix", defaultInstallPrefix, "install the binary in `DIR`/bin (with --launchd, default ~/.local)")
 	systemdInstall := flags.Bool("systemd", false, "install as a systemd service (Linux, root)")
+	launchdInstall := flags.Bool("launchd", false, "install as a LaunchAgent of the current user (macOS, not root)")
+	configPath := flags.String("config", "", "with --launchd: the configuration `PATH` the agent serves")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return flagExitCode(err)
 	}
 	if flags.NArg() != 0 {
 		fmt.Fprintf(os.Stderr, "mellomting: install: unexpected arguments %q\n", flags.Args())
 		return 2
+	}
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch {
+	case *launchdInstall && *systemdInstall:
+		fmt.Fprintln(os.Stderr, "mellomting: install: --launchd and --systemd exclude each other")
+		return 2
+	case *launchdInstall && *configPath == "":
+		fmt.Fprintln(os.Stderr, "mellomting: install: --launchd needs --config")
+		return 2
+	case !*launchdInstall && set["config"]:
+		fmt.Fprintln(os.Stderr, "mellomting: install: --config needs --launchd")
+		return 2
+	}
+	if *launchdInstall {
+		return installLaunchd(*prefix, set["prefix"], *configPath)
 	}
 	if *prefix == "" {
 		fmt.Fprintln(os.Stderr, "mellomting: install: --prefix must not be empty")
@@ -80,6 +104,94 @@ func installCmd(args []string) int {
 		printSystemdNextSteps(dest, report)
 	}
 	return 0
+}
+
+// installLaunchd runs `install --launchd`: the binary under the user's
+// prefix and a LaunchAgent serving configPath. Everything that can be
+// checked is checked before anything is written.
+func installLaunchd(prefix string, prefixSet bool, configPath string) int {
+	if err := checkLaunchdHost(runtime.GOOS, os.Geteuid()); err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
+		return 1
+	}
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		fmt.Fprintln(os.Stderr, "mellomting: install --launchd: HOME is not set to an absolute path")
+		return 1
+	}
+	if !prefixSet {
+		prefix = filepath.Join(home, ".local")
+	}
+	// Render refuses a relative binary path, but only after the copy;
+	// a shell that left ~ unexpanded in --prefix=~/.local would leave a
+	// stray binary in the working directory.
+	if !filepath.IsAbs(prefix) {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: --prefix %q must be an absolute path\n", prefix)
+		return 2
+	}
+	abs, err := filepath.Abs(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: --config: %v\n", err)
+		return 2
+	}
+	// launchd would restart a daemon that cannot start every ten seconds;
+	// refuse the configuration here instead.
+	cfg, err := config.Load(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
+		return 1
+	}
+	src, err := currentExecutable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install: %v\n", err)
+		return 1
+	}
+	dest, code := performInstall(src, prefix)
+	if code != 0 {
+		return code
+	}
+	agent := launchd.Agent{
+		BinaryPath:  dest,
+		ConfigPath:  abs,
+		LogPath:     launchd.LogPath(home),
+		GracePeriod: cfg.Shutdown.GracePeriod.Duration(),
+	}
+	plist := launchd.PlistPath(home)
+	if err := launchd.Install(agent, plist); err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
+		return 1
+	}
+	fmt.Fprint(os.Stdout, launchdNextSteps(plist, agent.LogPath))
+	return 0
+}
+
+// checkLaunchdHost refuses hosts a per-user LaunchAgent does not fit:
+// anything but macOS, and root, whose jobs are LaunchDaemons with a
+// service account this command does not create.
+func checkLaunchdHost(goos string, euid int) error {
+	if goos != "darwin" {
+		return errors.New("LaunchAgents exist only on macOS; on Linux use --systemd")
+	}
+	if euid == 0 {
+		return errors.New("a LaunchAgent belongs to a user; run this as the user who will run the agent, without sudo")
+	}
+	return nil
+}
+
+// launchdNextSteps is the text after a LaunchAgent install: load it,
+// restart it after a change, read its log. launchd reads a plist only
+// when the job is bootstrapped, so a reinstall over a loaded job needs a
+// bootout first; kickstart restarts the process with the plist it has.
+func launchdNextSteps(plist, logPath string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "LaunchAgent written to %s\n\nNext:\n", plist)
+	fmt.Fprintf(&b, "  launchctl bootstrap gui/$(id -u) %s\n", plist)
+	fmt.Fprintf(&b, "or, if it is already loaded, to pick up this plist:\n")
+	fmt.Fprintf(&b, "  launchctl bootout gui/$(id -u)/%s && launchctl bootstrap gui/$(id -u) %s\n", launchd.Label, plist)
+	fmt.Fprintf(&b, "After changing the configuration or key:\n")
+	fmt.Fprintf(&b, "  launchctl kickstart -k gui/$(id -u)/%s\n", launchd.Label)
+	fmt.Fprintf(&b, "Log:\n  tail -f %s\n", logPath)
+	return b.String()
 }
 
 // performInstall installs the binary at src into <prefix>/bin/ and

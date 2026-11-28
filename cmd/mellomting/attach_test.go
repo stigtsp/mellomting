@@ -326,3 +326,42 @@ func TestInitEdgeNoHome(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q; want 2 naming HOME", code, errOut)
 	}
 }
+
+func TestAttachNextSteps(t *testing.T) {
+	const user = "/Users/a/.config/mellomting/config.yaml"
+	for _, tc := range []struct {
+		name          string
+		path          string
+		unit, root    bool
+		goos          string
+		want, without []string
+	}{
+		{"per-user macOS", user, false, false, "darwin",
+			[]string{"mellomting serve --config " + user, "mellomting install --launchd --config " + user},
+			[]string{"sudo", "systemctl"}},
+		{"per-user linux", user, false, false, "linux",
+			[]string{"mellomting serve --config " + user},
+			[]string{"sudo", "systemctl", "launchd"}},
+		{"root with unit", config.DefaultConfigPath, true, true, "linux",
+			[]string{"sudo systemctl enable --now mellomting"}, []string{"launchd"}},
+		// install --launchd refuses root and needs --config.
+		{"root on macOS", config.DefaultConfigPath, false, true, "darwin",
+			[]string{"mellomting serve\n"}, []string{"launchd"}},
+		{"user with --config on macOS", "/u/agent.yaml", false, false, "darwin",
+			[]string{"install --launchd --config /u/agent.yaml"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := attachNextSteps(tc.path, tc.unit, tc.root, tc.goos)
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("missing %q in:\n%s", w, got)
+				}
+			}
+			for _, w := range tc.without {
+				if strings.Contains(got, w) {
+					t.Errorf("unexpected %q in:\n%s", w, got)
+				}
+			}
+		})
+	}
+}

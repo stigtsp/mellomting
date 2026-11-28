@@ -87,7 +87,8 @@ docs/PLAN.md       design spec (working document)
 Internal packages (create files as phases land, in PLAN §78):
 `accounting`, `apierr`, `auth`, `backend`, `config`, `discovery`,
 `httpapi`, `landlock`, `limiter`, `logging`, `proxy`,
-`routing`, `sandbox`, `seatbelt`, `securefile`, `systemd`, `testsupport`,
+`launchd`, `routing`, `sandbox`, `seatbelt`, `securefile`, `systemd`,
+`testsupport`,
 `tlsconfig`, `version`.
 
 ## Build, test, quality gates
@@ -254,7 +255,9 @@ dynamic routing table, and detaches on disconnect, keepalive failure or
 key change. The other end is `serve` with an `attach` section (written
 by `init --edge`) and nothing else to serve: it relays the edge's
 allow-listed routes to its local servers and recovers from backend,
-edge and network failures by itself. Attached backends are marked
+edge and network failures by itself. Neither side needs root: `init
+--user` writes to the XDG config and state directories, and on macOS `install
+--launchd` (`internal/launchd`) runs `serve` as a LaunchAgent. Attached backends are marked
 untrusted: the proxy bounds their usage claims and response headers. `mellomting
 top` lists attachments from the admin socket.
 
