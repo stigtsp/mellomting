@@ -20,6 +20,7 @@ import (
 	"mellomting/internal/discovery"
 	"mellomting/internal/landlock"
 	"mellomting/internal/sandbox"
+	"mellomting/internal/securefile"
 )
 
 func withInitSandbox(t *testing.T, report sandbox.Report) {
@@ -971,8 +972,8 @@ func requireDirEmpty(t *testing.T, dir string) {
 }
 
 func TestCommitInitArtifacts(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("init commit is Linux-only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("init commit needs Linux or macOS")
 	}
 	models := map[string][]string{"m": {"local"}}
 	oneServer := []string{"http://127.0.0.1:8000"}
@@ -1398,8 +1399,8 @@ func TestCommitInitArtifacts(t *testing.T) {
 // catches it.
 func requireInitCommit(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("init commit is Linux-only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("init commit needs Linux or macOS")
 	}
 }
 
@@ -1530,8 +1531,8 @@ func TestInitEndToEnd(t *testing.T) {
 // as root:mellomting, and checks every published file carries that
 // group at 0640 so the service account can read what init wrote.
 func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("init commit is Linux-only")
+	if !securefile.AdoptsServiceGroup {
+		t.Skip("no service group adoption on this platform")
 	}
 	u, err := user.Current()
 	if err != nil {
@@ -1586,6 +1587,7 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 	// A caller outside the directory's group cannot chown into it. As
 	// with key create, the files then stay 0600 in the caller's own
 	// group rather than failing the init.
+	wantGid := os.Getegid()
 	t.Run("chown not permitted keeps 0600 in the caller's group", func(t *testing.T) {
 		dir := serviceDir(t)
 		args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
@@ -1599,8 +1601,8 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 			if err := unix.Stat(p, &st); err != nil {
 				t.Fatalf("stat %s: %v", p, err)
 			}
-			if int(st.Gid) != os.Getegid() {
-				t.Errorf("%s gid = %d, want the caller's own group %d", p, st.Gid, os.Getegid())
+			if int(st.Gid) != wantGid {
+				t.Errorf("%s gid = %d, want %d", p, st.Gid, wantGid)
 			}
 			if st.Mode&0o777 != 0o600 {
 				t.Errorf("%s mode = %o, want 600", p, st.Mode&0o777)
@@ -1623,5 +1625,51 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 			}
 			requireDirEmpty(t, dir)
 		})
+	}
+}
+
+// On darwin a foreign directory group is inherited, not chosen (see
+// securefile.AdoptsServiceGroup), so init keeps its files 0600 even when the caller
+// could chown into that group and never tries.
+func TestCommitInitArtifactsKeepsFilesPrivateOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin only")
+	}
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gids, err := u.GroupIds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := -1
+	for _, g := range gids {
+		if gid, err := strconv.Atoi(g); err == nil && gid != os.Getegid() {
+			other = gid
+			break
+		}
+	}
+	if other < 0 {
+		t.Skip("test user has no supplementary group to chgrp the directory to")
+	}
+	dir := newCommitDir(t)
+	if err := os.Chown(dir, -1, other); err != nil {
+		t.Fatal(err)
+	}
+	args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
+	arts := commitTestArtifacts(t, args, map[string][]string{"m": {"local"}})
+	ops := &scriptedCommitOps{inner: defaultCommitOps(), fail: map[string]error{"fchownFile": fmt.Errorf("fchownFile must not be called")}}
+	if err := commitInitArtifacts(args, arts, ops); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{args.ConfigPath, args.UsersPath, args.PepperPath} {
+		var st unix.Stat_t
+		if err := unix.Stat(p, &st); err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if st.Mode&0o777 != 0o600 {
+			t.Errorf("%s mode = %o, want 600", p, st.Mode&0o777)
+		}
 	}
 }

@@ -65,7 +65,7 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 		return 1
 	}
 	if !a.dryRun && !initCommitSupported {
-		fmt.Fprintln(os.Stderr, "mellomting: init: creating files requires Linux; use --dry-run to preview the configuration")
+		fmt.Fprintln(os.Stderr, "mellomting: init: creating files requires Linux or macOS; use --dry-run to preview the configuration")
 		return 1
 	}
 	return runInitAttach(a, os.Stdin)

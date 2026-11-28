@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package main
 
@@ -96,7 +96,7 @@ func (productionCommitOps) writeAll(fd int, name string, data []byte) error {
 }
 
 func (productionCommitOps) fsyncFile(fd int, name string) error {
-	if err := unix.Fsync(fd); err != nil {
+	if err := durableSync(fd); err != nil {
 		return fmt.Errorf("fsync %s: %w", name, err)
 	}
 	return nil
@@ -138,7 +138,7 @@ func (productionCommitOps) unlinkInDir(fd int, name string) error {
 }
 
 func (productionCommitOps) fsyncDir(fd int) error {
-	if err := unix.Fsync(fd); err != nil {
+	if err := durableSync(fd); err != nil {
 		return fmt.Errorf("fsync directory: %w", err)
 	}
 	return nil

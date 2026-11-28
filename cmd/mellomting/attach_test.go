@@ -194,8 +194,8 @@ func TestInitEdgeFlagConflicts(t *testing.T) {
 // The attach set goes through the same transaction as init's own: the
 // configuration last, and nothing left behind when a step fails.
 func TestCommitAttachFiles(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("init commit is Linux-only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("init commit needs Linux or macOS")
 	}
 	set := func(dir string) []commitFile {
 		return []commitFile{

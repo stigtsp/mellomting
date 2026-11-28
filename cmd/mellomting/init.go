@@ -110,7 +110,7 @@ func initCmd(args []string) int {
 		"proxy instead; the agent key is read from standard input and checked\n"+
 		"with the proxy first:\n\n"+
 		"  echo \"$AGENT_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
-		"Requires Linux; use --dry-run on other platforms. Existing files are preserved.")
+		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
 	var dryRun, insecureEdge bool
@@ -159,7 +159,7 @@ func initCmd(args []string) int {
 		return 1
 	}
 	if !parsed.DryRun && !initCommitSupported {
-		fmt.Fprintln(os.Stderr, "mellomting: init: creating files requires Linux; use --dry-run to preview the configuration")
+		fmt.Fprintln(os.Stderr, "mellomting: init: creating files requires Linux or macOS; use --dry-run to preview the configuration")
 		return 1
 	}
 	return runInit(parsed)
@@ -679,7 +679,7 @@ type commitFileIdentity struct {
 }
 
 // commitOps is the filesystem seam for the D4 init transaction. The
-// production implementation is Linux-specific and directory-FD-relative.
+// production implementation (Linux and darwin) is directory-FD-relative.
 type commitOps interface {
 	openParent(path string) (fd int, id commitFileIdentity, err error)
 	fstatParent(fd int) (commitFileIdentity, error)

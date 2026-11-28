@@ -148,8 +148,8 @@ func TestReplacePreservingOwnerKeepsGroupReadable(t *testing.T) {
 // A directory in a group other than the caller's own was provisioned
 // for a service account; one in the caller's group was not.
 func TestServiceGroup(t *testing.T) {
-	if gid, ok := ServiceGroup(1234, 1000); !ok || gid != 1234 {
-		t.Fatalf("ServiceGroup(1234, 1000) = %d, %v; want 1234, true", gid, ok)
+	if gid, ok := ServiceGroup(1234, 1000); ok != AdoptsServiceGroup || (ok && gid != 1234) {
+		t.Fatalf("ServiceGroup(1234, 1000) = %d, %v; want 1234, %v", gid, ok, AdoptsServiceGroup)
 	}
 	if _, ok := ServiceGroup(1000, 1000); ok {
 		t.Fatal("a directory in the caller's own group was taken for a service directory")
@@ -163,6 +163,9 @@ func TestServiceGroup(t *testing.T) {
 // arranged for it, and the unit failed to start. A new file adopts the
 // directory's group and becomes group-readable.
 func TestReplacePreservingOwnerAdoptsDirGroupForNewFile(t *testing.T) {
+	if !AdoptsServiceGroup {
+		t.Skip("no service group adoption on this platform")
+	}
 	gid, ok := otherGroup(t)
 	if !ok {
 		t.Skip("no supplementary group to stand in for a service group")
@@ -233,4 +236,35 @@ func otherGroup(t *testing.T) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// On darwin a directory's foreign group is inherited, not chosen (see
+// AdoptsServiceGroup), so a new file stays 0600 even where the caller
+// could chown into that group.
+func TestReplacePreservingOwnerKeepsPrivateOnDarwin(t *testing.T) {
+	if AdoptsServiceGroup {
+		t.Skip("darwin only")
+	}
+	gid, ok := otherGroup(t)
+	if !ok {
+		t.Skip("no supplementary group to stand in for an inherited group")
+	}
+	dir := t.TempDir()
+	if err := os.Chown(dir, -1, gid); err != nil {
+		t.Skipf("cannot set the directory group to %d: %v", gid, err)
+	}
+	path := filepath.Join(dir, "users.yaml")
+	if err := ReplacePreservingOwner(path, 0o600, 0o640, func(w io.Writer) error {
+		_, err := w.Write([]byte("version: 1\n"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %#o, want 0600", st.Mode().Perm())
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
 
@@ -60,11 +61,19 @@ func ReplacePreservingOwner(path string, mode, clamp os.FileMode, write func(io.
 // group at the narrower mode, as ReplacePreservingOwner does. init
 // applies the same rule to the files it publishes.
 func ServiceGroup(dirGid, egid int) (gid int, ok bool) {
-	if dirGid == egid {
+	if !AdoptsServiceGroup || dirGid == egid {
 		return 0, false
 	}
 	return dirGid, true
 }
+
+// AdoptsServiceGroup is false on darwin, where a foreign directory group
+// signals nothing: a new directory takes its parent's group (BSD
+// semantics), so one under /usr/local or /opt/homebrew inherits admin,
+// which every administrator belongs to, and adopting it would leave key
+// hashes and agent.key 0640 for all of them. No macOS install path sets
+// up a service group.
+const AdoptsServiceGroup = runtime.GOOS != "darwin"
 
 // dirGroup applies ServiceGroup to the directory at dir.
 func dirGroup(dir string) (int, bool) {

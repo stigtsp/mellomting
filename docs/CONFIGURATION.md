@@ -4,7 +4,7 @@ Start with `mellomting init --server http://127.0.0.1:8000 --config ./config.yam
 It discovers models once; changes at the inference server do not automatically
 change the proxy's public models. Edit the generated file to update them.
 Use `--dry-run` to print the configuration without creating files. Creating
-files with `init` currently requires Linux.
+files with `init` requires Linux or macOS.
 
 Examples here assume an installed binary. For a local build, use
 `bin/mellomting`. YAML examples are additions or edits to the generated file.
