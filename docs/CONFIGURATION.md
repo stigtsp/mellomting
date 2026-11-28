@@ -123,7 +123,7 @@ servers:
 
 See [Operations](OPERATIONS.md) for how relays are logged.
 
-With `server.admin_socket` set, the daemon reads each server's own load
+While the admin socket is open, the daemon reads each server's own load
 report for `mellomting top`. A server that serves only decision models is
 not read, since decision servers publish no report; `metrics: true` reads it
 anyway. To stop reading any other server:
@@ -172,16 +172,19 @@ server:
 Both files are required. TLS requires version 1.2 or newer. Restart after
 replacing a certificate. TLS cannot be configured on a Unix listener.
 
-To enable `mellomting top`, configure an admin socket:
+`mellomting top` reads the admin socket, `/run/mellomting/admin.sock` unless
+configured otherwise:
 
 ```yaml
 server:
-  admin_socket: /run/mellomting/admin.sock
+  admin_socket: /home/me/.local/state/mellomting/admin.sock   # or: disabled
 ```
 
 Use an absolute path different from the client listener. The socket has mode
-`0600`; restart after adding it. See
-[Operations](OPERATIONS.md).
+`0600`. `/run/mellomting` exists only under the systemd unit; where it is
+missing the daemon logs a warning and runs without the socket. Any other
+failure to bind stops startup, so a second daemon on the same host needs a
+path of its own. See [Operations](OPERATIONS.md).
 
 ## Accounting and limits
 

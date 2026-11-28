@@ -144,11 +144,19 @@ models:
 	}
 }
 
-// A daemon with no admin socket publishes no view, and top says so
-// rather than failing obscurely.
+// A daemon whose admin socket is disabled publishes no view, and top
+// says so rather than failing obscurely.
 func TestTopWithoutAdminSocket(t *testing.T) {
 	bin, dir := keyCLIFixture(t)
 	cfg := filepath.Join(dir, "config.yaml")
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "server:\n") {
+		t.Fatalf("fixture has no server section:\n%s", data)
+	}
+	writeFile(t, cfg, strings.Replace(string(data), "server:\n", "server:\n  admin_socket: disabled\n", 1))
 	code, _, stderr := runCLI(t, bin, dir, "top", "--once", "--config", cfg)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1", code)

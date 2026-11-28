@@ -29,6 +29,7 @@ import (
 	"mellomting/internal/config"
 	"mellomting/internal/httpapi"
 	"mellomting/internal/landlock"
+	"mellomting/internal/logging"
 	"mellomting/internal/sandbox"
 	"mellomting/internal/seatbelt"
 )
@@ -3052,5 +3053,48 @@ func TestSandboxPolicyGrantsResolverOnlyForHostnames(t *testing.T) {
 	}
 	if !pol.Resolve {
 		t.Fatal("Resolve unset with a backend named by hostname")
+	}
+}
+
+// The default admin socket lives where the systemd unit makes a
+// directory; without it the daemon starts without the socket, and says so.
+func TestOpenAdminSocketDefaultUnavailable(t *testing.T) {
+	if _, err := os.Stat(filepath.Dir(config.DefaultAdminSocket)); err == nil {
+		t.Skip("this host has the default runtime directory")
+	}
+	cfg := &config.Config{Server: config.Server{AdminSocket: config.DefaultAdminSocket}}
+	var buf strings.Builder
+	log, _ := logging.New(&buf, "info", "json")
+	ln, err := openAdminSocket(cfg, log)
+	if err != nil || ln != nil {
+		t.Fatalf("openAdminSocket = %v, %v; want no listener and no error", ln, err)
+	}
+	if got := cfg.Server.AdminSocketPath(); got != "" {
+		t.Errorf("AdminSocketPath = %q after failing to bind the default, want disabled", got)
+	}
+	if !strings.Contains(buf.String(), "default admin socket unavailable") {
+		t.Errorf("no warning logged: %s", buf.String())
+	}
+}
+
+// A socket the operator named must open; failing that, startup stops.
+func TestOpenAdminSocketExplicitFails(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "missing", "admin.sock")
+	cfg := &config.Config{Server: config.Server{AdminSocket: p}}
+	log, _ := logging.New(io.Discard, "info", "json")
+	if ln, err := openAdminSocket(cfg, log); err == nil {
+		_ = ln.Close()
+		t.Fatal("unbindable configured socket accepted")
+	}
+	if cfg.Server.AdminSocketPath() != p {
+		t.Error("configured socket rewritten")
+	}
+}
+
+func TestOpenAdminSocketDisabled(t *testing.T) {
+	cfg := &config.Config{Server: config.Server{AdminSocket: config.AdminSocketDisabled}}
+	log, _ := logging.New(io.Discard, "info", "json")
+	if ln, err := openAdminSocket(cfg, log); ln != nil || err != nil {
+		t.Fatalf("openAdminSocket = %v, %v", ln, err)
 	}
 }

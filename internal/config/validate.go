@@ -120,6 +120,11 @@ func applyDefaults(c *Config) {
 	c.Auth.PepperFile = cmp.Or(c.Auth.PepperFile, DefaultPepperFile)
 
 	s := &c.Server
+	// Only a proxy has an admin socket; a daemon that attaches serves
+	// nothing, the socket included.
+	if c.ServesClients() && s.AdminSocket == "" {
+		s.AdminSocket = DefaultAdminSocket
+	}
 	s.MaxHeaderBytes = cmp.Or(s.MaxHeaderBytes, defaultMaxHeaderBytes)
 	s.MaxBodyBytes = cmp.Or(s.MaxBodyBytes, defaultMaxBodyBytes)
 	s.MaxResponseBytes = cmp.Or(s.MaxResponseBytes, defaultMaxResponseBytes)
@@ -315,8 +320,8 @@ func validateServer(s *Server) []string {
 		}
 	}
 
-	if s.AdminSocket != "" && !filepath.IsAbs(s.AdminSocket) {
-		errs = append(errs, fmt.Sprintf("server.admin_socket: %q must be an absolute path", s.AdminSocket))
+	if s.AdminSocket != "" && s.AdminSocket != AdminSocketDisabled && !filepath.IsAbs(s.AdminSocket) {
+		errs = append(errs, fmt.Sprintf("server.admin_socket: %q must be an absolute path or %q", s.AdminSocket, AdminSocketDisabled))
 	}
 	if s.AdminSocket != "" && s.AdminSocket == s.Listen.Address {
 		errs = append(errs, "server.admin_socket: must differ from server.listen.address")

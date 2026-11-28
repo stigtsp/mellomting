@@ -384,15 +384,10 @@ the file does not redirect the running writer to a replacement.
 
 ## Watching the daemon
 
-`mellomting top` shows what the daemon is doing and what is holding it back.
-Configure an admin socket:
-
-```yaml
-server:
-  admin_socket: /run/mellomting/admin.sock
-```
-
-Restart the daemon, then run `mellomting top`. To try the view without a
+`mellomting top` shows what the daemon is doing and what is holding it back,
+through the admin socket: `/run/mellomting/admin.sock` by default, which the
+systemd unit's runtime directory holds.
+Run `mellomting top` with the daemon's `--config`. To try the view without a
 daemon, run `mellomting top --simulate`.
 
 It opens on **Overview**: throughput graphs for the last five minutes, an
@@ -428,7 +423,9 @@ daemon older than this `top` gets the old request table.
 
 The socket has mode `0600`, restricting access to the service account and
 root. It exposes client addresses, user agents, and token usage. Nothing is
-tracked when no admin socket is configured.
+tracked when the socket is off: `server.admin_socket: disabled`, or the
+default without its directory (the daemon logs `default admin socket
+unavailable`).
 
 ## Troubleshooting
 
@@ -443,6 +440,7 @@ tracked when no admin socket is configured.
   an appropriate service group. The setup commands create these modes for you.
 - Key changes not taking effect: check the daemon logs for a reload error
   and confirm the key command uses the same configuration as the daemon.
-- `mellomting top` cannot reach the daemon: check that `server.admin_socket` is
-  set in the same configuration the daemon was started with, and that the
-  daemon has been restarted since it was added.
+- `mellomting top` cannot reach the daemon: check that it reads the same
+  configuration the daemon was started with, and the daemon log for `default
+  admin socket unavailable`; outside the systemd unit, set
+  `server.admin_socket` to a path in a directory you own.

@@ -1958,8 +1958,13 @@ model, tokens so far, bytes in and out, client address and user agent.
 The daemon publishes it as JSON over `server.admin_socket`, a Unix socket
 created `0600` and bound before the sandbox is applied. It is separate from
 the ingress because it exposes every caller's address, user agent and token
-use, which the proxy's own clients must not be able to read. Unconfigured,
-no in-flight tracking happens at all.
+use, which the proxy's own clients must not be able to read. Unset, it is
+`/run/mellomting/admin.sock`, in the runtime directory the systemd unit
+creates; where that directory does not exist the daemon logs a warning and
+runs without it, while any other failure to bind it, or to bind a socket the
+operator named, stops startup.
+`disabled` turns it off. Without the socket, no in-flight tracking happens
+at all.
 
 Phases are `reading`, `routing`, `queued`, `waiting`, `streaming`, `sending`.
 
@@ -1978,7 +1983,7 @@ in-flight list, so without this count a key held at `concurrent_requests`
 looks idle. Tokens are what accounting charged; an untrusted agent's
 reported split is scaled to the charge.
 
-Server reports are read only with an admin socket configured, every five
+Server reports are read only while the admin socket is open, every five
 seconds, through the server's backend client (its network policy and
 credential): `/metrics` for vLLM and SGLang, `/api/ps` for Ollama. A server
 that publishes neither, such as another Mellomting, is asked again every
@@ -4351,7 +4356,7 @@ only.
 - The proxy makes no outbound connection for an agent, so the sandbox's
   connect rules are unchanged (§58). An agents-only edge grants no TCP
   connect at all.
-- With an admin socket configured, the edge asks each serving agent for
+- While the admin socket is open, the edge asks each serving agent for
   its server's load at `GET /mellomting/backend-metrics`, which the agent
   answers itself (read from its server on demand, cached 2 s) and never
   relays. The poll bypasses admission and the attachment's counters; the

@@ -2090,3 +2090,37 @@ models:
 		t.Fatalf("TrustedProxies = %v", tcp.Server.TrustedProxies)
 	}
 }
+
+// A proxy opens an admin socket unless told not to; a daemon that
+// attaches has none.
+func TestAdminSocketDefault(t *testing.T) {
+	cfg, err := Parse([]byte(validYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Server.AdminSocketPath(); got != DefaultAdminSocket {
+		t.Errorf("unset: AdminSocketPath = %q, want %q", got, DefaultAdminSocket)
+	}
+
+	off := strings.Replace(validYAML, "server:\n", "server:\n  admin_socket: disabled\n", 1)
+	cfg, err = Parse([]byte(off))
+	if err != nil {
+		t.Fatalf("disabled: %v", err)
+	}
+	if got := cfg.Server.AdminSocketPath(); got != "" {
+		t.Errorf("disabled: AdminSocketPath = %q, want empty", got)
+	}
+
+	rel := strings.Replace(validYAML, "server:\n", "server:\n  admin_socket: admin.sock\n", 1)
+	if _, err := Parse([]byte(rel)); err == nil || !strings.Contains(err.Error(), "admin_socket") {
+		t.Errorf("relative path: err = %v", err)
+	}
+
+	att, err := Parse([]byte(attachOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := att.Server.AdminSocketPath(); got != "" {
+		t.Errorf("attach: AdminSocketPath = %q, want empty", got)
+	}
+}

@@ -128,9 +128,10 @@ relay happened and its size. Set `relay_upstream_errors: false` on a server
 whose messages should not reach clients, such as a third-party gateway, whose
 rate-limit text can name the account behind the injected credential.
 
-The optional admin socket exposes active request metadata, including client
-addresses and token usage. Its mode is `0600`; only the service account and
-root can read it.
+The admin socket, on by default at `/run/mellomting/admin.sock`, exposes
+active request metadata, including client addresses and token usage. Its mode
+is `0600`; only the service account and root can read it. Set
+`server.admin_socket: disabled` to turn it off.
 
 ## Deployment and builds
 

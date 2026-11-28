@@ -39,7 +39,7 @@ const maxStatsReply = 4 << 20
 //
 // Exit codes: 0 ok, 1 the daemon could not be reached, 2 usage error.
 func topCmd(args []string) int {
-	fs := commandFlags("top", "Watch what the daemon is doing and what holds it back. Requires server.admin_socket.")
+	fs := commandFlags("top", "Watch what the daemon is doing and what holds it back, through its admin socket\n(server.admin_socket, default "+config.DefaultAdminSocket+").")
 	var configPath string
 	var interval time.Duration
 	var once, redact, simulate bool
@@ -86,10 +86,13 @@ func topCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 			return 1
 		}
-		sock := cfg.Server.AdminSocket
+		sock := cfg.Server.AdminSocketPath()
 		if sock == "" {
-			fmt.Fprint(os.Stderr, "mellomting: top: add server.admin_socket to your configuration and restart Mellomting:\n\n"+
-				"  server:\n    admin_socket: /run/mellomting/admin.sock\n")
+			if !cfg.ServesClients() {
+				fmt.Fprintln(os.Stderr, "mellomting: top: this configuration attaches to an edge and has no admin socket; run top on the edge")
+			} else {
+				fmt.Fprintln(os.Stderr, "mellomting: top: server.admin_socket is disabled in this configuration; set it to a path and restart Mellomting")
+			}
 			return 1
 		}
 		src = newAdminSource(unixClient(sock))

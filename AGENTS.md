@@ -208,8 +208,10 @@ updated by the proxy as each moves through reading, routing, queued,
 waiting, streaming and sending; `internal/adminapi` publishes it as JSON
 on `server.admin_socket`, a 0600 Unix socket bound before the sandbox and
 deliberately off the ingress; `mellomting top` renders it. The completed
-`request` log line is the matching access log. With no admin socket
-configured the registry is not created and nothing is tracked.
+`request` log line is the matching access log. The socket defaults to
+`config.DefaultAdminSocket` (a warning, not a failure, when its directory
+does not exist); with it disabled or absent the registry is not created and
+nothing is tracked.
 `internal/stats` adds the per-second window behind `GET /stats` (throughput,
 refusals by limit, gauges), `internal/backendmetrics` reads vLLM, SGLang and
 Ollama load reports (agents relay theirs on demand), `internal/usagehist`

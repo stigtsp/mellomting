@@ -44,6 +44,14 @@ func (a *Attach) MetricsEnabled() bool { return a.Metrics == nil || *a.Metrics }
 // unless it attaches, and a daemon that attaches does nothing else.
 func (c *Config) ServesClients() bool { return c.Attach == nil }
 
+// AdminSocketPath is the admin socket to open, or "" when it is disabled.
+func (s *Server) AdminSocketPath() string {
+	if s.AdminSocket == AdminSocketDisabled {
+		return ""
+	}
+	return s.AdminSocket
+}
+
 // attachExcludes rejects every section a daemon that attaches would
 // ignore, so none is configured in the belief that it applies. Logging,
 // the sandbox modes and the shutdown grace period apply to both roles.

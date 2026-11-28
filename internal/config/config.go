@@ -22,6 +22,15 @@ const (
 	DefaultPepperFile = "/etc/mellomting/auth.pepper"
 	// DefaultAccountingPath is the default usage JSONL path (PLAN §76).
 	DefaultAccountingPath = "/var/log/mellomting/usage.jsonl"
+	// DefaultAdminSocket is the admin socket a proxy opens when its
+	// configuration names none: the runtime directory the systemd unit
+	// creates (RuntimeDirectory=mellomting). Where that directory does
+	// not exist the daemon warns and runs without the socket; any other
+	// failure to bind it, or any other path, stops startup.
+	DefaultAdminSocket = "/run/mellomting/admin.sock"
+	// AdminSocketDisabled is the server.admin_socket value that turns the
+	// socket, and the tracking behind it, off.
+	AdminSocketDisabled = "disabled"
 	// DefaultUnixSocketMode is the default Unix socket mode (PLAN §8.1);
 	// listen.mode may be omitted and defaults to this.
 	DefaultUnixSocketMode = "0660"
@@ -162,7 +171,8 @@ type Server struct {
 	// ingress on purpose: what it exposes — every caller's address,
 	// user agent and token use — must not be readable by the clients
 	// the ingress serves. Created 0600, so only the service account
-	// and root can open it. Empty (the default) means no such socket.
+	// and root can open it. Unset, a proxy opens DefaultAdminSocket;
+	// AdminSocketDisabled turns it off. Use AdminSocketPath to read it.
 	AdminSocket string `yaml:"admin_socket,omitempty"`
 
 	// TrustedProxies lists the peers whose forwarded client address the

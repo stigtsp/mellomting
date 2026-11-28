@@ -112,8 +112,25 @@ func serveCmd(args []string) int {
 		return serveAttach(cfg, log)
 	}
 
+	// The admin socket is bound before the sandbox, as the policy has to
+	// name every listener the daemon keeps answering on, and before the
+	// daemon is built, so a default socket that cannot be bound turns
+	// off the tracking behind it too.
+	adminLn, err := openAdminSocket(cfg, log)
+	if err != nil {
+		log.Error("admin listener failed", "error_class", "listener")
+		fmt.Fprintf(os.Stderr, "mellomting: serve: admin socket: %v\n", err)
+		return 1
+	}
+	closeAdmin := func() {
+		if adminLn != nil {
+			_ = adminLn.Close()
+		}
+	}
+
 	d, err := buildDaemon(cfg, log)
 	if err != nil {
+		closeAdmin()
 		log.Error("startup failed", "error_class", "startup")
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
@@ -121,21 +138,10 @@ func serveCmd(args []string) int {
 
 	ln, err := buildListener(cfg.Server.Listen)
 	if err != nil {
+		closeAdmin()
 		log.Error("listener failed", "error_class", "listener", "network", cfg.Server.Listen.Network)
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
-	}
-	// The admin socket is bound here too, before the sandbox: the
-	// policy has to name every listener the daemon keeps answering on.
-	var adminLn net.Listener
-	if p := cfg.Server.AdminSocket; p != "" {
-		adminLn, err = buildListener(config.Listen{Network: "unix", Address: p, Mode: adminSocketMode})
-		if err != nil {
-			log.Error("admin listener failed", "error_class", "listener")
-			fmt.Fprintf(os.Stderr, "mellomting: serve: admin socket: %v\n", err)
-			_ = ln.Close()
-			return 1
-		}
 	}
 	// Static TLS (PLAN §67): wrap the listener before the sandbox is
 	// applied. The certificate and key were already loaded with the rest
@@ -199,7 +205,7 @@ func serveCmd(args []string) int {
 		if d.agents != nil {
 			go d.agents.PollMetrics(sctx)
 		}
-		log.Info("admin socket ready", "address", cfg.Server.AdminSocket)
+		log.Info("admin socket ready", "address", cfg.Server.AdminSocketPath())
 	}
 
 	if d.agents != nil {
@@ -290,6 +296,32 @@ func serveCmd(args []string) int {
 	}
 	log.Info("shutdown complete")
 	return 0
+}
+
+// openAdminSocket binds the configured admin socket, or none when it is
+// disabled. The default path lives in the directory the systemd unit
+// creates; where that directory does not exist (macOS, a shell, a
+// container) the daemon runs without the socket rather than refusing to
+// start over a view nobody asked for, and disables it in cfg so nothing
+// is tracked for it. Every other failure stops startup, the default
+// included: a second daemon finding the default held by a first must not
+// run unobserved while top, pointed at its configuration, shows the
+// first one's traffic.
+func openAdminSocket(cfg *config.Config, log *slog.Logger) (net.Listener, error) {
+	p := cfg.Server.AdminSocketPath()
+	if p == "" {
+		return nil, nil
+	}
+	if p == config.DefaultAdminSocket {
+		if _, err := os.Stat(filepath.Dir(p)); errors.Is(err, os.ErrNotExist) {
+			log.Warn("default admin socket unavailable; mellomting top cannot reach this daemon",
+				"address", p, "error", err.Error(),
+				"hint", "set server.admin_socket to a path in a directory you own, or to disabled")
+			cfg.Server.AdminSocket = config.AdminSocketDisabled
+			return nil, nil
+		}
+	}
+	return buildListener(config.Listen{Network: "unix", Address: p, Mode: adminSocketMode})
 }
 
 // serveAttach runs a daemon that attaches to an edge (PLAN §104): no
@@ -878,7 +910,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// Requests are tracked only when something can read the view: with
 	// no admin socket the registry would record work nobody observes.
 	var live *inflight.Registry
-	if cfg.Server.AdminSocket != "" {
+	if cfg.Server.AdminSocketPath() != "" {
 		live = inflight.New()
 	}
 	prox, err := proxy.New(cfg, router, clients, log, quota, writer, live)
