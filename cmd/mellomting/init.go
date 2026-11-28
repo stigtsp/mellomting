@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -80,6 +79,11 @@ type initArguments struct {
 	SandboxMode string
 	DryRun      bool
 	Servers     []discovery.Server
+	// User reports init --user: ConfigPath is in the per-user
+	// configuration directory and AdminSocket in the per-user state
+	// directory, both created by init.
+	User        bool
+	AdminSocket string
 	// UnitInstalled reports a mellomting systemd unit on this host, from
 	// the installer or the Debian package: the unit, not `serve`, runs
 	// the daemon, so the next steps point at systemctl.
@@ -110,12 +114,15 @@ func initCmd(args []string) int {
 		"proxy instead; the agent key is read from standard input and checked\n"+
 		"with the proxy first:\n\n"+
 		"  echo \"$AGENT_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
+		"With --user, init writes to $XDG_CONFIG_HOME/mellomting (default\n"+
+		"~/.config/mellomting) for a daemon run as yourself, without sudo.\n\n"+
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
-	var dryRun, insecureEdge bool
+	var dryRun, insecureEdge, user bool
 	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
 	fs.StringVar(&configPath, "config", "", "destination `PATH` (default "+config.DefaultConfigPath+")")
+	fs.BoolVar(&user, "user", false, "write to the per-user directories, for a daemon run as yourself")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
@@ -133,12 +140,39 @@ func initCmd(args []string) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	sandboxSet := set["sandbox"]
+	var adminSocket string
+	switch {
+	case user && set["config"]:
+		fmt.Fprintln(os.Stderr, "mellomting: init: --user and --config exclude each other")
+		return 2
+	case user && os.Geteuid() == 0:
+		// Under sudo, HOME may still be the invoking user's: root-owned
+		// files would land in their home.
+		fmt.Fprintln(os.Stderr, "mellomting: init: --user writes your own configuration; run it without sudo")
+		return 2
+	case user:
+		var err error
+		if configPath, adminSocket, err = userInitPaths(os.Getenv); err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: init: --user: %v\n", err)
+			return 2
+		}
+	}
+	// Checked once the arguments are, but before discovery or the edge,
+	// rather than left to the commit to refuse.
+	needsRoot := configPath == "" && os.Geteuid() != 0 && !dryRun
+	// A unit runs as the service account, which only root sets up;
+	// anyone else (--user included, which root may not use) runs the
+	// daemon themselves.
+	unitInstalled := os.Geteuid() == 0 && systemdUnitInstalled()
 	if edge != "" {
+		if configPath == "" {
+			configPath = config.DefaultConfigPath
+		}
 		return initAttachCmd(initAttach{
-			configPath: cmp.Or(configPath, config.DefaultConfigPath), edge: edge, servers: servers,
+			configPath: configPath, user: user, needsRoot: needsRoot, edge: edge, servers: servers,
 			caFile: caFile, backendKeyFile: backendKeyFile, insecureEdge: insecureEdge,
 			sandbox: initSandboxFor(runtime.GOOS), sandboxMode: sandboxMode,
-			dryRun: dryRun, unitInstalled: systemdUnitInstalled(),
+			dryRun: dryRun, unitInstalled: unitInstalled,
 		}, set["listen"], sandboxSet)
 	}
 	for _, f := range []string{"ca-file", "backend-key-file", "insecure-edge"} {
@@ -153,7 +187,12 @@ func initCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 2
 	}
-	parsed.UnitInstalled = systemdUnitInstalled()
+	if needsRoot {
+		return refuseNeedsRoot()
+	}
+	parsed.UnitInstalled = unitInstalled
+	parsed.User = user
+	parsed.AdminSocket = adminSocket
 	if err := parsed.Sandbox.preflight(parsed.SandboxMode, sandboxSet, initSandboxCheck); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 1
@@ -163,6 +202,13 @@ func initCmd(args []string) int {
 		return 1
 	}
 	return runInit(parsed)
+}
+
+// refuseNeedsRoot explains why init will not write /etc/mellomting for a
+// user who is not root.
+func refuseNeedsRoot() int {
+	fmt.Fprintf(os.Stderr, "mellomting: init: writing %s needs root; use sudo, or --user to run the daemon as yourself\n", filepath.Dir(config.DefaultConfigPath))
+	return 2
 }
 
 // runInit performs discovery, aggregation, rendering, and commit (B9). It is
@@ -209,6 +255,16 @@ func runInit(args initArguments) int {
 	if err := printInitSummary(os.Stdout, aggregate); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 		return 1
+	}
+	if args.User {
+		// The daemon creates no directories, so the socket's must exist
+		// before it starts.
+		for _, dir := range []string{filepath.Dir(args.ConfigPath), filepath.Dir(args.AdminSocket)} {
+			if err := ensurePrivateDir(dir); err != nil {
+				fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
+				return 1
+			}
+		}
 	}
 	if err := commitInitArtifacts(args, artifacts, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
@@ -614,6 +670,9 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 	}
 	server := map[string]any{
 		"listen": listen,
+	}
+	if args.AdminSocket != "" {
+		server["admin_socket"] = args.AdminSocket
 	}
 	if args.Listener.Network == "tcp" && args.Listener.AllowPlaintext {
 		server["allow_plaintext_non_loopback"] = true

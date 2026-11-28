@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -282,5 +283,46 @@ func TestAttachOptionsCarryMetricsSwitch(t *testing.T) {
 	a.Metrics = nil
 	if opts, _ = attachOptionsWithKey(a, "key", testsupport.DiscardLogger()); !opts[0].Metrics {
 		t.Fatal("metrics not on by default")
+	}
+}
+
+// With --user the configuration goes to the per-user directory, and a
+// dry run creates nothing there.
+func TestInitEdgeDryRunUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("--user is refused to root")
+	}
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	code, out, errOut := captureOutput(t, func() int {
+		return initCmd([]string{"--edge", "https://edge.example.org", "--user", "--dry-run"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	cfg, err := config.Parse([]byte(out))
+	if err != nil {
+		t.Fatalf("rendered configuration: %v\n%s", err, out)
+	}
+	dir := filepath.Join(xdg, "mellomting")
+	if cfg.Attach == nil || cfg.Attach.KeyFile != filepath.Join(dir, "agent.key") {
+		t.Fatalf("rendered attach section: %+v", cfg.Attach)
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry run created %s: %v", dir, err)
+	}
+}
+
+func TestInitEdgeNoHome(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("--user is refused to root")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	code, _, errOut := captureOutput(t, func() int {
+		return initCmd([]string{"--edge", "https://edge.example.org", "--user", "--dry-run"})
+	})
+	if code != 2 || !strings.Contains(errOut, "HOME") {
+		t.Fatalf("exit %d, stderr %q; want 2 naming HOME", code, errOut)
 	}
 }

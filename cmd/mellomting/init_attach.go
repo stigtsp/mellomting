@@ -28,6 +28,8 @@ const (
 // initAttach are the inputs of `mellomting init --edge`.
 type initAttach struct {
 	configPath     string
+	user           bool // init --user: configPath is per-user, its directory created by init
+	needsRoot      bool // configPath is /etc by default and the caller is not root
 	edge           string
 	servers        []string
 	caFile         string
@@ -59,6 +61,9 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 		config.IsNonLoopbackHost(u.Hostname()) && !a.insecureEdge {
 		fmt.Fprintln(os.Stderr, "mellomting: init: --edge must be https unless it is a loopback address (the agent key would travel unencrypted); use --insecure-edge to override")
 		return 2
+	}
+	if a.needsRoot {
+		return refuseNeedsRoot()
 	}
 	if err := a.sandbox.preflight(a.sandboxMode, sandboxSet, initSandboxCheck); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
@@ -158,6 +163,14 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		files = append(files, commitFile{path: att.CAFile, data: ca})
 	}
 	files = append(files, commitFile{path: abs, data: rendered})
+	// Only now that the edge has accepted the key, so a refusal leaves
+	// nothing behind.
+	if a.user {
+		if err := ensurePrivateDir(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
+			return 1
+		}
+	}
 	restore, err := setScaffoldAside(abs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -227,4 +228,123 @@ func TestTrailingArgumentsRejected(t *testing.T) {
 			}
 		})
 	}
+}
+
+func fakeEnv(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestUserConfigDir(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string // empty: an error
+	}{
+		{"xdg", map[string]string{"XDG_CONFIG_HOME": "/x", "HOME": "/h"}, "/x/mellomting"},
+		{"relative xdg is ignored", map[string]string{"XDG_CONFIG_HOME": "rel", "HOME": "/h"}, "/h/.config/mellomting"},
+		{"home", map[string]string{"HOME": "/h"}, "/h/.config/mellomting"},
+		{"no home", map[string]string{}, ""},
+		{"relative home", map[string]string{"HOME": "rel"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := userConfigDir(fakeEnv(tc.env))
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("userConfigDir = %q, want an error", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("userConfigDir = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUserStateDir(t *testing.T) {
+	for env, want := range map[string]string{
+		"XDG_STATE_HOME=/s":  "/s/mellomting",
+		"XDG_STATE_HOME=rel": "/h/.local/state/mellomting",
+		"":                   "/h/.local/state/mellomting",
+	} {
+		m := map[string]string{"HOME": "/h"}
+		if k, v, ok := strings.Cut(env, "="); ok {
+			m[k] = v
+		}
+		if got, err := userStateDir(fakeEnv(m)); err != nil || got != want {
+			t.Errorf("%q: userStateDir = %q, %v; want %q", env, got, err, want)
+		}
+	}
+}
+
+func TestUserInitPaths(t *testing.T) {
+	cfg, sock, err := userInitPaths(fakeEnv(map[string]string{"HOME": "/h"}))
+	if err != nil || cfg != "/h/.config/mellomting/config.yaml" || sock != "/h/.local/state/mellomting/admin.sock" {
+		t.Fatalf("userInitPaths = %q, %q, %v", cfg, sock, err)
+	}
+	if _, _, err := userInitPaths(fakeEnv(nil)); err == nil {
+		t.Fatal("no HOME: want an error")
+	}
+	long := "/" + strings.Repeat("d", maxSocketPath)
+	if _, _, err := userInitPaths(fakeEnv(map[string]string{"HOME": "/h", "XDG_STATE_HOME": long})); err == nil {
+		t.Fatal("admin socket path beyond sun_path accepted")
+	}
+}
+
+func TestEnsurePrivateDirOwnGroup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "mellomting")
+	if err := ensurePrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Errorf("mode = %o, want 700", st.Mode().Perm())
+	}
+	if gid := statGid(t, dir); gid != os.Getegid() {
+		t.Errorf("gid = %d, want the caller's %d", gid, os.Getegid())
+	}
+	// Running it again over the directory it made is fine.
+	if err := ensurePrivateDir(dir); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+}
+
+func TestEnsurePrivateDirRejectsGroupWritable(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "mellomting")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateDir(dir); err == nil {
+		t.Fatal("group-writable directory accepted")
+	}
+}
+
+func TestEnsurePrivateDirRejectsSymlink(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "mellomting")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePrivateDir(link); err == nil {
+		t.Fatal("symlinked directory accepted")
+	}
+}
+
+func statGid(t *testing.T, path string) int {
+	t.Helper()
+	st, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(st.Sys().(*syscall.Stat_t).Gid)
 }

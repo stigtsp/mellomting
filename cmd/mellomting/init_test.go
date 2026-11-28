@@ -1673,3 +1673,84 @@ func TestCommitInitArtifactsKeepsFilesPrivateOnDarwin(t *testing.T) {
 		}
 	}
 }
+
+// init --user writes the configuration, users file and pepper to the
+// per-user configuration directory and names an admin socket in the
+// per-user state directory, creating both at 0700.
+func TestInitUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("--user is refused to root")
+	}
+	requireInitCommit(t)
+	withInitSandbox(t, supportedLandlockReport())
+	ts := testsupport.FakeModelsServer(t, "alpha")
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(xdg, "config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(xdg, "state"))
+	dir := filepath.Join(xdg, "config", "mellomting")
+	sock := filepath.Join(xdg, "state", "mellomting", "admin.sock")
+
+	code, stdout, stderr := captureOutput(t, func() int {
+		return initCmd([]string{"--server", ts.URL, "--user", "--dry-run"})
+	})
+	if code != 0 {
+		t.Fatalf("dry run: code = %d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, filepath.Join(dir, "users.yaml")) || !strings.Contains(stdout, "admin_socket: "+sock) {
+		t.Fatalf("dry run did not name the per-user paths:\n%s", stdout)
+	}
+	if _, err := os.Lstat(xdg + "/config"); !os.IsNotExist(err) {
+		t.Fatalf("dry run created a directory: %v", err)
+	}
+
+	code, stdout, stderr = captureOutput(t, func() int {
+		return initCmd([]string{"--server", ts.URL, "--user"})
+	})
+	if code != 0 {
+		t.Fatalf("code = %d stderr=%q", code, stderr)
+	}
+	for _, d := range []string{dir, filepath.Dir(sock)} {
+		st, err := os.Stat(d)
+		if err != nil || st.Mode().Perm() != 0o700 {
+			t.Fatalf("%s: %v, %v; want 0700", d, st, err)
+		}
+	}
+	for _, name := range []string{"config.yaml", "users.yaml", "auth.pepper"} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v; want 0600", name, fi, err)
+		}
+	}
+	cfg := filepath.Join(dir, "config.yaml")
+	if !strings.Contains(stdout, "mellomting serve --config "+cfg) || strings.Contains(stdout, "sudo") {
+		t.Errorf("next steps:\n%s", stdout)
+	}
+}
+
+// Every refusal below happens before discovery, so no server is needed.
+func TestInitUserFlagRules(t *testing.T) {
+	code, _, stderr := captureOutput(t, func() int {
+		return initCmd([]string{"--server", "http://127.0.0.1:8000", "--user", "--config", "/tmp/c.yaml"})
+	})
+	if code != 2 || !strings.Contains(stderr, "exclude") {
+		t.Errorf("--user --config: exit %d, stderr %q", code, stderr)
+	}
+	if os.Geteuid() == 0 {
+		code, _, stderr = captureOutput(t, func() int {
+			return initCmd([]string{"--server", "http://127.0.0.1:8000", "--user"})
+		})
+		if code != 2 || !strings.Contains(stderr, "without sudo") {
+			t.Errorf("root --user: exit %d, stderr %q", code, stderr)
+		}
+		return
+	}
+	for _, args := range [][]string{
+		{"--server", "http://127.0.0.1:8000"},
+		{"--edge", "https://edge.example.org"},
+	} {
+		code, _, stderr = captureOutput(t, func() int { return initCmd(args) })
+		if code != 2 || !strings.Contains(stderr, "--user") {
+			t.Errorf("%q as a user without --user or --config: exit %d, stderr %q", args, code, stderr)
+		}
+	}
+}
