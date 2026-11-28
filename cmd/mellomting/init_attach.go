@@ -189,9 +189,10 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 // attachNextSteps is what init --edge prints once the files are written:
 // the systemd unit where root installed one, otherwise the serve command,
 // and on macOS the LaunchAgent that runs it at login, which install
-// --launchd only sets up for a user, never for root.
+// --launchd only sets up for a user, never for root. The unit serves the
+// default path only, so another path is told to run serve.
 func attachNextSteps(configPath string, unitInstalled, root bool, goos string) string {
-	if unitInstalled {
+	if unitInstalled && configPath == config.DefaultConfigPath {
 		return fmt.Sprintf("initialized %s\nnext:\n  sudo systemctl enable --now %s\n", configPath, systemd.UnitName)
 	}
 	configFlag := " --config " + configPath

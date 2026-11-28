@@ -118,7 +118,7 @@ func TestInitNextStepsSystemConfig(t *testing.T) {
 		{
 			"custom path with a unit",
 			initArguments{ConfigPath: "/srv/mt/config.yaml", UnitInstalled: true},
-			"initialized /srv/mt/config.yaml\nnext:\n  sudo mellomting key create local --config /srv/mt/config.yaml\n  sudo systemctl enable --now mellomting\n",
+			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config /srv/mt/config.yaml\n  mellomting serve --config /srv/mt/config.yaml\n",
 		},
 	}
 	for _, tc := range cases {

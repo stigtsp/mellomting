@@ -316,14 +316,15 @@ func printInitSummary(w io.Writer, aggregate discovery.Result) error {
 // printInitCompletion prints exactly one completion line and two next
 // commands (B9). It never prints pepper or credential contents. The
 // default configuration path is every command's default, so --config is
-// omitted for it; where a systemd unit is installed it runs the daemon,
-// so the second step is systemctl rather than `serve`.
+// omitted for it. A systemd unit, where installed, runs the daemon on that
+// path alone, so only then is the second step systemctl rather than
+// `serve`.
 func printInitCompletion(w io.Writer, args initArguments) error {
 	configFlag := " --config " + args.ConfigPath
 	if args.ConfigPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
-	if args.UnitInstalled {
+	if args.UnitInstalled && configFlag == "" {
 		_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  sudo mellomting key create local%s\n  sudo systemctl enable --now %s\n",
 			args.ConfigPath, configFlag, systemd.UnitName)
 		return err

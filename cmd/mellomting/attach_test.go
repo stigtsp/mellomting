@@ -349,6 +349,9 @@ func TestAttachNextSteps(t *testing.T) {
 			[]string{"mellomting serve\n"}, []string{"launchd"}},
 		{"user with --config on macOS", "/u/agent.yaml", false, false, "darwin",
 			[]string{"install --launchd --config /u/agent.yaml"}, nil},
+		// The unit serves only the default path.
+		{"root with unit, other path", "/srv/agent.yaml", true, true, "linux",
+			[]string{"mellomting serve --config /srv/agent.yaml"}, []string{"systemctl"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := attachNextSteps(tc.path, tc.unit, tc.root, tc.goos)
