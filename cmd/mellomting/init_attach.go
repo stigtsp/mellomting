@@ -117,10 +117,9 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		att.BackendKeyFile = filepath.Join(dir, attachBackendKeyName)
 	}
 
-	doc := map[string]any{
-		"version":  1,
-		"security": map[string]any{a.sandbox.section: a.sandbox.doc(a.sandboxMode)},
-		"attach":   att,
+	doc := map[string]any{"version": 1, "attach": att}
+	if sb := a.sandbox.doc(a.sandboxMode); sb != nil {
+		doc["security"] = map[string]any{a.sandbox.section: sb}
 	}
 	rendered, err := yaml.Marshal(doc)
 	if err != nil {

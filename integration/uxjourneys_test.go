@@ -242,15 +242,15 @@ func journeyInitLandlock(t *testing.T, bin string) {
 	sock := filepath.Join(dir, "m.sock")
 
 	// best-effort is the default and the unsupported-host path: it always
-	// proceeds without the sandbox and records the choice in the config.
+	// proceeds, and being the default it is left out of the config.
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
 		"init", "--server", backend.URL, "--listen", sock, "--config", cfg, "--sandbox", "best-effort")
 	if code != 0 {
 		t.Fatalf("init --sandbox best-effort exit = %d; stderr=%s", code, errOut)
 	}
 	cfgBytes, _ := os.ReadFile(cfg)
-	if !strings.Contains(string(cfgBytes), "best-effort") {
-		t.Fatalf("best-effort not recorded in the generated config:\n%s", cfgBytes)
+	if strings.Contains(string(cfgBytes), "landlock") {
+		t.Fatalf("default sandbox mode written to the generated config:\n%s", cfgBytes)
 	}
 
 	// required must succeed on a Landlock-capable kernel and fail closed on

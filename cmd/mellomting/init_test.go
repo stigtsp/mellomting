@@ -500,15 +500,6 @@ func withInitPepper(t *testing.T, pepper []byte) {
 	t.Cleanup(func() { initPepperRand = old })
 }
 
-// wantSandboxSection renders the sandbox section init writes on this
-// platform, indented into the security block of the fixture.
-func wantSandboxSection() string {
-	if initSandboxFor(runtime.GOOS).section == "seatbelt" {
-		return "    seatbelt:\n        mode: best-effort\n"
-	}
-	return fmt.Sprintf("    landlock:\n        minimum_abi: %d\n        mode: best-effort\n", landlock.DefaultMinimumABI)
-}
-
 func TestRenderInitArtifacts(t *testing.T) {
 	deterministicPepper := make([]byte, 64)
 	for i := range deterministicPepper {
@@ -540,7 +531,7 @@ models:
 security:
     backend_network:
         mode: loopback-only
-%sserver:
+server:
     listen:
         address: 127.0.0.1:8080
         network: tcp
@@ -548,7 +539,7 @@ servers:
     local:
         url: http://127.0.0.1:8000
 version: 1
-`, args.PepperPath, args.UsersPath, wantSandboxSection())
+`, args.PepperPath, args.UsersPath)
 		if string(got.Config) != wantConfig {
 			t.Fatalf("config =\n%s\nwant\n%s", got.Config, wantConfig)
 		}
@@ -695,8 +686,9 @@ version: 1
 		if mode != sandbox.ModeBestEffort {
 			t.Fatalf("%s mode = %q", args.Sandbox.section, mode)
 		}
-		if !strings.Contains(string(got.Config), "mode: best-effort") {
-			t.Fatalf("config =\n%s", got.Config)
+		// The default is not written: the loader supplies it.
+		if strings.Contains(string(got.Config), args.Sandbox.section) {
+			t.Fatalf("default sandbox section written:\n%s", got.Config)
 		}
 	})
 

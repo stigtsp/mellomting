@@ -563,14 +563,14 @@ func initSandboxFor(goos string) initSandbox {
 	return initSandbox{section: landlockSection}
 }
 
-// doc renders the sandbox section of the generated configuration. Only
-// Landlock has a version floor to pin.
+// doc renders the sandbox section of the generated configuration, or nil
+// for the default mode: a generated file states only what --sandbox
+// changed, and Landlock's minimum_abi is left to its default as well.
 func (s initSandbox) doc(mode string) map[string]any {
-	doc := map[string]any{"mode": mode}
-	if s.section == landlockSection {
-		doc["minimum_abi"] = landlock.DefaultMinimumABI
+	if mode == sandbox.ModeBestEffort {
+		return nil
 	}
-	return doc
+	return map[string]any{"mode": mode}
 }
 
 // preflight refuses to write a configuration this host could not then
@@ -691,6 +691,11 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 		return nil, fmt.Errorf("unsupported derived backend network policy %q", policy.Mode)
 	}
 
+	security := map[string]any{"backend_network": networkDoc}
+	if sb := args.Sandbox.doc(args.SandboxMode); sb != nil {
+		security[args.Sandbox.section] = sb
+	}
+
 	servers := make(map[string]any, len(args.Servers))
 	for _, s := range args.Servers {
 		servers[s.Name] = map[string]any{"url": s.BaseURL}
@@ -712,12 +717,9 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 			"pepper_file": args.PepperPath,
 			"users_file":  args.UsersPath,
 		},
-		"security": map[string]any{
-			"backend_network":    networkDoc,
-			args.Sandbox.section: args.Sandbox.doc(args.SandboxMode),
-		},
-		"servers": servers,
-		"models":  models,
+		"security": security,
+		"servers":  servers,
+		"models":   models,
 	}
 	out, err := yaml.Marshal(doc)
 	if err != nil {
