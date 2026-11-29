@@ -209,7 +209,7 @@ func serveCmd(args []string) int {
 		if d.agents != nil {
 			go d.agents.PollMetrics(sctx)
 		}
-		log.Info("admin socket ready", "address", cfg.Server.AdminSocketPath())
+		log.Info("admin socket ready", "address", cfg.AdminSocketPath())
 	}
 
 	if d.agents != nil {
@@ -302,34 +302,40 @@ func serveCmd(args []string) int {
 	return 0
 }
 
-// openAdminSocket binds the configured admin socket, or none when it is
-// disabled. The default path lives in the directory the systemd unit
-// creates; where that directory does not exist (macOS, a shell, a
-// container) the daemon runs without the socket rather than refusing to
-// start over a view nobody asked for, and disables it in cfg so nothing
-// is tracked for it. Every other failure stops startup, the default
-// included: a second daemon finding the default held by a first must not
-// run unobserved while top, pointed at its configuration, shows the
-// first one's traffic.
+// openAdminSocket binds the admin socket, or none when it is disabled.
+// The default lives in the directory the systemd unit creates. Where a
+// proxy left it unset and that directory is missing or not ours (macOS,
+// a shell, a container, a second daemon run by a user on a host with the
+// service), the daemon runs without it rather than refusing to start
+// over a view nobody asked for, and disables it in cfg so nothing is
+// tracked for it. A live listener on the default still stops startup: a
+// second daemon must not run unobserved while top, pointed at its
+// configuration, shows the first one's traffic. A path the operator
+// wrote, the default's included, must bind.
 func openAdminSocket(cfg *config.Config, log *slog.Logger) (net.Listener, error) {
-	p := cfg.Server.AdminSocketPath()
+	p := cfg.AdminSocketPath()
 	if p == "" {
 		return nil, nil
 	}
-	if p == config.DefaultAdminSocket {
-		if _, err := os.Stat(filepath.Dir(p)); errors.Is(err, os.ErrNotExist) {
-			log.Warn("default admin socket unavailable; mellomting top cannot reach this daemon",
-				"address", p, "error", err.Error(),
-				"hint", "set server.admin_socket to a path in a directory you own, or to disabled")
-			cfg.Server.AdminSocket = config.AdminSocketDisabled
-			return nil, nil
-		}
-	}
 	ln, err := buildListener(config.Listen{Network: "unix", Address: p, Mode: adminSocketMode})
-	if err != nil && p == config.DefaultAdminSocket {
-		err = fmt.Errorf("%w; set server.admin_socket to a path of your own, or to disabled", err)
+	if err == nil || !cfg.AdminSocketDefaulted() {
+		return ln, err
 	}
-	return ln, err
+	if !defaultSocketUnavailable(err) {
+		return nil, fmt.Errorf("%w; set server.admin_socket to a path of your own, or to disabled", err)
+	}
+	log.Warn("default admin socket unavailable; mellomting top cannot reach this daemon",
+		"address", p, "error", err.Error(),
+		"hint", "set server.admin_socket to a path in a directory you own, or to disabled")
+	cfg.Server.AdminSocket = config.AdminSocketDisabled
+	return nil, nil
+}
+
+// defaultSocketUnavailable reports a bind failure that means the default
+// socket's directory is not this daemon's to use, as opposed to another
+// daemon already listening there.
+func defaultSocketUnavailable(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission)
 }
 
 // serveAttach runs a daemon that attaches to an edge (PLAN §104): no
@@ -918,7 +924,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// Requests are tracked only when something can read the view: with
 	// no admin socket the registry would record work nobody observes.
 	var live *inflight.Registry
-	if cfg.Server.AdminSocketPath() != "" {
+	if cfg.AdminSocketPath() != "" {
 		live = inflight.New()
 	}
 	prox, err := proxy.New(cfg, router, clients, log, quota, writer, live)

@@ -120,11 +120,6 @@ func applyDefaults(c *Config) {
 	c.Auth.PepperFile = cmp.Or(c.Auth.PepperFile, DefaultPepperFile)
 
 	s := &c.Server
-	// Only a proxy has an admin socket; a daemon that attaches serves
-	// nothing, the socket included.
-	if c.ServesClients() && s.AdminSocket == "" {
-		s.AdminSocket = DefaultAdminSocket
-	}
 	s.MaxHeaderBytes = cmp.Or(s.MaxHeaderBytes, defaultMaxHeaderBytes)
 	s.MaxBodyBytes = cmp.Or(s.MaxBodyBytes, defaultMaxBodyBytes)
 	s.MaxResponseBytes = cmp.Or(s.MaxResponseBytes, defaultMaxResponseBytes)

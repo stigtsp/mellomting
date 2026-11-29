@@ -2098,7 +2098,7 @@ func TestAdminSocketDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Server.AdminSocketPath(); got != DefaultAdminSocket {
+	if got := cfg.AdminSocketPath(); got != DefaultAdminSocket {
 		t.Errorf("unset: AdminSocketPath = %q, want %q", got, DefaultAdminSocket)
 	}
 
@@ -2107,7 +2107,7 @@ func TestAdminSocketDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("disabled: %v", err)
 	}
-	if got := cfg.Server.AdminSocketPath(); got != "" {
+	if got := cfg.AdminSocketPath(); got != "" {
 		t.Errorf("disabled: AdminSocketPath = %q, want empty", got)
 	}
 
@@ -2120,7 +2120,7 @@ func TestAdminSocketDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := att.Server.AdminSocketPath(); got != "" {
+	if got := att.AdminSocketPath(); got != "" {
 		t.Errorf("attach: AdminSocketPath = %q, want empty", got)
 	}
 }

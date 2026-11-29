@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mellomting/internal/auth"
+	"mellomting/internal/config"
 	"mellomting/internal/topview"
 )
 
@@ -163,6 +164,27 @@ func TestTopWithoutAdminSocket(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "admin_socket") {
 		t.Fatalf("stderr = %q, want it to name the setting", stderr)
+	}
+}
+
+// Where the default socket's directory is missing the daemon runs
+// without it, and top says so instead of reporting no daemon.
+func TestTopDefaultSocketWithoutDirectory(t *testing.T) {
+	if present(filepath.Dir(config.DefaultAdminSocket)) {
+		t.Skip("this host has the default runtime directory")
+	}
+	bin, dir := keyCLIFixture(t)
+	cfg := filepath.Join(dir, "config.yaml")
+	data, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "admin_socket") {
+		t.Fatalf("fixture sets admin_socket:\n%s", data)
+	}
+	code, _, stderr := runCLI(t, bin, dir, "top", "--once", "--config", cfg)
+	if code != 1 || !strings.Contains(stderr, "does not exist") || !strings.Contains(stderr, "server.admin_socket") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 }
 

@@ -184,10 +184,12 @@ server:
 ```
 
 Use an absolute path different from the client listener. The socket has mode
-`0600`. `/run/mellomting` exists only under the systemd unit; where it is
-missing the daemon logs a warning and runs without the socket. Any other
-failure to bind stops startup, so a second daemon on the same host needs a
-path of its own. See [Operations](OPERATIONS.md).
+`0600`. `/run/mellomting` exists only under the systemd unit, and only its
+service account can write there. Left unset, the socket is given up with a
+warning where that directory is missing or not writable; a path you set,
+`/run/mellomting/admin.sock` included, must bind or startup stops. A socket
+another daemon is listening on always stops startup, so a second daemon on
+the same host needs a path of its own. See [Operations](OPERATIONS.md).
 
 ## Accounting and limits
 

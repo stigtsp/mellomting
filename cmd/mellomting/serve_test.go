@@ -3062,14 +3062,14 @@ func TestOpenAdminSocketDefaultUnavailable(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(config.DefaultAdminSocket)); err == nil {
 		t.Skip("this host has the default runtime directory")
 	}
-	cfg := &config.Config{Server: config.Server{AdminSocket: config.DefaultAdminSocket}}
+	cfg := &config.Config{}
 	var buf strings.Builder
 	log, _ := logging.New(&buf, "info", "json")
 	ln, err := openAdminSocket(cfg, log)
 	if err != nil || ln != nil {
 		t.Fatalf("openAdminSocket = %v, %v; want no listener and no error", ln, err)
 	}
-	if got := cfg.Server.AdminSocketPath(); got != "" {
+	if got := cfg.AdminSocketPath(); got != "" {
 		t.Errorf("AdminSocketPath = %q after failing to bind the default, want disabled", got)
 	}
 	if !strings.Contains(buf.String(), "default admin socket unavailable") {
@@ -3086,8 +3086,39 @@ func TestOpenAdminSocketExplicitFails(t *testing.T) {
 		_ = ln.Close()
 		t.Fatal("unbindable configured socket accepted")
 	}
-	if cfg.Server.AdminSocketPath() != p {
+	if cfg.AdminSocketPath() != p {
 		t.Error("configured socket rewritten")
+	}
+}
+
+// The default path written out by the operator (as the old docs said to)
+// is their choice, and must bind like any other.
+func TestOpenAdminSocketExplicitDefaultFails(t *testing.T) {
+	if _, err := os.Stat(filepath.Dir(config.DefaultAdminSocket)); err == nil {
+		t.Skip("this host has the default runtime directory")
+	}
+	cfg := &config.Config{Server: config.Server{AdminSocket: config.DefaultAdminSocket}}
+	log, _ := logging.New(io.Discard, "info", "json")
+	if _, err := openAdminSocket(cfg, log); err == nil {
+		t.Fatal("unbindable socket the operator named was given up")
+	}
+}
+
+// A missing or foreign directory gives the default up; a live listener,
+// meaning another daemon owns it, does not.
+func TestDefaultSocketUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.ENOENT)}, true},
+		{&net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EACCES)}, true},
+		{errors.New(`refusing to unlink "/run/mellomting/admin.sock": a live listener is accepting on it (T-L9)`), false},
+		{&net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}, false},
+	} {
+		if got := defaultSocketUnavailable(tc.err); got != tc.want {
+			t.Errorf("defaultSocketUnavailable(%v) = %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }
 

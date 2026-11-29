@@ -44,12 +44,26 @@ func (a *Attach) MetricsEnabled() bool { return a.Metrics == nil || *a.Metrics }
 // unless it attaches, and a daemon that attaches does nothing else.
 func (c *Config) ServesClients() bool { return c.Attach == nil }
 
-// AdminSocketPath is the admin socket to open, or "" when it is disabled.
-func (s *Server) AdminSocketPath() string {
-	if s.AdminSocket == AdminSocketDisabled {
+// AdminSocketPath is the admin socket to open: server.admin_socket, or
+// DefaultAdminSocket for a proxy that leaves it unset, or "" when it is
+// disabled and for a daemon that attaches.
+func (c *Config) AdminSocketPath() string {
+	switch {
+	case c.Server.AdminSocket == AdminSocketDisabled:
 		return ""
+	case c.Server.AdminSocket != "":
+		return c.Server.AdminSocket
+	case c.ServesClients():
+		return DefaultAdminSocket
 	}
-	return s.AdminSocket
+	return ""
+}
+
+// AdminSocketDefaulted reports a proxy whose admin socket nobody chose.
+// Only that one may be given up when it cannot be bound: a path the
+// operator wrote, DefaultAdminSocket included, must work.
+func (c *Config) AdminSocketDefaulted() bool {
+	return c.ServesClients() && c.Server.AdminSocket == ""
 }
 
 // attachExcludes rejects every section a daemon that attaches would

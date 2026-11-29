@@ -24,9 +24,9 @@ const (
 	DefaultAccountingPath = "/var/log/mellomting/usage.jsonl"
 	// DefaultAdminSocket is the admin socket a proxy opens when its
 	// configuration names none: the runtime directory the systemd unit
-	// creates (RuntimeDirectory=mellomting). Where that directory does
-	// not exist the daemon warns and runs without the socket; any other
-	// failure to bind it, or any other path, stops startup.
+	// creates (RuntimeDirectory=mellomting). Left unset, it is given up
+	// with a warning where that directory is missing or not writable; a
+	// live listener on it, or any path the operator wrote, must bind.
 	DefaultAdminSocket = "/run/mellomting/admin.sock"
 	// AdminSocketDisabled is the server.admin_socket value that turns the
 	// socket, and the tracking behind it, off.
@@ -172,7 +172,8 @@ type Server struct {
 	// user agent and token use — must not be readable by the clients
 	// the ingress serves. Created 0600, so only the service account
 	// and root can open it. Unset, a proxy opens DefaultAdminSocket;
-	// AdminSocketDisabled turns it off. Use AdminSocketPath to read it.
+	// AdminSocketDisabled turns it off. Use Config.AdminSocketPath to
+	// read it.
 	AdminSocket string `yaml:"admin_socket,omitempty"`
 
 	// TrustedProxies lists the peers whose forwarded client address the

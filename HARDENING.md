@@ -130,8 +130,11 @@ rate-limit text can name the account behind the injected credential.
 
 The admin socket, on by default at `/run/mellomting/admin.sock`, exposes
 active request metadata, including client addresses and token usage. Its mode
-is `0600`; only the service account and root can read it. Set
-`server.admin_socket: disabled` to turn it off.
+is `0600`; only the service account and root can read it. While it is open,
+the daemon also polls each server's load report (`GET /metrics`, or Ollama's
+`/api/ps`) with that server's credential; `metrics: false` on a server stops
+that, for example for a third-party gateway. Set
+`server.admin_socket: disabled` to turn both off.
 
 ## Deployment and builds
 

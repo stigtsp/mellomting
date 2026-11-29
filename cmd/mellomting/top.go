@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -91,13 +92,20 @@ func topCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 			return 1
 		}
-		sock := cfg.Server.AdminSocketPath()
+		sock := cfg.AdminSocketPath()
 		if sock == "" {
 			if !cfg.ServesClients() {
 				fmt.Fprintln(os.Stderr, "mellomting: top: this configuration attaches to an edge and has no admin socket; run top on the edge")
 			} else {
 				fmt.Fprintln(os.Stderr, "mellomting: top: server.admin_socket is disabled in this configuration; set it to a path and restart Mellomting")
 			}
+			return 1
+		}
+		// The daemon gives the default up where its directory is missing,
+		// so there is nothing to reach; say why rather than blame the
+		// daemon.
+		if dir := filepath.Dir(sock); cfg.AdminSocketDefaulted() && !present(dir) {
+			fmt.Fprintf(os.Stderr, "mellomting: top: %s does not exist, so the daemon runs without its default admin socket; set server.admin_socket to a path in a directory you own and restart Mellomting\n", dir)
 			return 1
 		}
 		src = newAdminSource(unixClient(sock))

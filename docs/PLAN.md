@@ -1961,9 +1961,9 @@ created `0600` and bound before the sandbox is applied. It is separate from
 the ingress because it exposes every caller's address, user agent and token
 use, which the proxy's own clients must not be able to read. Unset, it is
 `/run/mellomting/admin.sock`, in the runtime directory the systemd unit
-creates; where that directory does not exist the daemon logs a warning and
-runs without it, while any other failure to bind it, or to bind a socket the
-operator named, stops startup.
+creates. Left unset, it is given up with a warning where that directory is
+missing or not writable by the daemon; a live listener on it, or a failure to
+bind a socket the operator named (that path included), stops startup.
 `disabled` turns it off. Without the socket, no in-flight tracking happens
 at all.
 

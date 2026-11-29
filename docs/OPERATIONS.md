@@ -536,9 +536,9 @@ daemon older than this `top` gets the old request table.
 
 The socket has mode `0600`, restricting access to the service account and
 root. It exposes client addresses, user agents, and token usage. Nothing is
-tracked when the socket is off: `server.admin_socket: disabled`, or the
-default without its directory (the daemon logs `default admin socket
-unavailable`).
+tracked when the socket is off: `server.admin_socket: disabled`, or an unset
+socket whose directory is missing or not writable (the daemon logs `default
+admin socket unavailable`).
 
 ## Troubleshooting
 
