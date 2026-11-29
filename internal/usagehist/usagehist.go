@@ -343,7 +343,7 @@ func (h *History) Refresh(now time.Time) error {
 
 // prune drops hours that left the span.
 func (h *History) prune(now time.Time) {
-	first := now.Add(-Span).Unix() / 3600
+	first := firstHour(Span, now)
 	for _, m := range h.dims {
 		for id, hours := range m {
 			for hr := range hours {
@@ -358,10 +358,21 @@ func (h *History) prune(now time.Time) {
 	}
 }
 
-// Totals sums each name's hours within window of now, largest charge
-// first.
+// firstHour is the oldest clock hour, as a unix hour, of a window
+// ending at now. A window of N hours is the current, partial clock hour
+// and the N-1 before it, so it never reaches further back than window:
+// counting from the clock hour that holds now-window summed N+1 hours,
+// so "1H" at 10:20 held 80 minutes. Hourly's buckets are these hours,
+// so a window's total is the sum of its last N entries.
+func firstHour(window time.Duration, now time.Time) int64 {
+	n := int64((window + time.Hour - 1) / time.Hour)
+	return now.Unix()/3600 - max(n, 1) + 1
+}
+
+// Totals sums each name's hours within window of now (see firstHour),
+// largest charge first.
 func (h *History) Totals(dim Dim, window time.Duration, now time.Time) []Row {
-	first := now.Add(-window).Unix() / 3600
+	first := firstHour(window, now)
 	var out []Row
 	for id, hours := range h.dims[dim] {
 		r := Row{ID: id}

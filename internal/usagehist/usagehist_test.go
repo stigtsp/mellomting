@@ -228,3 +228,41 @@ func TestLongLineSkipKeepsBudget(t *testing.T) {
 		t.Fatalf("read %d bytes, cut %v, err %v", c.n, cut, err)
 	}
 }
+
+// A window of N hours is the current clock hour and the N-1 before it,
+// at every point in the hour: never the hour before as well.
+func TestWindowsAreWholeClockHours(t *testing.T) {
+	for _, at := range []time.Time{
+		time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, 11, 18, 12, 30, 0, 0, time.UTC),
+		time.Date(2026, 11, 18, 12, 59, 59, 0, time.UTC),
+	} {
+		p := filepath.Join(t.TempDir(), "usage.jsonl")
+		cur := at.Truncate(time.Hour)
+		write(t, p,
+			line(cur, "k1", "m", "b", 1, 1, 2, "exact"),
+			line(cur.Add(-time.Second), "k1", "m", "b", 1, 1, 2, "exact"),
+			line(cur.Add(-23*time.Hour), "k1", "m", "b", 1, 1, 2, "exact"),
+			line(cur.Add(-23*time.Hour-time.Second), "k1", "m", "b", 1, 1, 2, "exact"),
+			line(cur.Add(-167*time.Hour), "k1", "m", "b", 1, 1, 2, "exact"))
+		h, err := Open(p, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			window time.Duration
+			want   int64
+		}{{time.Hour, 1}, {24 * time.Hour, 3}, {Span, 5}} {
+			if r := total(h.Totals(ByKey, c.window, at), "k1"); r.Requests != c.want {
+				t.Errorf("at %s, %v window: %d requests, want %d", at.Format("15:04:05"), c.window, r.Requests, c.want)
+			}
+		}
+		var sum int64
+		for _, r := range h.Hourly(ByKey, "k1", at) {
+			sum += r.Requests
+		}
+		if r := total(h.Totals(ByKey, Span, at), "k1"); r.Requests != sum {
+			t.Errorf("at %s: span total %d, hourly sum %d", at.Format("15:04:05"), r.Requests, sum)
+		}
+	}
+}
