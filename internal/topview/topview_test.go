@@ -231,13 +231,14 @@ func TestRedactStableLabels(t *testing.T) {
 func TestRedactKeyNames(t *testing.T) {
 	r := NewRedactor()
 	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Agent: "lab"}}, nil)
-	if got := r.Apply("alice refused by k1; lab/llama on lab-key; alicex stays"); got != "a████ refused by k█; l██/llama on l██████; alicex stays" {
+	if got := r.Apply("alice refused by k1; lab/llama on lab-key; alicex stays; agent-lab-key-3 and agent-lab-key gone"); got != "a████ refused by k█; l██/llama on l██████; alicex stays; a██████████████ and a████████████ gone" {
 		t.Fatalf("Apply = %q", got)
 	}
 	m, st := simModel(t)
-	for _, view := range []View{Overview, Keys, Models, Backends, Requests, Usage} {
+	for i, view := range []View{Overview, Keys, Models, Backends, Requests, Usage, Usage, Usage} {
 		ui := NewUI(Options{Redact: true})
 		ui.View = view
+		ui.UsageDim = max(0, i-5) // keys, models, servers
 		out := Frame(m, ui, 200, 60).String()
 		words := map[string]bool{}
 		for _, w := range word.FindAllString(out, -1) {
@@ -251,7 +252,7 @@ func TestRedactKeyNames(t *testing.T) {
 			}
 		}
 		for _, a := range st.Agents {
-			if words[a.Name] {
+			if words[a.Name] || words["agent-"+a.KeyName] {
 				t.Errorf("view %v shows agent %q under --redact", view, a.Name)
 			}
 		}

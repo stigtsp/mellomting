@@ -27,7 +27,8 @@ var (
 	ipv6 = regexp.MustCompile(`[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[0-9A-Za-z._-]+)?`)
 	// word is what a learned name is matched against: a run of the
 	// characters names are made of, so "team-a/llama" is two words.
-	word = regexp.MustCompile(`[A-Za-z0-9_.@-]+`)
+	word      = regexp.MustCompile(`[A-Za-z0-9_.@-]+`)
+	agentName = regexp.MustCompile(`^agent-(.+?)(?:-[0-9]+)?$`)
 )
 
 // Learn records every key's id, name and namespace and every attached
@@ -59,6 +60,12 @@ func (r *Redactor) Apply(s string) string {
 	}
 	return word.ReplaceAllStringFunc(s, func(w string) string {
 		if r.names[w] {
+			return Mask(w)
+		}
+		// An agent's name is agent-<key>-<n>, and usage history folds
+		// it to agent-<key>: an attachment that has since gone, or the
+		// fold, still names a known key.
+		if m := agentName.FindStringSubmatch(w); m != nil && r.names[m[1]] {
 			return Mask(w)
 		}
 		return w

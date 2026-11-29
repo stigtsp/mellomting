@@ -139,7 +139,7 @@ func topCmd(args []string) int {
 	if _, err := src.Stats(ctx, 0); err != nil {
 		if errors.Is(err, errOldDaemon) {
 			fmt.Fprintln(os.Stderr, "mellomting: top: the daemon is older than this top and serves only the request table; upgrade it for the full view")
-			return legacyTop(ctx, src.(*adminSource).client, interval)
+			return legacyTop(ctx, src.(*adminSource).client, interval, opt.Redact)
 		}
 		fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 		return 1
@@ -171,25 +171,7 @@ func topOnce(ctx context.Context, w, errw io.Writer, src topview.Source, opt top
 			return 1
 		}
 		if opt.Redact {
-			red := topview.NewRedactor()
-			red.Learn(nil, snap.Agents)
-			for i := range snap.Requests {
-				r := &snap.Requests[i]
-				red.Key(r.KeyID, r.KeyName)
-				r.KeyID, r.KeyName = red.Apply(r.KeyID), red.Apply(r.KeyName)
-				r.Remote = red.Apply(r.Remote)
-				r.UserAgent = red.Apply(r.UserAgent)
-				r.Model = red.Apply(r.Model)
-				r.Backend = red.Apply(r.Backend)
-			}
-			for i := range snap.Agents {
-				a := &snap.Agents[i]
-				a.Name, a.KeyName, a.Namespace = red.Apply(a.Name), red.Apply(a.KeyName), red.Apply(a.Namespace)
-				a.Remote = red.Apply(a.Remote)
-				for j := range a.Models {
-					a.Models[j].Name = red.Apply(a.Models[j].Name)
-				}
-			}
+			redactLegacy(topview.NewRedactor(), &snap)
 		}
 		render(w, snap, time.Now(), false, opt.Rows)
 		return 0
@@ -203,7 +185,8 @@ func topOnce(ctx context.Context, w, errw io.Writer, src topview.Source, opt top
 }
 
 // legacyTop is the request table, redrawn, for a daemon without /stats.
-func legacyTop(ctx context.Context, client *http.Client, interval time.Duration) int {
+func legacyTop(ctx context.Context, client *http.Client, interval time.Duration, redact bool) int {
+	red := topview.NewRedactor() // one for the session, so names it learned stay masked
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -214,6 +197,9 @@ func legacyTop(ctx context.Context, client *http.Client, interval time.Duration)
 			}
 			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 			return 1
+		}
+		if redact {
+			redactLegacy(red, &snap)
 		}
 		render(os.Stdout, snap, time.Now(), true, 40)
 		select {
@@ -516,4 +502,29 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// redactLegacy masks what the old request table shows, as --redact does
+// on the full view.
+func redactLegacy(red *topview.Redactor, snap *adminapi.Snapshot) {
+	red.Learn(nil, snap.Agents)
+	for i := range snap.Requests {
+		red.Key(snap.Requests[i].KeyID, snap.Requests[i].KeyName)
+	}
+	for i := range snap.Requests {
+		r := &snap.Requests[i]
+		r.KeyID, r.KeyName = red.Apply(r.KeyID), red.Apply(r.KeyName)
+		r.Remote = red.Apply(r.Remote)
+		r.UserAgent = red.Apply(r.UserAgent)
+		r.Model = red.Apply(r.Model)
+		r.Backend = red.Apply(r.Backend)
+	}
+	for i := range snap.Agents {
+		a := &snap.Agents[i]
+		a.Name, a.KeyName, a.Namespace = red.Apply(a.Name), red.Apply(a.KeyName), red.Apply(a.Namespace)
+		a.Remote = red.Apply(a.Remote)
+		for j := range a.Models {
+			a.Models[j].Name = red.Apply(a.Models[j].Name)
+		}
+	}
 }
