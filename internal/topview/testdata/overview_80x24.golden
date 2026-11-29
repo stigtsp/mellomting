@@ -9,9 +9,9 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys├──────────────────╮╭┤Servers├───────────────╮╭┤Models├──────────────────╮
 │  KEY        INFLIGHT   ││  SERVER     SLOTS      ││  MODEL             REQ/S │
-│  coding_ag… ■■■■■ 8/8  ││  agent-lab… ■■■■ 24/24 ││  chat-large           10 │
-│  doc_index… ■■■·· 5/8  ││  ollama1    ■■■·· 2/4  ││  chat-fast             7 │
-│  batch_jobs 2          ││  gpu1       ■■·· 14/32 ││  local-30b           3.7 │
+│  coding_ag… ■■■■■ 8/8  ││  gpu2       cooldown … ││  chat-large           10 │
+│  doc_index… ■■■·· 5/8  ││  agent-lab… ok         ││  chat-fast             7 │
+│  batch_jobs 2          ││  ollama1    ok         ││  local-30b           3.7 │
 ╰────────────────────────╯╰────────────────────────╯╰──────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · ol… │

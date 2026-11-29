@@ -68,9 +68,9 @@ func columns(v View) []col {
 			{title: "FAILED/MIN", w: 10, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 16, drop: 5}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Servers:
-		return []col{{title: "SERVER", w: 12, flex: true}, {title: "KIND", w: 6, drop: 4}, {title: "SLOTS", w: 13},
-			{title: "QUEUE", w: 7, right: true}, {title: "ENGINE", w: 30}, {title: "REQ/S", w: 7, right: true},
-			{title: "FAILED/MIN", w: 10, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 5}, {title: "LAST 5M", w: 16, drop: 2}}
+		return []col{{title: "SERVER", w: 14}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 13}, {title: "SLOTS", w: 13},
+			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 22, flex: true, drop: 6}, {title: "REQ/S", w: 7, right: true},
+			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 3}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 4},
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 5},
@@ -301,7 +301,7 @@ type server struct {
 func servers(m *Model) []server {
 	var out []server
 	for _, s := range m.St.Servers {
-		out = append(out, server{name: s.Name, kind: "cfg", admitted: s.Admitted, max: s.MaxConcurrency, queued: s.Queued,
+		out = append(out, server{name: s.Name, kind: "config", admitted: s.Admitted, max: s.MaxConcurrency, queued: s.Queued,
 			queueMax: s.QueueSize, metrics: s.Metrics, health: s.Health, models: s.Models})
 	}
 	for i := range m.St.Agents {
@@ -359,6 +359,29 @@ func cooldown(s server, now time.Time) (time.Duration, string) {
 	return longest, model
 }
 
+// serverState is whether a server takes traffic: cooling down (some or
+// all of its models), an agent discovering or draining, or ok. rank
+// orders a load sort so a server out of rotation comes first.
+func serverState(s server, now time.Time) (text string, st term.Style, rank float64) {
+	if d, _ := cooldown(s, now); d > 0 {
+		cooling := 0
+		for _, h := range s.health {
+			if time.UnixMilli(h.CooldownUntilMillis).After(now) {
+				cooling++
+			}
+		}
+		text = "cooldown " + dur(d)
+		if n := len(s.models); n > 1 && cooling < n {
+			text += fmt.Sprintf(" (%d of %d models)", cooling, n)
+		}
+		return text, bad, 10
+	}
+	if a := s.agent; a != nil && a.State != "" && a.State != "serving" {
+		return a.State, warn, 5
+	}
+	return "ok", dim, 0
+}
+
 func serverRows(m *Model) []row {
 	var rows []row
 	now := m.now()
@@ -380,9 +403,7 @@ func serverRows(m *Model) []row {
 			queue = styled(fmt.Sprintf("%d/%d", s.queued, s.queueMax), st)
 		}
 		eng, est := engine(s.metrics)
-		if d, model := cooldown(s, now); d > 0 {
-			eng, est = fmt.Sprintf("cooldown %s %s", dur(d), model), bad
-		}
+		state, sst, rank := serverState(s, now)
 		errCell := styled("0", dim)
 		if errMin > 0 {
 			errCell = styled(num(errMin), bad)
@@ -393,9 +414,9 @@ func serverRows(m *Model) []row {
 		}
 		kind := s.kind
 		rows = append(rows, row{id: s.name, name: s.name, kind: "server",
-			cells: []cell{txt(s.name), styled(kind, dim), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
+			cells: []cell{txt(s.name), styled(kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
 				{graph: m.spark(h, completed), color: term.Ansi256(114), meter: -1}},
-			sortv: []float64{load + float64(s.queued), rps, errMin, 0}})
+			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}
 	return rows
 }

@@ -604,3 +604,18 @@ func TestAttentionOpensItsItem(t *testing.T) {
 		t.Fatalf("a showed %d lines, was %d", after, before)
 	}
 }
+
+// A server in cooldown says so in STATE, keeps its engine report, and
+// sorts first under load.
+func TestServerStateColumn(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.View = Servers
+	rows := viewRows(m, &ui)
+	if rows[0].id != "gpu2" || !strings.HasPrefix(rows[0].cells[2].text, "cooldown") {
+		t.Fatalf("first server %q state %q", rows[0].id, rows[0].cells[2].text)
+	}
+	if strings.Contains(rows[0].cells[5].text, "cooldown") {
+		t.Fatalf("cooldown still replaces the engine report: %q", rows[0].cells[5].text)
+	}
+}
