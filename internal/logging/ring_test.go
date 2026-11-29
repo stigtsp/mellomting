@@ -46,11 +46,18 @@ func TestRingBounds(t *testing.T) {
 		log.Info("tick", "v", strings.Repeat("x", 1000))
 	}
 	all, first := r.Since(0, 1<<30)
-	if len(all) > RingEntries || first != 11 && r.bytes <= RingBytes {
+	if len(all) > RingEntries || first == 1 || all[len(all)-1].Seq != RingEntries+10 {
 		t.Fatalf("%d entries from %d, %d bytes", len(all), first, r.bytes)
 	}
 	if r.bytes > RingBytes {
 		t.Fatalf("%d bytes held, bound %d", r.bytes, RingBytes)
+	}
+	sum := 0
+	for i := range r.entries {
+		sum += r.entries[i].size()
+	}
+	if sum != r.bytes {
+		t.Fatalf("byte count %d, records hold %d", r.bytes, sum)
 	}
 	if v := all[0].Attrs[0].Value; len(v) > maxValue || !strings.HasSuffix(v, "…") {
 		t.Fatalf("value not cut: %d bytes", len(v))
@@ -82,11 +89,11 @@ func TestRingKeepsWarningsOverAccessLines(t *testing.T) {
 		log.Info(AccessMsg, "status", 200)
 	}
 	all, first := r.Since(0, 1<<30)
-	if first != 1 || all[0].Msg != "mellomting ready" || all[1].Msg != "agent attach refused" || len(all) != RingEntries {
+	if first != 1 || all[0].Msg != "mellomting ready" || all[1].Msg != "agent attach refused" || len(all) > RingEntries || len(all) < RingEntries*15/16 {
 		t.Fatalf("first %d, %d entries, starting %q %q", first, len(all), all[0].Msg, all[1].Msg)
 	}
 	after, _ := r.Since(2, 1<<30)
-	if len(after) != RingEntries-2 || after[0].Seq <= 2 {
+	if len(after) != len(all)-2 || after[0].Seq <= 2 {
 		t.Fatalf("after 2: %d entries from %d", len(after), after[0].Seq)
 	}
 }

@@ -17,8 +17,8 @@ import (
 // is, without root to read the journal. It holds the same records the
 // logger writes, at the same level: nothing the log would not show.
 const (
-	// RingEntries and RingBytes bound the ring; the oldest records go
-	// first when either is reached.
+	// RingEntries and RingBytes bound the ring; when either is passed,
+	// records go until it holds 15/16 of both.
 	RingEntries = 2000
 	RingBytes   = 2 << 20
 	// The bounds on one record keep a single long value from evicting
@@ -100,17 +100,41 @@ func (r *Ring) add(e Entry) {
 	r.next++
 	r.entries = append(r.entries, e)
 	r.bytes += e.size()
-	for len(r.entries) > RingEntries || (r.bytes > RingBytes && len(r.entries) > 1) {
-		// The oldest minor record goes, else the oldest. Removing from
-		// the middle copies down, so the backing array stays bounded;
-		// at RingEntries a scan and copy cost microseconds.
-		i := slices.IndexFunc(r.entries[:len(r.entries)-1], func(e Entry) bool { return e.minor() })
-		if i < 0 {
-			i = 0
-		}
-		r.bytes -= r.entries[i].size()
-		r.entries = slices.Delete(r.entries, i, i+1)
+	if len(r.entries) > RingEntries || r.bytes > RingBytes {
+		r.evict()
 	}
+}
+
+// evict makes room: the oldest minor records first, then the oldest of
+// the rest, never the newest. It removes a sixteenth of the ring at
+// once, so a full ring compacts once per RingEntries/16 records rather
+// than copying itself on every log line, the access line's included.
+func (r *Ring) evict() {
+	n := len(r.entries) - RingEntries*15/16
+	b := r.bytes - RingBytes*15/16
+	drop := make([]bool, len(r.entries))
+	for _, minor := range []bool{true, false} {
+		for i := range r.entries[:len(r.entries)-1] {
+			if n <= 0 && b <= 0 {
+				break
+			}
+			if !drop[i] && r.entries[i].minor() == minor {
+				drop[i] = true
+				n--
+				b -= r.entries[i].size()
+			}
+		}
+	}
+	kept := r.entries[:0]
+	for i, e := range r.entries {
+		if drop[i] {
+			r.bytes -= e.size()
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	clear(r.entries[len(kept):]) // release the dropped records' strings
+	r.entries = kept
 }
 
 // Since returns the records after seq, oldest first, as many as fit in
@@ -120,9 +144,12 @@ func (r *Ring) Since(seq uint64, maxBytes int) (out []Entry, first uint64) {
 	if r == nil {
 		return nil, 0
 	}
+	// Copied under the lock and measured after it, so a reader does
+	// not hold up every log call while it marshals. A record is never
+	// changed once added, so sharing its Attrs is safe.
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if len(r.entries) == 0 {
+		r.mu.Unlock()
 		return nil, r.next
 	}
 	first = r.entries[0].Seq
@@ -132,15 +159,15 @@ func (r *Ring) Since(seq uint64, maxBytes int) (out []Entry, first uint64) {
 	if seq >= first {
 		i, _ = slices.BinarySearchFunc(r.entries, seq+1, func(e Entry, s uint64) int { return cmp.Compare(e.Seq, s) })
 	}
+	held := slices.Clone(r.entries[i:])
+	r.mu.Unlock()
 	used := 0
-	for ; i < len(r.entries); i++ {
-		e := r.entries[i]
+	for _, e := range held {
 		b, _ := json.Marshal(e)
 		if len(out) > 0 && used+len(b) > maxBytes {
 			break
 		}
 		used += len(b)
-		e.Attrs = append([]Attr(nil), e.Attrs...)
 		out = append(out, e)
 	}
 	return out, first
