@@ -214,7 +214,10 @@ func (f *frame) dayDetail(date string) ([]line, []graph) {
 		if day.Charged > 0 {
 			share = fmt.Sprintf("%3.0f%%", 100*float64(r.Charged)/float64(day.Charged))
 		}
-		lines = append(lines, line{{fmt.Sprintf("  %-16s", term.Truncate(f.m.usageName(int(by), r.ID), 16)), term.Style{}},
+		// Redacted before it is cut: a cut name no longer matches the
+		// name the redactor learned.
+		name := term.Truncate(f.m.show(f.ui, f.m.usageName(int(by), r.ID)), 16)
+		lines = append(lines, line{{fmt.Sprintf("  %-16s", name), term.Style{}},
 			{fmt.Sprintf("%7s %s", num(float64(r.Charged)), share), term.Style{Bold: true}},
 			{fmt.Sprintf(" · in %s · cached %s · out %s · reasoning %s", num(float64(r.In)), num(float64(r.Cached)),
 				num(float64(r.Out)), num(float64(r.Reasoning))), dim}})
