@@ -160,6 +160,10 @@ func sandboxCmd(args []string) int {
 	// or an unreadable one found by default, is a capability-only report
 	// (no mode); an explicit --config that cannot be loaded is an error.
 	mode, minABI := "", landlock.DefaultMinimumABI
+	if resolveErr != nil && !errors.Is(resolveErr, errNoConfig) {
+		fmt.Fprintf(os.Stderr, "mellomting: sandbox check failed: %v\n", resolveErr)
+		return 1
+	}
 	loadErr := resolveErr
 	var cfg *config.Config
 	if loadErr == nil {

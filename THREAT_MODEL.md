@@ -32,6 +32,13 @@ This summarizes the threats and limits defined in [the design](docs/PLAN.md).
    another key's, and attaching never makes the proxy dial out. Per
    deployment, short-lived agent keys are advised (PLAN §104.7).
 
+5. Local users are untrusted unless they are root or the service account.
+   The admin socket that `mellomting top` reads is on by default; it is
+   `0600` and off the ingress, because it shows every caller's address,
+   user agent and token use (PLAN §43). Without `--config`, root reads only
+   `/etc/mellomting`, and a per-user configuration that someone else owns
+   or can write is refused (PLAN §77a.1).
+
 ## What the sandbox does not solve
 
 If Mellomting is compromised, an attacker may still misuse what Mellomting

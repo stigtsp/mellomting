@@ -18,6 +18,15 @@ const (
 	originUser   = "user"
 )
 
+// errNoConfig marks a resolver error that found no configuration at all,
+// as opposed to one it found and refused.
+var errNoConfig = errors.New("no configuration")
+
+// actsAsRoot reports a caller that must not take paths from its
+// environment: root, and a setuid binary, whose environment belongs to
+// whoever ran it.
+func actsAsRoot(uid, euid int) bool { return euid == 0 || uid != euid }
+
 // systemConfigPath is the system configuration; a variable so tests need
 // not depend on the host's /etc.
 var systemConfigPath = config.DefaultConfigPath
@@ -48,9 +57,9 @@ func resolveConfigPath(explicit string, uid, euid int, getenv func(string) strin
 		return explicit, originFlag, nil
 	}
 	system := systemConfigPath
-	if euid == 0 || uid != euid {
+	if actsAsRoot(uid, euid) {
 		if !present(system) {
-			return "", "", fmt.Errorf("no configuration at %s; as root that is the only one read (run without sudo for your own)", system)
+			return "", "", fmt.Errorf("%w at %s; as root that is the only one read (run without sudo for your own)", errNoConfig, system)
 		}
 		return system, originSystem, nil
 	}
@@ -59,10 +68,14 @@ func resolveConfigPath(explicit string, uid, euid int, getenv func(string) strin
 		if present(system) {
 			return system, originSystem, nil
 		}
-		return "", "", fmt.Errorf("no configuration at %s, and no per-user one: %w", system, err)
+		return "", "", fmt.Errorf("%w at %s, and no per-user one: %v", errNoConfig, system, err)
 	}
 	user := filepath.Join(dir, "config.yaml")
-	switch sys, own := present(system), present(user); {
+	// Unlike the system path, a per-user one counts only when it can be
+	// seen: a HOME the caller cannot traverse (sudo -u with HOME kept)
+	// holds no configuration of theirs.
+	_, ownErr := os.Lstat(user)
+	switch sys, own := present(system), ownErr == nil; {
 	case sys && own:
 		return "", "", fmt.Errorf("two configurations, %s and %s; pass --config, or remove the one you do not use", system, user)
 	case own:
@@ -73,7 +86,7 @@ func resolveConfigPath(explicit string, uid, euid int, getenv func(string) strin
 	case sys:
 		return system, originSystem, nil
 	default:
-		return "", "", fmt.Errorf("no configuration at %s or %s; create one with mellomting init", user, system)
+		return "", "", fmt.Errorf("%w at %s or %s; create one with mellomting init", errNoConfig, user, system)
 	}
 }
 
@@ -89,7 +102,10 @@ func present(path string) bool {
 // have put there or could change: its directory and the file must be
 // real (no symlinks), owned by the caller, and writable by no one else.
 // A planted XDG_CONFIG_HOME then cannot steer a command to another
-// user's choice of key store or backends.
+// user's choice of key store or backends. The file is loaded by name
+// afterwards, so whoever can write a parent of the directory could swap
+// it in between; that is someone who already controls the caller's
+// environment or home.
 func checkUserConfig(path string) error {
 	if err := checkPrivate(filepath.Dir(path), true); err != nil {
 		return err

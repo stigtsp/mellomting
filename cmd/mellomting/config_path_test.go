@@ -452,3 +452,24 @@ func TestKeyOnAttachConfig(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 }
+
+// A per-user path the caller cannot see (sudo -u with HOME kept) is no
+// configuration of theirs: the system one is used, not refused as two.
+func TestResolveConfigPathUnreadableHome(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads through the permission bits")
+	}
+	sysPath, userPath, getenv := withConfigs(t, true, false)
+	home := filepath.Dir(filepath.Dir(filepath.Dir(userPath)))
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	got, _, err := resolveConfigPath("", os.Getuid(), os.Geteuid(), getenv)
+	if err != nil || got != sysPath {
+		t.Fatalf("got %q, %v; want %q", got, err, sysPath)
+	}
+}

@@ -214,11 +214,18 @@ Out of scope (follow-ups, not in this plan):
 
 Where the branch departed from this plan:
 
-- Per-user paths take an explicit `init --user` rather than following the
-  euid; without `--user` or `--config`, `init` run as a user refuses. Plain
-  `init` gets `--user` too, not only `--edge`, and also names an admin
-  socket under `$XDG_STATE_HOME/mellomting`.
-- A proxy opens `config.DefaultAdminSocket` unless configured otherwise.
+- Every command, not only `init`, picks its configuration without
+  `--config` by one rule (PLAN §77a.1): root reads `/etc` only and never
+  the environment; anyone else gets whichever of `/etc` and the per-user
+  configuration exists, and is refused when both do. `init` writes the
+  per-user directories for anyone but root, names an admin socket under
+  `$XDG_STATE_HOME/mellomting` for a proxy, and refuses to create a second
+  configuration beside a system one. `--user` remains as an explicit form.
+  `install` defaults to `~/.local` without root, and `install --launchd`
+  takes `--config` only to override that rule.
+- A proxy opens `config.DefaultAdminSocket` unless configured otherwise,
+  and gives it up with a warning where its directory is missing or not
+  writable.
 - The darwin rule against adopting a directory's group lives in
   `securefile.ServiceGroup`, so `key create` follows it as well as `init`.
 - Generated configurations leave out the default sandbox section.

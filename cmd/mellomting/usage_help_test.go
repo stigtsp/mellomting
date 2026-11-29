@@ -116,6 +116,11 @@ func TestInitNextStepsSystemConfig(t *testing.T) {
 			"initialized /etc/mellomting/config.yaml\nnext:\n  mellomting key create local\n  mellomting serve\n",
 		},
 		{
+			"per-user on macOS",
+			initArguments{ConfigPath: "/Users/a/.config/mellomting/config.yaml", User: true, LaunchdHint: true},
+			"initialized /Users/a/.config/mellomting/config.yaml\nnext:\n  mellomting key create local\n  mellomting serve\nor, to run it at login:\n  mellomting install --launchd\n",
+		},
+		{
 			"custom path with a unit",
 			initArguments{ConfigPath: "/srv/mt/config.yaml", UnitInstalled: true},
 			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config /srv/mt/config.yaml\n  mellomting serve --config /srv/mt/config.yaml\n",

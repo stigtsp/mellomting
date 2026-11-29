@@ -1713,8 +1713,8 @@ func TestInitUser(t *testing.T) {
 			t.Errorf("%s: %v, %v; want 0600", name, fi, err)
 		}
 	}
-	cfg := filepath.Join(dir, "config.yaml")
-	if !strings.Contains(stdout, "mellomting serve --config "+cfg) || strings.Contains(stdout, "sudo") {
+	// Every command finds the per-user configuration, so none needs --config.
+	if !strings.Contains(stdout, "mellomting serve\n") || strings.Contains(stdout, "--config") || strings.Contains(stdout, "sudo") {
 		t.Errorf("next steps:\n%s", stdout)
 	}
 }
@@ -1730,21 +1730,25 @@ func TestInitTarget(t *testing.T) {
 		goos            string
 		systemExists    bool
 		want, errHas    string
+		dryRun          bool
 	}{
-		{"explicit", false, true, 1000, "linux", true, originFlag, ""},
-		{"--user with --config", true, true, 1000, "linux", false, "", "exclude"},
-		{"root linux", false, false, 0, "linux", false, originSystem, ""},
-		{"root --user", true, false, 0, "linux", false, "", "without sudo"},
-		{"root macOS", false, false, 0, "darwin", false, "", "without sudo"},
-		{"root macOS explicit", false, true, 0, "darwin", false, originFlag, ""},
-		{"user", false, false, 1000, "linux", false, originUser, ""},
-		{"user macOS", false, false, 1000, "darwin", false, originUser, ""},
-		{"user --user", true, false, 1000, "darwin", false, originUser, ""},
-		{"user beside a system install", false, false, 1000, "linux", true, "", "use sudo"},
+		{"explicit", false, true, 1000, "linux", true, originFlag, "", false},
+		{"--user with --config", true, true, 1000, "linux", false, "", "exclude", false},
+		{"root linux", false, false, 0, "linux", false, originSystem, "", false},
+		{"root --user", true, false, 0, "linux", false, "", "without sudo", false},
+		{"root macOS", false, false, 0, "darwin", false, "", "without sudo", false},
+		{"root macOS explicit", false, true, 0, "darwin", false, originFlag, "", false},
+		{"user", false, false, 1000, "linux", false, originUser, "", false},
+		{"user macOS", false, false, 1000, "darwin", false, originUser, "", false},
+		{"user --user", true, false, 1000, "darwin", false, originUser, "", false},
+		{"user beside a system install", false, false, 1000, "linux", true, "", "use sudo", false},
+		// A dry run writes nothing, so it previews where a real run refuses.
+		{"user beside a system install, dry run", false, false, 1000, "linux", true, originUser, "", true},
+		{"root macOS, dry run", false, false, 0, "darwin", false, originSystem, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := initTarget(tc.user, tc.configSet, tc.euid, tc.goos, tc.systemExists)
+			got, err := initTarget(tc.user, tc.configSet, tc.euid == 0, tc.dryRun, tc.goos, tc.systemExists)
 			if tc.errHas != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.errHas) {
 					t.Fatalf("got %q, %v; want an error containing %q", got, err, tc.errHas)

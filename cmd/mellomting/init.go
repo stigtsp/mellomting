@@ -84,6 +84,9 @@ type initArguments struct {
 	// directory, both created by init.
 	User        bool
 	AdminSocket string
+	// LaunchdHint adds install --launchd to the next steps: on macOS,
+	// for anyone but root, whom it refuses.
+	LaunchdHint bool
 	// UnitInstalled reports a mellomting systemd unit on this host, from
 	// the installer or the Debian package: the unit, not `serve`, runs
 	// the daemon, so the next steps point at systemctl.
@@ -142,7 +145,7 @@ func initCmd(args []string) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	sandboxSet := set["sandbox"]
-	target, err := initTarget(user, set["config"], os.Geteuid(), runtime.GOOS, present(systemConfigPath))
+	target, err := initTarget(user, set["config"], actsAsRoot(os.Getuid(), os.Geteuid()), dryRun, runtime.GOOS, present(systemConfigPath))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 2
@@ -191,6 +194,7 @@ func initCmd(args []string) int {
 	parsed.UnitInstalled = unitInstalled
 	parsed.User = user
 	parsed.AdminSocket = adminSocket
+	parsed.LaunchdHint = runtime.GOOS == "darwin" && !actsAsRoot(os.Getuid(), os.Geteuid())
 	if err := parsed.Sandbox.preflight(parsed.SandboxMode, sandboxSet, initSandboxCheck); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 1
@@ -212,21 +216,22 @@ func overwriteError(existing []string) error {
 // directories. Root writes the system configuration and never reads HOME,
 // which under sudo may be the invoking user's; anyone else writes their
 // own. Either refuses where the result would be a second configuration
-// beside one that exists, which every later command would then refuse.
-func initTarget(user, configSet bool, euid int, goos string, systemExists bool) (string, error) {
+// beside one that exists, which every later command would then refuse;
+// a dry run, which writes nothing, previews instead.
+func initTarget(user, configSet, root, dryRun bool, goos string, systemExists bool) (string, error) {
 	sysDir := filepath.Dir(config.DefaultConfigPath)
 	switch {
 	case user && configSet:
 		return "", errors.New("--user and --config exclude each other")
 	case configSet:
 		return originFlag, nil
-	case euid == 0 && user:
+	case root && user:
 		return "", errors.New("--user writes your own configuration; run it without sudo")
-	case euid == 0 && goos == "darwin":
+	case root && goos == "darwin" && !dryRun:
 		return "", errors.New("on macOS mellomting runs as you: run init without sudo, or pass --config")
-	case euid == 0:
+	case root:
 		return originSystem, nil
-	case systemExists:
+	case systemExists && !dryRun:
 		return "", fmt.Errorf("this host has a system configuration in %s; use sudo to change it, or --config PATH for a separate one", sysDir)
 	default:
 		return originUser, nil
@@ -353,6 +358,9 @@ func printInitCompletion(w io.Writer, args initArguments) error {
 	}
 	_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  mellomting key create local%s\n  mellomting serve%s\n",
 		args.ConfigPath, configFlag, configFlag)
+	if err == nil && args.LaunchdHint {
+		_, err = fmt.Fprintf(w, "or, to run it at login:\n  mellomting install --launchd%s\n", configFlag)
+	}
 	return err
 }
 

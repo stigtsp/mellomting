@@ -3092,8 +3092,9 @@ authoritative.
 Every config-dependent CLI command MUST use one resolver:
 
 1. an explicit `--config PATH`, when supplied, never falling back;
-2. for root, `/etc/mellomting/config.yaml`; root MUST NOT consult `HOME` or
-   `XDG_*`, which under `sudo` may be the invoking user's;
+2. for root, and for a setuid binary (real and effective user differ),
+   `/etc/mellomting/config.yaml`; neither MUST consult `HOME` or `XDG_*`,
+   which under `sudo` may be the invoking user's;
 3. for anyone else, whichever of `/etc/mellomting/config.yaml` and
    `$XDG_CONFIG_HOME/mellomting/config.yaml` exists. With both, the command
    MUST refuse and name them; with neither, it MUST say so. A per-user

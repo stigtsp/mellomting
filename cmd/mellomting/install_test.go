@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"mellomting/internal/config"
 	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
 	"mellomting/internal/version"
@@ -502,5 +503,22 @@ func TestInstallLaunchdRelativePrefix(t *testing.T) {
 		if e.Name() != "config.yaml" {
 			t.Errorf("left behind: %s", e.Name())
 		}
+	}
+}
+
+// The preflight reads every file serve loads at startup, the CA included.
+func TestCheckStartupFilesAttachCA(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "agent.key")
+	if err := os.WriteFile(key, []byte("mt_agent_test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Attach: &config.Attach{KeyFile: key, CAFile: filepath.Join(dir, "missing-ca.pem")}}
+	if err := checkStartupFiles(cfg); err == nil || !strings.Contains(err.Error(), "attach.ca_file") {
+		t.Fatalf("err = %v, want attach.ca_file refused", err)
+	}
+	cfg.Attach.CAFile = ""
+	if err := checkStartupFiles(cfg); err != nil {
+		t.Fatal(err)
 	}
 }

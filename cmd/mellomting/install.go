@@ -16,6 +16,7 @@ import (
 	"mellomting/internal/config"
 	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
+	"mellomting/internal/tlsconfig"
 	"mellomting/internal/version"
 )
 
@@ -65,7 +66,7 @@ func installCmd(args []string) int {
 		return 2
 	}
 	if !set["prefix"] {
-		p, err := defaultPrefix(os.Geteuid(), os.Getenv("HOME"))
+		p, err := defaultPrefix(actsAsRoot(os.Getuid(), os.Geteuid()), os.Getenv("HOME"))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: install: %v\n", err)
 			return 1
@@ -177,8 +178,8 @@ func installLaunchd(prefix, configPath string) int {
 // defaultPrefix is where install puts the binary without --prefix: the
 // system prefix for root, ~/.local for anyone else, who could not write
 // the former and whose daemon runs as them.
-func defaultPrefix(euid int, home string) (string, error) {
-	if euid == 0 {
+func defaultPrefix(root bool, home string) (string, error) {
+	if root {
 		return defaultInstallPrefix, nil
 	}
 	if !filepath.IsAbs(home) {
@@ -197,9 +198,9 @@ func onPath(dir, path string) bool {
 	return false
 }
 
-// checkStartupFiles reads the secrets serve reads before it does
-// anything else, which config.Load leaves alone: the agent key, or the
-// pepper and users file. It contacts nothing.
+// checkStartupFiles reads the files serve reads before it does anything
+// else, which config.Load leaves alone: the agent's key and CA, or the
+// proxy's pepper, users file and TLS pair. It contacts nothing.
 func checkStartupFiles(cfg *config.Config) error {
 	if a := cfg.Attach; a != nil {
 		if _, err := readSecret(a.KeyFile); err != nil {
@@ -210,6 +211,11 @@ func checkStartupFiles(cfg *config.Config) error {
 				return fmt.Errorf("attach.backend_key_file: %w", err)
 			}
 		}
+		if a.CAFile != "" {
+			if _, err := securefile.ReadPublic(a.CAFile, 1<<20); err != nil {
+				return fmt.Errorf("attach.ca_file: %w", err)
+			}
+		}
 		return nil
 	}
 	if _, err := auth.LoadPepper(cfg.Auth.PepperFile); err != nil {
@@ -217,6 +223,11 @@ func checkStartupFiles(cfg *config.Config) error {
 	}
 	if _, err := auth.LoadUsers(cfg.Auth.UsersFile); err != nil {
 		return fmt.Errorf("auth.users_file: %w", err)
+	}
+	if t := cfg.Server.TLS; t.CertFile != "" || t.KeyFile != "" {
+		if _, err := tlsconfig.Files(t.CertFile, t.KeyFile); err != nil {
+			return fmt.Errorf("server.tls: %w", err)
+		}
 	}
 	return nil
 }
@@ -246,6 +257,8 @@ func launchdNextSteps(plist, logPath string) string {
 	fmt.Fprintf(&b, "  launchctl bootout gui/$(id -u)/%s && launchctl bootstrap gui/$(id -u) %s\n", launchd.Label, plist)
 	fmt.Fprintf(&b, "After changing the configuration or key:\n")
 	fmt.Fprintf(&b, "  launchctl kickstart -k gui/$(id -u)/%s\n", launchd.Label)
+	// ExitTimeOut is fixed from it at install time.
+	fmt.Fprintf(&b, "After changing shutdown.grace_period, rerun install --launchd and reload it.\n")
 	fmt.Fprintf(&b, "Log:\n  tail -f %s\n", logPath)
 	return b.String()
 }
