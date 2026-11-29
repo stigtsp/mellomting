@@ -145,7 +145,7 @@ func TestByteBound(t *testing.T) {
 		old = append(old, line(now.Add(-30*time.Hour), "k1", "m", "b", 1, 1, 2, "exact"))
 	}
 	write(t, p+".1", old...)
-	h, err := open(p, now, 2*len(old[0]))
+	h, err := open(p, now, 2*len(old[0]), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestLargeCurrentFileKeepsNewest(t *testing.T) {
 	}
 	lines = append(lines, line(now.Add(-time.Minute), "new", "m", "b", 1, 1, 2, "exact"))
 	write(t, p, lines...)
-	h, err := open(p, now, 3*len(lines[0]))
+	h, err := open(p, now, 3*len(lines[0]), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,5 +374,51 @@ func TestWindowsAreWholeClockHours(t *testing.T) {
 		if r := total(h.Totals(ByKey, Span, at), "k1"); r.Requests != sum {
 			t.Errorf("at %s: span total %d, hourly sum %d", at.Format("15:04:05"), r.Requests, sum)
 		}
+	}
+}
+
+// Days are local dates and reach back Days days, past the hourly span;
+// the total row counts every record; reasoning tokens are summed.
+func TestDaily(t *testing.T) {
+	oslo, err := time.LoadLocation("Europe/Oslo")
+	if err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, oslo)
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	reasoning := `{"time":"` + now.Add(-time.Hour).UTC().Format(time.RFC3339) + `","key_id":"k1","model":"m","backend":"b","input_tokens":5,"output_tokens":7,"reasoning_tokens":4,"charged_tokens":12,"status":200,"usage_status":"exact"}` + "\n"
+	write(t, p,
+		// 23:30 UTC on the 27th is 00:30 on the 28th in Oslo.
+		line(time.Date(2026, 11, 27, 23, 30, 0, 0, time.UTC), "k1", "m", "b", 1, 1, 2, "exact"),
+		line(now.AddDate(0, 0, -20), "k2", "m", "b", 10, 10, 20, "exact"),
+		line(now.AddDate(0, 0, -40), "k1", "m", "b", 1, 1, 2, "exact"),
+		line(now.Add(-time.Minute), "", "m", "b", 1, 1, 2, "exact"),
+		reasoning)
+	h, err := OpenIn(p, now, oslo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := h.Daily(ByKey, "k1", now)
+	if days[Days-1].ID != "2026-11-29" || days[Days-2].ID != "2026-11-28" {
+		t.Fatalf("dates %s %s", days[Days-2].ID, days[Days-1].ID)
+	}
+	if days[Days-2].Requests != 1 || days[Days-1].Reasoning != 4 || days[Days-1].Out != 7 {
+		t.Fatalf("k1 days: %+v %+v", days[Days-2], days[Days-1])
+	}
+	if d := h.Daily(ByKey, "k2", now)[Days-1-20]; d.Charged != 20 {
+		t.Fatalf("20 days back: %+v", d)
+	}
+	if r := total(h.Totals(ByKey, Span, now), "k2"); r.Requests != 0 {
+		t.Fatalf("a 20-day-old record in the hourly totals: %+v", r)
+	}
+	var all int64
+	for _, d := range h.Daily(ByKey, "", now) {
+		all += d.Requests
+	}
+	if all != 4 { // the 40-day-old record is out; the keyless one is in
+		t.Fatalf("total requests %d, want 4", all)
+	}
+	if names := h.DayNames(ByKey); len(names) != 2 || names[0].ID != "k2" {
+		t.Fatalf("names %+v", names)
 	}
 }

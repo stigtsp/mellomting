@@ -24,8 +24,12 @@ import (
 )
 
 const (
-	// Span is how far back history is kept.
+	// Span is how far back hourly history is kept.
 	Span = 7 * 24 * time.Hour
+	// Days is how many days of daily totals are kept, today included;
+	// a day costs one row per name, so they reach further back than
+	// the hours do.
+	Days = 31
 	// Hours is the number of hourly buckets Hourly returns.
 	Hours = int(Span / time.Hour)
 	// MaxBytes bounds how much log one Open reads, decompressed.
@@ -72,9 +76,14 @@ const (
 )
 
 // Row is the totals of one key, model or server.
+//
+// Cached is the part of In the server served from its prefix cache, and
+// Reasoning the part of Out a reasoning model spent thinking. Charged is
+// what was settled against quota: In plus Out, or the reservation for a
+// request whose usage was not reported (counted in Unknown).
 type Row struct {
-	ID                                          string
-	Requests, In, Out, Cached, Charged, Unknown int64
+	ID                                                     string
+	Requests, In, Out, Cached, Reasoning, Charged, Unknown int64
 }
 
 func (r *Row) add(o Row) {
@@ -82,6 +91,7 @@ func (r *Row) add(o Row) {
 	r.In += o.In
 	r.Out += o.Out
 	r.Cached += o.Cached
+	r.Reasoning += o.Reasoning
 	r.Charged += o.Charged
 	r.Unknown += o.Unknown
 }
@@ -89,10 +99,16 @@ func (r *Row) add(o Row) {
 // History is the hourly totals read so far. It is not safe for
 // concurrent use; top refreshes and renders from one goroutine.
 type History struct {
-	path      string
-	budget    int
-	dims      [3]map[string]map[int64]*Row // id → unix hour → totals
-	pairs     [len(pairDims)]map[[2]string]map[int64]*Row
+	path   string
+	budget int
+	dims   [3]map[string]map[int64]*Row // id → unix hour → totals
+	pairs  [len(pairDims)]map[[2]string]map[int64]*Row
+	// days and dayTotal are the daily totals by name and over every
+	// record, keyed by the local date as yyyymmdd, which sorts as dates.
+	days      [3]map[string]map[int32]*Row
+	dayTotal  map[int32]*Row
+	loc       *time.Location
+	hourBound time.Time // records before it are folded into days only
 	from, to  time.Time
 	truncated bool
 
@@ -102,12 +118,33 @@ type History struct {
 	info   os.FileInfo
 }
 
-// Open reads the accounting log at path and its rotations.
-func Open(path string, now time.Time) (*History, error) { return open(path, now, MaxBytes) }
+// Open reads the accounting log at path and its rotations, with days in
+// the local time zone.
+func Open(path string, now time.Time) (*History, error) { return OpenIn(path, now, time.Local) }
 
-func open(path string, now time.Time, budget int) (*History, error) {
-	h := &History{path: path, budget: budget}
+// OpenIn is Open with days in loc.
+func OpenIn(path string, now time.Time, loc *time.Location) (*History, error) {
+	return open(path, now, MaxBytes, loc)
+}
+
+func open(path string, now time.Time, budget int, loc *time.Location) (*History, error) {
+	if loc == nil {
+		loc = time.Local
+	}
+	h := &History{path: path, budget: budget, loc: loc}
 	return h, h.load(now)
+}
+
+// dayKey is t's local date as yyyymmdd.
+func (h *History) dayKey(t time.Time) int32 {
+	y, m, d := t.In(h.loc).Date()
+	return int32(y*10000 + int(m)*100 + d)
+}
+
+// dayBound is the start of the oldest day kept.
+func (h *History) dayBound(now time.Time) time.Time {
+	y, m, d := now.In(h.loc).Date()
+	return time.Date(y, m, d-(Days-1), 0, 0, 0, 0, h.loc)
 }
 
 func (h *History) load(now time.Time) error {
@@ -117,6 +154,11 @@ func (h *History) load(now time.Time) error {
 	for i := range h.pairs {
 		h.pairs[i] = make(map[[2]string]map[int64]*Row)
 	}
+	for i := range h.days {
+		h.days[i] = make(map[string]map[int32]*Row)
+	}
+	h.dayTotal = make(map[int32]*Row)
+	h.hourBound = now.Add(-Span)
 	h.from, h.to, h.truncated, h.offset, h.info = time.Time{}, time.Time{}, false, 0, nil
 
 	f, err := os.Open(h.path)
@@ -127,7 +169,7 @@ func (h *History) load(now time.Time) error {
 	if h.info, err = f.Stat(); err != nil {
 		return err
 	}
-	bound := now.Add(-Span)
+	bound := h.dayBound(now)
 	left := h.budget
 	// A live file larger than the budget is read from its tail, so what
 	// the cut loses is its oldest records.
@@ -273,6 +315,8 @@ type record struct {
 	Out     int64     `json:"output_tokens"`
 	Cached  int64     `json:"cached_tokens"`
 	Charged int64     `json:"charged_tokens"`
+	// Reasoning is reasoning_tokens, part of Out.
+	Reasoning int64 `json:"reasoning_tokens"`
 	// HTTPStatus is the reply's status; UsageStatus whether the
 	// backend reported usage.
 	HTTPStatus  int    `json:"status"`
@@ -289,15 +333,45 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 	if rec.Time.Before(bound) {
 		return rec.Time, true
 	}
-	row := Row{Requests: 1, In: max(rec.In, 0), Out: max(rec.Out, 0), Cached: max(rec.Cached, 0), Charged: max(rec.Charged, 0)}
+	row := Row{Requests: 1, In: max(rec.In, 0), Out: max(rec.Out, 0), Cached: max(rec.Cached, 0),
+		Reasoning: max(rec.Reasoning, 0), Charged: max(rec.Charged, 0)}
 	// Unknown is a backend's success without a usage report. Logs from
 	// before usage_status "none" also mark refusals and failures
 	// unknown; their status tells them apart.
 	if rec.UsageStatus == "unknown" && rec.HTTPStatus >= 200 && rec.HTTPStatus < 300 {
 		row.Unknown = 1
 	}
-	hour := rec.Time.Unix() / 3600
 	ids := [3]string{rec.KeyID, rec.Model, server(rec.Backend)}
+	day := h.dayKey(rec.Time)
+	addDay(h.dayTotal, day, row)
+	for d, id := range ids {
+		if id == "" {
+			continue
+		}
+		m := h.days[d]
+		days, ok := m[id]
+		if !ok {
+			if len(m) >= maxIDs {
+				id = OtherID
+				days = m[id]
+			}
+			if days == nil {
+				days = make(map[int32]*Row)
+				m[id] = days
+			}
+		}
+		addDay(days, day, row)
+	}
+	if h.from.IsZero() || rec.Time.Before(h.from) {
+		h.from = rec.Time
+	}
+	if rec.Time.After(h.to) {
+		h.to = rec.Time
+	}
+	if rec.Time.Before(h.hourBound) {
+		return rec.Time, true
+	}
+	hour := rec.Time.Unix() / 3600
 	for d, id := range ids {
 		if id == "" {
 			continue
@@ -339,13 +413,16 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		}
 		addHour(hours, hour, row)
 	}
-	if h.from.IsZero() || rec.Time.Before(h.from) {
-		h.from = rec.Time
-	}
-	if rec.Time.After(h.to) {
-		h.to = rec.Time
-	}
 	return rec.Time, true
+}
+
+func addDay(days map[int32]*Row, day int32, row Row) {
+	b := days[day]
+	if b == nil {
+		b = &Row{}
+		days[day] = b
+	}
+	b.add(row)
 }
 
 var (
@@ -394,7 +471,8 @@ func (h *History) Refresh(now time.Time) error {
 	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
 		return err
 	}
-	n, _, _, err := h.scan(f, now.Add(-Span), -1, true)
+	h.hourBound = now.Add(-Span)
+	n, _, _, err := h.scan(f, h.dayBound(now), -1, true)
 	h.offset += n
 	h.info = info
 	h.prune(now)
@@ -403,6 +481,24 @@ func (h *History) Refresh(now time.Time) error {
 
 // prune drops hours that left the span.
 func (h *History) prune(now time.Time) {
+	firstDay := h.dayKey(h.dayBound(now))
+	for _, m := range h.days {
+		for id, days := range m {
+			for d := range days {
+				if d < firstDay {
+					delete(days, d)
+				}
+			}
+			if len(days) == 0 {
+				delete(m, id)
+			}
+		}
+	}
+	for d := range h.dayTotal {
+		if d < firstDay {
+			delete(h.dayTotal, d)
+		}
+	}
 	first := firstHour(Span, now)
 	for _, m := range h.dims {
 		pruneHours(m, first)
@@ -525,6 +621,41 @@ func (h *History) Hourly(dim Dim, id string, now time.Time) [Hours]Row {
 			out[i].ID = id
 		}
 	}
+	return out
+}
+
+// Daily is one name's last Days days, oldest first, the last being
+// today; an empty id gives the totals over every record. Each row's ID
+// is its date, as 2006-01-02.
+func (h *History) Daily(dim Dim, id string, now time.Time) [Days]Row {
+	src := h.dayTotal
+	if id != "" {
+		src = h.days[dim][id]
+	}
+	var out [Days]Row
+	start := h.dayBound(now)
+	for i := range Days {
+		t := start.AddDate(0, 0, i)
+		if b := src[h.dayKey(t)]; b != nil {
+			out[i] = *b
+		}
+		out[i].ID = t.Format("2006-01-02")
+	}
+	return out
+}
+
+// DayNames lists every name with a record in the last Days days in dim,
+// largest charge first.
+func (h *History) DayNames(dim Dim) []Row {
+	var out []Row
+	for id, days := range h.days[dim] {
+		r := Row{ID: id}
+		for _, b := range days {
+			r.add(*b)
+		}
+		out = append(out, r)
+	}
+	sortRows(out)
 	return out
 }
 
