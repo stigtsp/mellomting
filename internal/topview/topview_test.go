@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -452,5 +453,35 @@ func TestPlainColorIsSparing(t *testing.T) {
 	// The KEYS heading's reset, then BACKENDS, MODELS and REQUESTS.
 	if strings.Count(tables, "\x1b[") != 1+2*3 {
 		t.Fatalf("colour inside tables:\n%q", tables)
+	}
+}
+
+// Bins sit on the clock: a second later the old columns are unchanged
+// and only the newest moves, so the graph scrolls rather than shimmers.
+func TestBinAligned(t *testing.T) {
+	series := func(end int64) []float64 { // value at second t is t%7
+		out := make([]float64, 300)
+		for i := range out {
+			out[i] = float64((end - 299 + int64(i)) % 7)
+		}
+		return out
+	}
+	a, b, c := bin(series(1003), 1003, 60), bin(series(1004), 1004, 60), bin(series(1005), 1005, 60)
+	if len(a) != 60 || len(b) != 60 || len(c) != 60 {
+		t.Fatalf("lengths %d %d %d", len(a), len(b), len(c))
+	}
+	// Within a bin only the newest column moves; crossing into the next
+	// shifts every column left by one.
+	if !slices.Equal(a[:59], b[:59]) || a[59] == b[59] {
+		t.Fatalf("old columns moved:\n%v\n%v", a, b)
+	}
+	if !slices.Equal(b[1:], c[:59]) {
+		t.Fatalf("not scrolled:\n%v\n%v", b, c)
+	}
+	if got := bin([]float64{1, 3, 5, 7}, 3, 2); !slices.Equal(got, []float64{2, 6}) {
+		t.Fatalf("bin = %v", got)
+	}
+	if got := bin([]float64{1, 2, 3}, 2, 9); len(got) != 3 {
+		t.Fatalf("short input rebinned: %v", got)
 	}
 }

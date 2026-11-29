@@ -191,15 +191,31 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 	if gh >= 2 {
 		f.put(x+1, y+1, lw-2, sub, dim, false)
 	}
-	gw := w - lw - 1
-	if gw < 4 {
-		return
-	}
+	// The label names the graph's top, the largest bin drawn; it has its
+	// own cells, since drawn over the graph it hid the newest seconds.
+	// Its width is fixed at that of the window's per-second peak, so the
+	// graph does not change width as the label does.
 	var peak float64
 	for _, v := range vals {
 		peak = max(peak, v)
 	}
-	lines := term.Braille(downsample(vals, 2*gw), gw, gh, peak)
+	gw := w - lw - 1
+	if peak > 0 {
+		gw -= term.Width("↑"+peakFmt(peak)) + 1
+	}
+	if gw < 4 {
+		return
+	}
+	binned := bin(vals, f.m.seq, 2*gw)
+	top := 0.0
+	for _, v := range binned {
+		top = max(top, v)
+	}
+	p := ""
+	if top > 0 {
+		p = "↑" + peakFmt(top)
+	}
+	lines := term.Braille(binned, gw, gh, top)
 	for r, line := range lines {
 		c := color
 		if c == 0 {
@@ -207,8 +223,7 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 		}
 		f.s.Text(x+lw, y+r, line, term.Style{FG: c})
 	}
-	if peak > 0 {
-		p := "↑" + peakFmt(peak)
+	if p != "" {
 		f.s.Text(x+w-1-term.Width(p), y, p, dim)
 	}
 }
@@ -533,7 +548,7 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		base.BG, base.Bold = row.BG, base.Bold || row.Bold
 	}
 	if c.graph != nil {
-		line := term.Braille(downsample(c.graph, 2*w), w, 1, c.gtop)[0]
+		line := term.Braille(bin(c.graph, f.m.seq, 2*w), w, 1, c.gtop)[0]
 		f.s.Text(x, y, line, term.Style{FG: c.color, BG: row.BG})
 		return
 	}

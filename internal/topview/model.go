@@ -254,30 +254,66 @@ func (m *Model) perMin(h *hist, f func(*stats.BucketExport) float64) float64 {
 	return h.sum(m.seq, 60, f)
 }
 
-// spark is the whole window of f, n points, each the mean of its
-// stretch of seconds.
-func (m *Model) spark(h *hist, n int, f func(*stats.BucketExport) float64) []float64 {
-	if h == nil || n <= 0 {
-		return make([]float64, max(n, 0))
+// spark is the whole window of f, one value a second, ending at m.seq;
+// the graph that draws it bins it to its width.
+func (m *Model) spark(h *hist, f func(*stats.BucketExport) float64) []float64 {
+	if h == nil {
+		return make([]float64, window)
 	}
-	return downsample(h.values(m.seq, window, f), n)
+	return h.values(m.seq, window, f)
 }
 
-func downsample(v []float64, n int) []float64 {
-	if n >= len(v) {
+// bin reduces per-second values ending at second end to at most n, each
+// the mean of a whole number of seconds. The bins are aligned to the
+// daemon's clock rather than to the window's edge, so as time passes the
+// graph scrolls by one column every step seconds and only the newest
+// column changes in between, as btop's graphs do; re-dividing the window
+// on every poll moved every boundary and made the whole graph shimmer.
+// The step rounds down, so the graph fills its width and the oldest
+// seconds that do not fit are left out; the oldest bin is dropped when
+// it would be partial.
+func bin(v []float64, end int64, n int) []float64 {
+	if n <= 0 {
+		return nil
+	}
+	if len(v) <= n {
 		return v
 	}
-	out := make([]float64, n)
-	for i := range n {
-		lo, hi := i*len(v)/n, (i+1)*len(v)/n
-		var s float64
-		for _, x := range v[lo:hi] {
-			s += x
-		}
-		out[i] = s / float64(max(hi-lo, 1))
+	step := len(v) / n
+	if step == 1 {
+		return v[len(v)-n:]
 	}
-	return out
+	first := end - int64(len(v)) + 1
+	var out []float64
+	var sum float64
+	cnt := 0
+	key := floorDiv(first, step)
+	full := mod(first, step) == 0
+	for i, x := range v {
+		if k := floorDiv(first+int64(i), step); k != key {
+			if full {
+				out = append(out, sum/float64(cnt))
+			}
+			key, sum, cnt, full = k, 0, 0, true
+		}
+		sum += x
+		cnt++
+	}
+	// The newest bin is partial too, but it is the present: show the
+	// mean of the seconds it has.
+	out = append(out, sum/float64(cnt))
+	return out[max(0, len(out)-n):]
 }
+
+func floorDiv(a int64, b int) int64 {
+	q := a / int64(b)
+	if a%int64(b) < 0 {
+		q--
+	}
+	return q
+}
+
+func mod(a int64, b int) int64 { return a - floorDiv(a, b)*int64(b) }
 
 // percentile estimates a duration percentile over the window from the
 // histogram, interpolating within the bucket it falls in; ok is false

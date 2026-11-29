@@ -200,7 +200,7 @@ func keyRows(m *Model) []row {
 			lim = styled(fmt.Sprintf("%.0f%%", 100*f), st)
 		}
 		r.cells = []cell{txt(name), meterCell, txt(rateText), refCell, txt(num(tok)), p50, quota, lim,
-			{graph: m.spark(h, 32, offered), color: term.Ansi256(75), meter: -1}}
+			{graph: m.spark(h, offered), color: term.Ansi256(75), meter: -1}}
 		r.sortv = []float64{refMin, float64(inflightN), rps, tok, 0}
 		rows = append(rows, r)
 	}
@@ -268,7 +268,7 @@ func modelRows(m *Model) []row {
 		slices.Sort(srv)
 		rows = append(rows, row{id: name, name: name, kind: "model",
 			cells: []cell{txt(name), txt(num(rps)), txt(num(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
-				{graph: m.spark(h, 32, completed), color: term.Ansi256(141), meter: -1}},
+				{graph: m.spark(h, completed), color: term.Ansi256(141), meter: -1}},
 			sortv: []float64{rps, tok, errMin, 0}})
 	}
 	return rows
@@ -392,7 +392,7 @@ func serverRows(m *Model) []row {
 		kind := s.kind
 		rows = append(rows, row{id: s.name, name: s.name, kind: "server",
 			cells: []cell{txt(s.name), styled(kind, dim), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
-				{graph: m.spark(h, 32, completed), color: term.Ansi256(114), meter: -1}},
+				{graph: m.spark(h, completed), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{load + float64(s.queued), rps, errMin, 0}})
 	}
 	return rows
