@@ -232,11 +232,18 @@ func (m *Model) ids(dim string) []string {
 	return out
 }
 
-// Per-bucket figures.
-func completed(b *stats.BucketExport) float64 { return float64(b.OK + b.C4xx + b.C5xx) }
+// Per-bucket figures. Every offered request is refused or attempted;
+// an attempt is succeeded (finished without error), failed (a 5xx, or
+// a stream that broke after its 200) or a client error (4xx).
+// completed is the older name for attempted, kept while the views move
+// to the precise names. A daemon too old to send Broken counts a broken
+// stream as succeeded.
+func attempted(b *stats.BucketExport) float64 { return float64(b.OK + b.C4xx + b.C5xx) }
+func completed(b *stats.BucketExport) float64 { return attempted(b) }
+func succeeded(b *stats.BucketExport) float64 { return float64(b.OK - min(b.Broken, b.OK)) }
 func offered(b *stats.BucketExport) float64   { return float64(b.OK + b.C4xx + b.C5xx + b.Refused) }
 func refused(b *stats.BucketExport) float64   { return float64(b.Refused) }
-func failed(b *stats.BucketExport) float64    { return float64(b.C5xx) }
+func failed(b *stats.BucketExport) float64    { return float64(b.C5xx + min(b.Broken, b.OK)) }
 func tokOut(b *stats.BucketExport) float64    { return float64(b.TokensOut) }
 func tokIn(b *stats.BucketExport) float64     { return float64(b.TokensIn) }
 func tokAll(b *stats.BucketExport) float64    { return float64(b.TokensIn + b.TokensOut) }

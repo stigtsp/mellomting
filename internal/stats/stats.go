@@ -141,6 +141,7 @@ func histIndex(ms int64) int {
 type bucket struct {
 	sec               int64 // unix second this slot holds; stale otherwise
 	ok, c4xx, c5xx    uint32
+	broken            uint32 // of ok: a stream that failed after its headers
 	refused           uint32
 	refusals          [len(refusals)]uint32
 	bytesIn, bytesOut int64
@@ -300,6 +301,10 @@ func (s *Store) Record(smp Sample) {
 		}
 		return
 	}
+	// A 2xx with an error class is a stream that broke after its
+	// headers: it counts under ok, which is the status the client got,
+	// and under broken, so a reader can tell it from a success.
+	broken := smp.Status < 400 && smp.ErrorClass != "" && smp.ErrorClass != "ok"
 	ttfb, dur := smp.TTFB.Milliseconds(), smp.Duration.Milliseconds()
 	for _, se := range targets {
 		if se == nil {
@@ -313,8 +318,11 @@ func (s *Store) Record(smp Sample) {
 			b.c4xx++
 		default:
 			b.ok++
+			if broken {
+				b.broken++
+			}
 		}
-		if smp.Status >= 400 {
+		if smp.Status >= 400 || broken {
 			se.addError(smp.ErrorClass, sec)
 		}
 		b.bytesIn += smp.BytesIn

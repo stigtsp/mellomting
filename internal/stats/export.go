@@ -8,9 +8,16 @@ import (
 
 // BucketExport is one second of one series. Zero fields are omitted, so
 // a quiet second costs a few bytes.
+//
+// OK, C4xx and C5xx count requests by the status the client got, and
+// partition every request that was not refused. Broken is the part of
+// OK whose stream failed after its headers; its class is in the
+// series' Errors. A request finished without error is OK - Broken, and
+// one that failed on the server side is C5xx + Broken.
 type BucketExport struct {
 	Seq       int64                  `json:"seq"`
 	OK        uint32                 `json:"ok,omitempty"`
+	Broken    uint32                 `json:"broken,omitempty"`
 	C4xx      uint32                 `json:"c4xx,omitempty"`
 	C5xx      uint32                 `json:"c5xx,omitempty"`
 	Refused   uint32                 `json:"refused,omitempty"`
@@ -153,7 +160,7 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 			continue
 		}
 		be := BucketExport{
-			Seq: b.sec, OK: b.ok, C4xx: b.c4xx, C5xx: b.c5xx, Refused: b.refused,
+			Seq: b.sec, OK: b.ok, Broken: b.broken, C4xx: b.c4xx, C5xx: b.c5xx, Refused: b.refused,
 			BytesIn: b.bytesIn, BytesOut: b.bytesOut, TokensIn: b.tokIn, TokensOut: b.tokOut,
 			TTFBSumMs: b.ttfbSum, TTFBN: b.ttfbN, DurSumMs: b.durSum,
 			Gauged: b.gauged, Inflight: b.inflight, AtLimit: b.atLimit,
