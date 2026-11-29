@@ -49,7 +49,7 @@ func topCmd(args []string) int {
 	fs.DurationVar(&interval, "interval", time.Second, "refresh `INTERVAL`")
 	fs.BoolVar(&once, "once", false, "print one snapshot as plain text and exit")
 	fs.IntVar(&rows, "rows", 0, "most requests --once prints (default all)")
-	fs.BoolVar(&redact, "redact", false, "black out IP addresses, key and agent names but their first character (toggle with r)")
+	fs.BoolVar(&redact, "redact", false, "mask IP addresses, key and agent names but their first character (toggle with r)")
 	fs.BoolVar(&simulate, "simulate", false, "show a made-up busy daemon, to try the view without one")
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
@@ -498,24 +498,25 @@ func truncate(s string, n int) string {
 // redactLegacy masks what the old request table shows, as --redact does
 // on the full view.
 func redactLegacy(red *topview.Redactor, snap *adminapi.Snapshot) {
+	mask := topview.Mask
 	red.Learn(nil, snap.Agents)
 	for i := range snap.Requests {
 		red.Key(snap.Requests[i].KeyID, snap.Requests[i].KeyName)
 	}
 	for i := range snap.Requests {
 		r := &snap.Requests[i]
-		r.KeyID, r.KeyName = red.Apply(r.KeyID), red.Apply(r.KeyName)
-		r.Remote = red.Apply(r.Remote)
-		r.UserAgent = red.Apply(r.UserAgent)
-		r.Model = red.Apply(r.Model)
-		r.Backend = red.Apply(r.Backend)
+		r.KeyID, r.KeyName = mask(r.KeyID), mask(r.KeyName)
+		r.Remote = topview.Addrs(r.Remote)
+		r.UserAgent = red.Scan(r.UserAgent)
+		r.Model = red.Model(r.Model)
+		r.Backend = red.Server(r.Backend)
 	}
 	for i := range snap.Agents {
 		a := &snap.Agents[i]
-		a.Name, a.KeyName, a.Namespace = red.Apply(a.Name), red.Apply(a.KeyName), red.Apply(a.Namespace)
-		a.Remote = red.Apply(a.Remote)
+		a.Name, a.KeyName, a.Namespace = mask(a.Name), mask(a.KeyName), mask(a.Namespace)
+		a.Remote = topview.Addrs(a.Remote)
 		for j := range a.Models {
-			a.Models[j].Name = red.Apply(a.Models[j].Name)
+			a.Models[j].Name = red.Model(a.Models[j].Name)
 		}
 	}
 }

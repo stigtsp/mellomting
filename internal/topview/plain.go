@@ -17,6 +17,7 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 	m := NewModel(opt.Loc)
 	m.Apply(st)
 	ui := NewUI(opt)
+	m.redact = ui.Redact
 	show := func(s string) string { return m.show(&ui, s) }
 	g := &m.global
 	reason, _ := m.refusalReason(g, 10)

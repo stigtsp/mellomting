@@ -32,26 +32,27 @@ func attention(m *Model) []attn {
 	}
 	now := m.now()
 	for _, s := range servers(m) {
+		sn := m.serverT(s.name)
 		if d, model := cooldown(s, now); d > 0 {
-			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s: %s in cooldown, not routed there for %s more", s.name, model, dur(d))
+			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), dur(d))
 		}
 		if s.queued > 0 {
 			if s.queueMax > 0 {
-				add(2*float64(s.queued), warn, "server:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", s.name, s.queued, s.queueMax, s.max)
+				add(2*float64(s.queued), warn, "server:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", sn, s.queued, s.queueMax, s.max)
 			} else {
-				add(2*float64(s.queued), warn, "server:"+s.name, "%s: %d queued at the edge, max_concurrency %d reached", s.name, s.queued, s.max)
+				add(2*float64(s.queued), warn, "server:"+s.name, "%s: %d queued at the edge, max_concurrency %d reached", sn, s.queued, s.max)
 			}
 		}
 		if r := s.metrics; r != nil && r.HasQueue && r.Waiting > 0 {
 			add(2*r.Waiting, warn, "server:"+s.name, "%s %s queueing %.0f (%.0f running, KV %.0f%%)",
-				s.name, engineName(r.Engine), r.Waiting, r.Running, r.KVPercent)
+				sn, engineName(r.Engine), r.Waiting, r.Running, r.KVPercent)
 		}
 		h := m.get("server", s.name)
 		if n := m.perMin(h, failed); n > 0 {
 			// The class is from the whole window: buckets count
 			// failures by status, not by class.
 			class, _ := dominant(h.errors)
-			add(n, bad, "server:"+s.name, "%s failed %s/min (5m: mostly %s)", s.name, num(n), class)
+			add(n, bad, "server:"+s.name, "%s failed %s/min (5m: mostly %s)", sn, num(n), class)
 		}
 	}
 	for _, k := range keyRows(m) {
@@ -70,7 +71,7 @@ func attention(m *Model) []attn {
 				limit = fmt.Sprintf("%s (%s)", limit, num(ki.RequestsPerSecond))
 			}
 		}
-		add(n, bad, "key:"+k.id, "%s refused %s/min by %s", k.name, num(n), limit)
+		add(n, bad, "key:"+k.id, "%s refused %s/min by %s", m.nameT(k.name), num(n), limit)
 	}
 	// Refusals no key is to blame for: the daemon-wide limits and
 	// unauthenticated requests.
@@ -87,7 +88,7 @@ func attention(m *Model) []attn {
 	for i := range m.St.Keys {
 		k := &m.St.Keys[i]
 		if k.TokensPerHour > 0 && float64(k.HourUsed) >= 0.9*float64(k.TokensPerHour) {
-			l := fmt.Sprintf("%s at %.0f%% of tokens_per_hour", k.Name, 100*float64(k.HourUsed)/float64(k.TokensPerHour))
+			l := fmt.Sprintf("%s at %.0f%% of tokens_per_hour", m.nameT(k.Name), 100*float64(k.HourUsed)/float64(k.TokensPerHour))
 			if k.HourResetsMillis > 0 {
 				l += ", resets " + time.UnixMilli(k.HourResetsMillis).In(m.Loc).Format("15:04")
 			}
@@ -143,9 +144,10 @@ func (f *frame) target(r row) row {
 	kind, id, _ := strings.Cut(r.ref, ":")
 	switch kind {
 	case "key":
-		return row{id: r.ref, kind: kind, name: keyName(f.m, id)}
+		name := keyName(f.m, id)
+		return row{id: r.ref, kind: kind, name: name, shown: f.m.nameT(name)}
 	case "server":
-		return row{id: r.ref, kind: kind, name: id}
+		return row{id: r.ref, kind: kind, name: id, shown: f.m.serverT(id)}
 	}
 	return r
 }

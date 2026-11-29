@@ -99,6 +99,8 @@ type Model struct {
 	err string // why the last poll failed; the banner
 
 	red *Redactor
+	// redact is the UI's redaction setting, for the frame being built.
+	redact bool
 
 	usage    *usagehist.History
 	usageErr string

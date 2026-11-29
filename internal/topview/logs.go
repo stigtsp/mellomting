@@ -122,18 +122,19 @@ func logRows(m *Model, ui *UIState) []row {
 		if !ui.logShown(e) {
 			continue
 		}
-		text := logText(e)
-		key := e.Level + "\x00" + text
+		// Runs fold on what was written, not on what redaction leaves.
+		key := e.Level + "\x00" + logKey(e)
 		if len(rows) > 0 && key == last {
 			r := &rows[len(rows)-1]
 			r.count++
-			r.cells[2].segs = logSegs(e, r.count)
+			r.cells[2].segs = m.logSegs(e, r.count)
 			r.cells[0] = txt(m.logTime(e.TimeMillis)) // the newest of the run
 			continue
 		}
 		last = key
-		rows = append(rows, row{id: strconv.FormatUint(e.Seq, 10), name: text, kind: "log", count: 1,
-			cells: []cell{txt(m.logTime(e.TimeMillis)), styled(levelTag(e.Level)), {meter: -1, segs: logSegs(e, 1)}}})
+		text := m.logText(e)
+		rows = append(rows, row{id: strconv.FormatUint(e.Seq, 10), name: text, shown: text, kind: "log", count: 1,
+			cells: []cell{txt(m.logTime(e.TimeMillis)), styled(levelTag(e.Level)), {meter: -1, segs: m.logSegs(e, 1)}}})
 	}
 	return rows
 }
@@ -159,13 +160,23 @@ func levelTag(l string) (string, term.Style) {
 	return "INF", term.Style{FG: term.Ansi256(75)}
 }
 
-// logText is a record as one line of plain text, for the filter and
-// for telling repeats apart.
-func logText(e *logging.Entry) string {
+// logKey tells repeats apart.
+func logKey(e *logging.Entry) string {
 	var b strings.Builder
 	b.WriteString(e.Msg)
 	for _, a := range e.Attrs {
-		b.WriteString(" " + a.Key + "=" + quote(a.Value))
+		b.WriteString("\x00" + a.Key + "\x00" + a.Value)
+	}
+	return b.String()
+}
+
+// logText is a record as one line of plain text, as shown, for the
+// filter.
+func (m *Model) logText(e *logging.Entry) string {
+	var b strings.Builder
+	b.WriteString(e.Msg)
+	for _, a := range e.Attrs {
+		b.WriteString(" " + a.Key + "=" + quote(m.logValue(a.Key, a.Value)))
 	}
 	return b.String()
 }
@@ -180,7 +191,7 @@ func quote(v string) string {
 // logSegs styles a record's line: the message, then its fields with the
 // names dimmed and the values that say something went wrong coloured.
 // The access line is summarised instead; its detail has every field.
-func logSegs(e *logging.Entry, count int) []seg {
+func (m *Model) logSegs(e *logging.Entry, count int) []seg {
 	var out []seg
 	if count > 1 {
 		out = append(out, seg{fmt.Sprintf("×%d ", count), term.Style{FG: warn.FG, Bold: true}})
@@ -190,11 +201,11 @@ func logSegs(e *logging.Entry, count int) []seg {
 		msgSt.FG = bad.FG
 	}
 	if e.Msg == logging.AccessMsg {
-		return append(out, accessSegs(e)...)
+		return append(out, m.accessSegs(e)...)
 	}
 	out = append(out, seg{e.Msg, msgSt})
 	for _, a := range e.Attrs {
-		out = append(out, seg{"  " + a.Key + "=", dim}, seg{quote(a.Value), valueStyle(a.Key, a.Value)})
+		out = append(out, seg{"  " + a.Key + "=", dim}, seg{quote(m.logValue(a.Key, a.Value)), valueStyle(a.Key, a.Value)})
 	}
 	return out
 }
@@ -218,7 +229,7 @@ func valueStyle(k, v string) term.Style {
 // accessSegs summarise the access line, most telling first so a narrow
 // terminal cuts the least: how it ended, how long it took, who, which
 // model on which server, the endpoint.
-func accessSegs(e *logging.Entry) []seg {
+func (m *Model) accessSegs(e *logging.Entry) []seg {
 	status, class := attr(e, "status"), attr(e, "error_class")
 	st := valueStyle("status", status)
 	if st == (term.Style{}) {
@@ -231,12 +242,12 @@ func accessSegs(e *logging.Entry) []seg {
 	if d, err := strconv.ParseInt(attr(e, "duration_ms"), 10, 64); err == nil {
 		out = append(out, seg{fmt.Sprintf(" %6s", dur(ms(d))), term.Style{}})
 	}
-	out = append(out, seg{"  " + attr(e, "key_name"), term.Style{Bold: true}})
-	if m := attr(e, "public_model"); m != "" {
-		out = append(out, seg{"  " + m, term.Style{}})
+	out = append(out, seg{"  " + m.nameT(attr(e, "key_name")), term.Style{Bold: true}})
+	if pm := attr(e, "public_model"); pm != "" {
+		out = append(out, seg{"  " + m.modelT(pm), term.Style{}})
 	}
 	if b := attr(e, "backend"); b != "" {
-		out = append(out, seg{" → " + usagehist.Server(b), term.Style{}})
+		out = append(out, seg{" → " + m.serverT(usagehist.Server(b)), term.Style{}})
 	}
 	if ep := attr(e, "endpoint"); ep != "" {
 		_, path, _ := strings.Cut(ep, " ")
@@ -249,6 +260,28 @@ func accessSegs(e *logging.Entry) []seg {
 		out = append(out, seg{"  retried " + r, warn})
 	}
 	return out
+}
+
+// logValue is a field's value as shown: masked, with redaction on, for
+// what the field is. The fields are the daemon's (proxy.go's access
+// line, agent/edge.go, httpapi); one top does not know is scanned for
+// every learned name, so text it cannot classify fails closed. The
+// message itself is a constant in the daemon's source and never names
+// anyone.
+func (m *Model) logValue(k, v string) string {
+	switch k {
+	case "key_id", "key_name", "key", "agent", "namespace":
+		return m.nameT(v)
+	case "backend", "server":
+		return m.serverT(v)
+	case "public_model", "model":
+		return m.modelT(v)
+	case "request_id", "endpoint", "status", "duration_ms", "bytes_in", "bytes_out", "tokens_in", "tokens_out",
+		"tokens_total", "usage_status", "retry_count", "queue_ms", "error_class", "class", "reason", "suppressed",
+		"path", "address", "network", "version", "tls", "mode", "signal":
+		return v
+	}
+	return m.scanT(v)
 }
 
 func (m *Model) logEntry(id string) *logging.Entry {
@@ -297,7 +330,7 @@ func (f *frame) logDetail(r row, w int) []line {
 			// Redacted before it is wrapped: a name cut at the wrap no
 			// longer matches what the redactor learned. Masking keeps
 			// the rune count, so the wrap is the same either way.
-			v := []rune(f.m.show(f.ui, a.Value))
+			v := []rune(f.m.show(f.ui, f.m.logValue(a.Key, a.Value)))
 			for first := true; first || len(v) > 0; first = false {
 				n := min(len(v), vw)
 				k := ""

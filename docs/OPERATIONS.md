@@ -540,10 +540,13 @@ The Usage view reads the accounting log and its rotations directly, so run
 `top` as a user who can read it; if it cannot, that view says so and the rest
 still work.
 
-`r` (or `--redact`) blacks out IP addresses, key names and agent names for
+`r` (or `--redact`) masks IP addresses, key names and agent names for
 screenshots and screen sharing, keeping each one's first character
-(`c████████████`); a key's agent namespace goes too, inside model names. User
-agents are shown apart from any address in them. `--once`, or output
+(`c░░░░░░░░░░░░`); a key's agent namespace goes too, as a model name's
+prefix. A name is masked where it is a name: a configured server, a log
+message or a hint that shares a word with a key stays readable. User
+agents and log fields `top` does not know are the exception, with every
+known name masked wherever it appears in them. `--once`, or output
 that is not a terminal, prints plain text; `NO_COLOR` turns colour off. A
 daemon older than this `top` gets the old request table.
 

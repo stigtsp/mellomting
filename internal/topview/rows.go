@@ -23,6 +23,7 @@ type row struct {
 	kind     string // key, server, model, request, usage, attn, log
 	cells    []cell
 	sortv    []float64
+	shown    string // name as drawn, masked when redacting; see display
 	ref      string // an Attention line's item, kind:id, whose detail Enter opens
 	st       term.Style
 	count    int // a log line: how many times in a row it was written
@@ -100,6 +101,7 @@ func dayColumns() []col {
 
 // viewRows lists the current view's items, filtered and sorted.
 func viewRows(m *Model, ui *UIState) []row {
+	m.redact = ui.Redact
 	var rows []row
 	switch ui.View {
 	case Overview:
@@ -128,7 +130,7 @@ func viewRows(m *Model, ui *UIState) []row {
 	if ui.Filter != "" {
 		f := strings.ToLower(ui.Filter)
 		rows = slices.DeleteFunc(rows, func(r row) bool {
-			return !strings.Contains(strings.ToLower(m.show(ui, r.name)), f)
+			return !strings.Contains(strings.ToLower(m.show(ui, m.display(r))), f)
 		})
 	}
 	if modes := sortModes[ui.View]; len(modes) > 0 && !unsorted(ui) {
@@ -146,11 +148,48 @@ func viewRows(m *Model, ui *UIState) []row {
 	return rows
 }
 
-// show is text as displayed: sanitized, and redacted when on.
+// show is text as drawn: sanitized, and with redaction on, its
+// addresses masked. Names are masked where each field is put into
+// text, by the helpers below.
 func (m *Model) show(ui *UIState, s string) string {
 	s = term.Sanitize(s)
 	if ui.Redact {
-		s = m.red.Apply(s)
+		s = Addrs(s)
+	}
+	return s
+}
+
+// The ...T helpers mask a field for display when redaction is on. Frame and
+// Plain set m.redact from the UI before building anything, so the row
+// and text builders need not carry it; the values themselves stay as
+// they are for lookups and sorting.
+
+// name is a key's id or name, or an agent's name or namespace.
+func (m *Model) nameT(s string) string {
+	if m.redact {
+		return Mask(s)
+	}
+	return s
+}
+
+func (m *Model) serverT(s string) string {
+	if m.redact {
+		return m.red.Server(s)
+	}
+	return s
+}
+
+func (m *Model) modelT(s string) string {
+	if m.redact {
+		return m.red.Model(s)
+	}
+	return s
+}
+
+// scan is text from outside that no field describes.
+func (m *Model) scanT(s string) string {
+	if m.redact {
+		return m.red.Scan(s)
 	}
 	return s
 }
@@ -189,7 +228,7 @@ func keyRows(m *Model) []row {
 		rps := m.rate(h, attempted)
 		refMin := m.perMin(h, refused)
 		tok := m.rate(h, tokAll)
-		r := row{id: id, name: name, kind: "key"}
+		r := row{id: id, name: name, shown: m.nameT(name), kind: "key"}
 		inflightN, conc := 0, 0
 		var quota cell = styled("–", dim)
 		if k != nil {
@@ -225,7 +264,7 @@ func keyRows(m *Model) []row {
 			}
 			lim = styled(fmt.Sprintf("%.0f%%", 100*f), st)
 		}
-		r.cells = []cell{txt(name), meterCell, txt(rateText), refCell, txt(num(tok)), p50, quota, lim,
+		r.cells = []cell{txt(r.shown), meterCell, txt(rateText), refCell, txt(num(tok)), p50, quota, lim,
 			{graph: m.spark(h, offered), color: term.Ansi256(75), meter: -1}}
 		r.sortv = []float64{refMin, float64(inflightN), rps, tok, 0}
 		rows = append(rows, r)
@@ -292,10 +331,13 @@ func modelRows(m *Model) []row {
 		if refMin > 0 {
 			refCell = styled(num(refMin), bad)
 		}
-		srv := where[name]
+		srv := slices.Clone(where[name])
 		slices.Sort(srv)
-		rows = append(rows, row{id: name, name: name, kind: "model",
-			cells: []cell{txt(name), txt(num(rps)), txt(num(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
+		for i := range srv {
+			srv[i] = m.serverT(srv[i])
+		}
+		rows = append(rows, row{id: name, name: name, shown: m.modelT(name), kind: "model",
+			cells: []cell{txt(m.modelT(name)), txt(num(rps)), txt(num(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
 				{graph: m.spark(h, attempted), color: term.Ansi256(141), meter: -1}},
 			sortv: []float64{rps, tok, errMin, 0}})
 	}
@@ -439,8 +481,8 @@ func serverRows(m *Model) []row {
 			p50 = txt(dur(ms(v)))
 		}
 		kind := s.kind
-		rows = append(rows, row{id: s.name, name: s.name, kind: "server",
-			cells: []cell{txt(s.name), styled(kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
+		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "server",
+			cells: []cell{txt(m.serverT(s.name)), styled(kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
 				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}
@@ -469,9 +511,9 @@ func requestRows(m *Model) []row {
 		if r.TTFBMillis > 0 {
 			ttfb = txt(dur(ms(r.TTFBMillis)))
 		}
-		rows = append(rows, row{id: r.RequestID, name: r.KeyName, kind: "request",
-			cells: []cell{txt(r.KeyName), txt(r.Remote), txt(r.Model), txt(r.Backend), styled(string(r.Phase), phaseStyle(r.Phase)),
-				txt(dur(ms(r.AgeMillis))), txt(dur(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(r.UserAgent, dim)},
+		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "request",
+			cells: []cell{txt(m.nameT(r.KeyName)), txt(r.Remote), txt(m.modelT(r.Model)), txt(m.serverT(r.Backend)), styled(string(r.Phase), phaseStyle(r.Phase)),
+				txt(dur(ms(r.AgeMillis))), txt(dur(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(m.scanT(r.UserAgent), dim)},
 			sortv: []float64{float64(r.AgeMillis), phaseOrder[r.Phase], 0, float64(r.BytesOut)}})
 	}
 	return rows
@@ -494,6 +536,27 @@ func (m *Model) usageName(which int, id string) string {
 		return keyName(m, id)
 	}
 	return id
+}
+
+// usageShown is a usage row's name as drawn.
+func (m *Model) usageShown(which int, name string) string {
+	switch usagehist.Dim(which) {
+	case usagehist.ByKey:
+		return m.nameT(name)
+	case usagehist.ByModel:
+		return m.modelT(name)
+	}
+	return m.serverT(name)
+}
+
+// display is a row's name as drawn: what its builder masked, or, for a
+// row whose name is its own text (an Attention or log line, a day), that
+// text, scanned in case a builder forgot.
+func (m *Model) display(r row) string {
+	if r.shown != "" {
+		return r.shown
+	}
+	return m.scanT(r.name)
 }
 
 func usageTable(m *Model, which int) []usageRow {
@@ -585,10 +648,10 @@ func finishedRows(m *Model) []row {
 			tokens = txt(num(float64(r.TokensIn)) + " → " + num(float64(r.TokensOut)))
 		}
 		st, res := resultStyle(r.Status, r.ErrorClass)
-		rows = append(rows, row{id: r.RequestID, name: r.KeyName, kind: "done",
-			cells: []cell{txt(r.KeyName), txt(r.Model), txt(r.Server), styled(strconv.Itoa(r.Status), st), styled(res, st),
+		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "done",
+			cells: []cell{txt(m.nameT(r.KeyName)), txt(m.modelT(r.Model)), txt(m.serverT(r.Server)), styled(strconv.Itoa(r.Status), st), styled(res, st),
 				txt(dur(ms(r.DurationMillis))), ttfb, tokens, txt(size(float64(r.BytesOut))),
-				txt(time.UnixMilli(r.FinishedMillis).In(m.Loc).Format("15:04:05")), styled(r.UserAgent, dim)}})
+				txt(time.UnixMilli(r.FinishedMillis).In(m.Loc).Format("15:04:05")), styled(m.scanT(r.UserAgent), dim)}})
 	}
 	return rows
 }
@@ -660,7 +723,7 @@ func dayRows(m *Model) []row {
 		}
 		tok := n(d.Charged)
 		tok.st.Bold = true
-		rows = append(rows, row{id: d.ID, name: name, kind: "day",
+		rows = append(rows, row{id: d.ID, name: name, shown: name, kind: "day",
 			cells: []cell{styled(name, nameSt), n(d.Requests), tok, n(d.In), n(d.Cached), cachedShare(d),
 				n(d.Out), n(d.Reasoning), unknown, {hbar: bar, color: term.Ansi256(141), meter: -1}}})
 	}
@@ -696,9 +759,9 @@ func usageRows(m *Model, which int) []row {
 		if u.d7.Unknown > 0 {
 			unknown = styled(num(float64(u.d7.Unknown)), warn)
 		}
-		rows = append(rows, row{id: u.name, name: u.name, kind: "usage",
+		rows = append(rows, row{id: u.name, name: u.name, shown: m.usageShown(which, u.name), kind: "usage",
 			sortv: []float64{float64(u.d7.Charged), float64(u.h24.Charged), float64(u.h1.Charged), 0},
-			cells: []cell{txt(u.name), txt(num(float64(u.h1.Requests))), txt(num(float64(u.h1.Charged))),
+			cells: []cell{txt(m.usageShown(which, u.name)), txt(num(float64(u.h1.Requests))), txt(num(float64(u.h1.Charged))),
 				txt(num(float64(u.h24.Requests))), txt(num(float64(u.h24.Charged))), txt(num(float64(u.d7.Requests))),
 				styled(num(float64(u.d7.Charged)), term.Style{Bold: true}), txt(num(float64(u.d7.In))), txt(num(float64(u.d7.Out))),
 				txt(num(float64(u.d7.Cached))), txt(num(float64(u.d7.Reasoning))), unknown}})
@@ -733,7 +796,7 @@ func attnRows(m *Model, ui *UIState) []row {
 			key = a.text
 		}
 		seen[key]++
-		r := row{id: fmt.Sprintf("attn:%s#%d", key, seen[key]), kind: "attn", name: a.text, ref: a.id, st: a.st}
+		r := row{id: fmt.Sprintf("attn:%s#%d", key, seen[key]), kind: "attn", name: a.text, shown: a.text, ref: a.id, st: a.st}
 		out = append(out, r)
 	}
 	return out

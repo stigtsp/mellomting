@@ -10,17 +10,26 @@ import (
 	"mellomting/internal/agent"
 )
 
-// Redactor blacks out identifying text for screenshots and screen
-// sharing, keeping the first character so rows can still be told apart:
-// every IP literal wherever it appears, and every key id, name and agent
-// namespace and attached agent's name it has learned, as whole words, so
-// a namespace inside a model name goes too.
+// Redactor hides identifying text for screenshots and screen sharing,
+// keeping the first character so rows can still be told apart. Each
+// field is masked for what it is, where it is drawn: a key's id and
+// name, an agent's name and namespace always; a server only when it is
+// an agent; a model only in its namespace prefix. Matching names in
+// arbitrary text instead would also mask a server, a log message or a
+// key hint that shares a word with a key. Two scans remain for text no
+// field describes: every IP literal wherever it appears, and, in text
+// from outside whose fields top cannot classify (a user agent, an
+// unfamiliar log field), every name it has learned.
 type Redactor struct {
-	names map[string]bool
+	names  map[string]bool // key ids and names, namespaces
+	agents map[string]bool // attached agents' names
+	ns     map[string]bool // agent namespaces
 }
 
 // NewRedactor knows no names yet.
-func NewRedactor() *Redactor { return &Redactor{names: map[string]bool{}} }
+func NewRedactor() *Redactor {
+	return &Redactor{names: map[string]bool{}, agents: map[string]bool{}, ns: map[string]bool{}}
+}
 
 var (
 	ipv4 = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
@@ -32,17 +41,22 @@ var (
 )
 
 // Learn records every key's id, name and namespace and every attached
-// agent's name.
+// agent's name, key and namespace.
 func (r *Redactor) Learn(keys []adminapi.KeyInfo, agents []agent.Record) {
 	for _, k := range keys {
-		r.Key(k.ID, k.Name, k.Agent)
+		r.Key(k.ID, k.Name)
+		r.Namespace(k.Agent)
 	}
 	for _, a := range agents {
-		r.Key(a.Name, a.KeyName, a.Namespace)
+		r.Key(a.KeyName)
+		r.Namespace(a.Namespace)
+		if a.Name != "" {
+			r.agents[a.Name] = true
+		}
 	}
 }
 
-// Key records names to black out.
+// Key records names to mask.
 func (r *Redactor) Key(names ...string) {
 	for _, s := range names {
 		if s != "" {
@@ -51,34 +65,74 @@ func (r *Redactor) Key(names ...string) {
 	}
 }
 
-// Apply returns s with every address and learned name blacked out.
-func (r *Redactor) Apply(s string) string {
+// Namespace records an agent key's namespace, which prefixes the names
+// of the models its agents serve.
+func (r *Redactor) Namespace(ns string) {
+	if ns != "" {
+		r.ns[ns] = true
+		r.names[ns] = true
+	}
+}
+
+// agentName reports whether s names an agent: one it has seen, or
+// agent-<key>-<n> or usage history's fold of it, agent-<key>, for a key
+// it knows. Both readings are checked, so a key name that itself ends
+// in -<digits> cannot hide behind the sequence number.
+func (r *Redactor) agentName(s string) bool {
+	if r.agents[s] {
+		return true
+	}
+	rest, ok := strings.CutPrefix(s, "agent-")
+	return ok && (r.names[rest] || r.names[seqSuffix.ReplaceAllString(rest, "")])
+}
+
+// Server masks a server's name if it is an agent's, which carries its
+// key's name; a configured server's name is the operator's own.
+func (r *Redactor) Server(s string) string {
+	if r.agentName(s) {
+		return Mask(s)
+	}
+	return s
+}
+
+// Model masks a model name's namespace prefix, the agent key's.
+func (r *Redactor) Model(s string) string {
+	if ns, rest, ok := strings.Cut(s, "/"); ok && r.ns[ns] {
+		return Mask(ns) + "/" + rest
+	}
+	return s
+}
+
+// Addrs masks every IP literal in s.
+func Addrs(s string) string {
 	s = ipv4.ReplaceAllStringFunc(s, maskAddr)
-	s = ipv6.ReplaceAllStringFunc(s, maskAddr)
+	return ipv6.ReplaceAllStringFunc(s, maskAddr)
+}
+
+// Scan masks every address and every learned name in s, as whole words:
+// for text from outside that no field describes.
+func (r *Redactor) Scan(s string) string {
+	s = Addrs(s)
 	if len(r.names) == 0 {
 		return s
 	}
 	return word.ReplaceAllStringFunc(s, func(w string) string {
-		if r.names[w] {
-			return Mask(w)
-		}
-		// An agent's name is agent-<key>-<n>, and usage history folds
-		// it to agent-<key>: an attachment that has since gone, or the
-		// fold, still names a known key.
-		// Both readings are checked, so a name that itself ends in
-		// -<digits> cannot hide behind the sequence number.
-		if rest, ok := strings.CutPrefix(w, "agent-"); ok && (r.names[rest] || r.names[seqSuffix.ReplaceAllString(rest, "")]) {
+		if r.names[w] || r.agentName(w) {
 			return Mask(w)
 		}
 		return w
 	})
 }
 
-// Mask keeps the first character of s and blacks out the rest, one cell
-// for each, so a column keeps its width.
+// MaskRune stands in for each hidden character: a shade, so the
+// redacted text recedes rather than standing out as a solid block.
+const MaskRune = '░'
+
+// Mask keeps the first character of s and hides the rest, one cell for
+// each, so a column keeps its width.
 func Mask(s string) string {
 	_, n := utf8.DecodeRuneInString(s)
-	return s[:n] + strings.Repeat("█", utf8.RuneCountInString(s[n:]))
+	return s[:n] + strings.Repeat(string(MaskRune), utf8.RuneCountInString(s[n:]))
 }
 
 // maskAddr masks lit if it is an address; the patterns also match

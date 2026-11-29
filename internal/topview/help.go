@@ -20,7 +20,7 @@ var helpText = []struct{ key, text string }{
 	{"v F =", "on Logs: which records (access lines start hidden); follow the newest; only the selected request's"},
 	{"w", "on Usage, totals by name or a row per day; a day's detail splits it by d"},
 	{"/", "filter rows by name"},
-	{"r", "redact: black out addresses, key and agent names"},
+	{"r", "redact: mask addresses, key and agent names"},
 	{"p", "pause; the data stops, the keys still work"},
 	{"q", "quit"},
 	{"", ""},

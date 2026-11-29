@@ -218,15 +218,14 @@ func rowNames(rows []row) []string {
 }
 
 func TestRedactStableLabels(t *testing.T) {
-	r := NewRedactor()
-	a := r.Apply("from 192.0.2.10:4431 via [2001:db8::17]:443")
+	a := Addrs("from 192.0.2.10:4431 via [2001:db8::17]:443")
 	if strings.Contains(a, "192.0.2") || strings.Contains(a, "2001:db8") {
 		t.Fatalf("address survived: %q", a)
 	}
-	if a != "from 1█████████:4431 via [2███████████]:443" {
-		t.Fatalf("Apply = %q", a)
+	if a != "from 1░░░░░░░░░:4431 via [2░░░░░░░░░░░]:443" {
+		t.Fatalf("Addrs = %q", a)
 	}
-	if got := r.Apply("version 1.2.3 and 999.1.1.1 and a::b::c"); got != "version 1.2.3 and 999.1.1.1 and a::b::c" {
+	if got := Addrs("version 1.2.3 and 999.1.1.1 and a::b::c"); got != "version 1.2.3 and 999.1.1.1 and a::b::c" {
 		t.Fatalf("non-addresses rewritten: %q", got)
 	}
 	m, _ := simModel(t)
@@ -236,7 +235,7 @@ func TestRedactStableLabels(t *testing.T) {
 	if strings.Contains(out, "192.0.2.") || strings.Contains(out, "198.51.100.") || strings.Contains(out, "2001:db8") || strings.Contains(out, "203.0.113") {
 		t.Fatalf("redacted frame shows an address:\n%s", out)
 	}
-	if !strings.Contains(out, "REDACTED") || !strings.Contains(out, "█") {
+	if !strings.Contains(out, "REDACTED") || !strings.ContainsRune(out, MaskRune) {
 		t.Fatal("no REDACTED marker or masks")
 	}
 }
@@ -247,11 +246,14 @@ func TestRedactKeyNames(t *testing.T) {
 	r := NewRedactor()
 	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Agent: "lab"}}, nil)
 	r.Key("ops-2")
-	if got := r.Apply("agent-ops-2 agent-ops-2-9"); got != "a██████████ a████████████" {
+	if got := r.Server("agent-ops-2") + " " + r.Server("agent-ops-2-9") + " " + r.Server("gpu1"); got != "a░░░░░░░░░░ a░░░░░░░░░░░░ gpu1" {
 		t.Fatalf("agent of a name ending in digits: %q", got)
 	}
-	if got := r.Apply("alice refused by k1; lab/llama on lab-key; alicex stays; agent-lab-key-3 and agent-lab-key gone"); got != "a████ refused by k█; l██/llama on l██████; alicex stays; a██████████████ and a████████████ gone" {
-		t.Fatalf("Apply = %q", got)
+	if got := r.Model("lab/llama") + " " + r.Model("alice/llama") + " " + r.Model("llama"); got != "l░░/llama alice/llama llama" {
+		t.Fatalf("Model = %q", got)
+	}
+	if got := r.Scan("alice refused by k1; lab/llama on lab-key; alicex stays; agent-lab-key-3 and agent-lab-key gone"); got != "a░░░░ refused by k░; l░░/llama on l░░░░░░; alicex stays; a░░░░░░░░░░░░░░ and a░░░░░░░░░░░░ gone" {
+		t.Fatalf("Scan = %q", got)
 	}
 	m, st := simModel(t)
 	for i, view := range []View{Overview, Keys, Models, Servers, Requests, Usage, Usage, Usage} {
@@ -377,7 +379,7 @@ func TestPlainNoEscapes(t *testing.T) {
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
 		t.Fatalf("escape in plain output: %q", out)
 	}
-	for _, want := range []string{"evil/1.0", "c████████████", "a██████████", "REQUESTS"} {
+	for _, want := range []string{"evil/1.0", "c░░░░░░░░░░░░", "a░░░░░░░░░░", "REQUESTS"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plain output lacks %q", want)
 		}
@@ -892,7 +894,7 @@ func TestLogDetailRedactsBeforeWrapping(t *testing.T) {
 	ui := NewUI(Options{Redact: true})
 	ui.View = Logs
 	ui.handle(term.Key{Code: term.Enter}, m)
-	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "_agents") || !strings.Contains(out, "c███") {
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "_agents") || !strings.Contains(out, "c░░░") {
 		t.Fatalf("a wrapped key name not redacted:\n%s", out)
 	}
 }

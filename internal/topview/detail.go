@@ -40,7 +40,7 @@ type graph struct {
 // doing, what it relates to; and its own graphs on the right.
 func (f *frame) detail(r row, x, y, w, h int) {
 	kind, id := r.kind, strings.TrimPrefix(r.id, r.kind+":")
-	title := fmt.Sprintf("%s %s", kind, r.name)
+	title := fmt.Sprintf("%s %s", kind, f.m.display(r))
 	switch kind {
 	case "attn":
 		title = "attention"
@@ -182,7 +182,7 @@ func (f *frame) breakdown(ids []string, by usagehist.Dim, total int64) line {
 		if i > 0 {
 			l = append(l, seg{" · ", dim})
 		}
-		l = append(l, seg{n, term.Style{}}, seg{fmt.Sprintf(" %.0f%%", 100*float64(sums[n])/float64(total)), dim})
+		l = append(l, seg{f.m.usageShown(int(by), n), term.Style{}}, seg{fmt.Sprintf(" %.0f%%", 100*float64(sums[n])/float64(total)), dim})
 	}
 	if rest > 0 {
 		l = append(l, seg{fmt.Sprintf(" · %d more %.0f%%", len(names)-3, 100*float64(rest)/float64(total)), dim})
@@ -261,9 +261,7 @@ func (f *frame) dayDetail(date string) ([]line, []graph) {
 		if day.Charged > 0 {
 			share = fmt.Sprintf("%3.0f%%", 100*float64(r.Charged)/float64(day.Charged))
 		}
-		// Redacted before it is cut: a cut name no longer matches the
-		// name the redactor learned.
-		name := term.Truncate(f.m.show(f.ui, f.m.usageName(int(by), r.ID)), 16)
+		name := term.Truncate(f.m.show(f.ui, f.m.usageShown(int(by), f.m.usageName(int(by), r.ID))), 16)
 		lines = append(lines, line{{fmt.Sprintf("  %-16s", name), term.Style{}},
 			{fmt.Sprintf("%7s %s", num(float64(r.Charged)), share), term.Style{Bold: true}},
 			{fmt.Sprintf(" · in %s · cached %s · out %s · reasoning %s", num(float64(r.In)), num(float64(r.Cached)),
@@ -365,8 +363,8 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 	models, servers := map[string]int{}, map[string]int{}
 	for _, r := range m.St.Requests {
 		if r.KeyID == id {
-			models[r.Model]++
-			servers[r.Backend]++
+			models[m.modelT(r.Model)]++
+			servers[m.serverT(r.Backend)]++
 		}
 	}
 	out = append(out, line{{"live models ", dim}, {counted(models), term.Style{}}}, line{{"live servers ", dim}, {counted(servers), term.Style{}}})
@@ -416,16 +414,20 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	}
 	for _, hi := range s.health {
 		if d := time.UnixMilli(hi.CooldownUntilMillis).Sub(m.now()); d > 0 {
-			out = append(out, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", hi.Model, dur(d)), bad}})
+			out = append(out, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", m.modelT(hi.Model), dur(d)), bad}})
 		}
 	}
 	if a := s.agent; a != nil {
 		out = append(out,
-			plain("agent key %s · namespace %s · from %s", a.KeyName, a.Namespace, a.Remote),
+			plain("agent key %s · namespace %s · from %s", m.nameT(a.KeyName), m.nameT(a.Namespace), a.Remote),
 			plain("%s · attached %s · %d requests, %d got no response · %d streams open",
 				a.State, dur(ms(a.AgeMillis)), a.Requests, a.Failures, a.Streams))
 	}
-	models := strings.Join(s.models, ", ")
+	var shown []string
+	for _, n := range s.models {
+		shown = append(shown, m.modelT(n))
+	}
+	models := strings.Join(shown, ", ")
 	if models == "" {
 		models = "none yet" // an agent still discovering its server's models
 	}
@@ -437,7 +439,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	keys := map[string]int{}
 	for _, r := range m.St.Requests {
 		if r.Backend == name {
-			keys[r.KeyName]++
+			keys[m.nameT(r.KeyName)]++
 		}
 	}
 	out = append(out, line{{"live keys ", dim}, {counted(keys), term.Style{}}})
@@ -453,8 +455,11 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 func (f *frame) modelDetail(name string) ([]line, []graph) {
 	m := f.m
 	h := m.get("model", name)
-	srv := serversOf(m)[name]
+	srv := slices.Clone(serversOf(m)[name])
 	slices.Sort(srv)
+	for i := range srv {
+		srv[i] = m.serverT(srv[i])
+	}
 	out := []line{
 		{{"served by ", dim}, {strings.Join(srv, ", "), term.Style{}}},
 		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)),
@@ -478,17 +483,18 @@ func (f *frame) finishedDetail(id string) []line {
 	if r.TTFBMillis > 0 {
 		ttfb = dur(ms(r.TTFBMillis))
 	}
-	model := r.Model
+	m := f.m
+	model := m.modelT(r.Model)
 	if model == "" {
 		model = "(no such model)"
 	}
-	server := r.Server
+	server := m.serverT(r.Server)
 	if server == "" {
 		server = "no server"
 	}
 	return []line{
-		{{"key ", dim}, {r.KeyName, term.Style{Bold: true}}},
-		{{"user agent ", dim}, {r.UserAgent, term.Style{}}},
+		{{"key ", dim}, {m.nameT(r.KeyName), term.Style{Bold: true}}},
+		{{"user agent ", dim}, {m.scanT(r.UserAgent), term.Style{}}},
 		plain("%s %s → %s", r.Endpoint, model, server),
 		{{"ended ", dim}, {fmt.Sprintf("%d %s", r.Status, res), st},
 			{fmt.Sprintf(" · took %s · first byte %s · at %s", dur(ms(r.DurationMillis)), ttfb,
@@ -508,9 +514,9 @@ func (f *frame) requestDetail(id string) []line {
 			ttfb = dur(ms(r.TTFBMillis))
 		}
 		return []line{
-			{{"key ", dim}, {r.KeyName, term.Style{Bold: true}}, {" from ", dim}, {r.Remote, term.Style{}}},
-			{{"user agent ", dim}, {r.UserAgent, term.Style{}}},
-			plain("%s %s → %s", r.Endpoint, r.Model, r.Backend),
+			{{"key ", dim}, {f.m.nameT(r.KeyName), term.Style{Bold: true}}, {" from ", dim}, {r.Remote, term.Style{}}},
+			{{"user agent ", dim}, {f.m.scanT(r.UserAgent), term.Style{}}},
+			plain("%s %s → %s", r.Endpoint, f.m.modelT(r.Model), f.m.serverT(r.Backend)),
 			{{"now ", dim}, {fmt.Sprintf("%s for %s", r.Phase, dur(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
 				{fmt.Sprintf(" · age %s · first byte %s", dur(ms(r.AgeMillis)), ttfb), term.Style{}}},
 			plain("in %s · out %s · tokens %s", size(float64(r.BytesIn)), size(float64(r.BytesOut)), tokensSoFar(r.Tokens)),

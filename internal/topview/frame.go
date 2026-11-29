@@ -42,6 +42,7 @@ func Frame(m *Model, ui UIState, w, h int) *term.Screen {
 	s := term.NewScreen(w, h)
 	s.NoColor = ui.NoColor
 	ui.Height = h
+	m.redact = ui.Redact
 	f := &frame{s: s, m: m, ui: &ui, w: w, h: h}
 	if w < minW || h < minH {
 		msg := fmt.Sprintf("terminal too small: %d×%d, top needs %d×%d", w, h, minW, minH)
@@ -345,7 +346,7 @@ func (f *frame) overview(top int) {
 			st.BG = selSt.BG
 		}
 		f.s.Text(2, y+1+i, "●", term.Style{FG: r.st.FG, BG: st.BG})
-		f.put(4, y+1+i, f.w-6, r.name, st, false)
+		f.put(4, y+1+i, f.w-6, f.m.display(r), st, false)
 	}
 	y += n + 2
 	top3 := topN(f.h)
@@ -438,7 +439,7 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, "%s %d", p, counts[p])
 	}
 	if len(reqs) > 0 {
-		fmt.Fprintf(&b, " · oldest %s (%s)", dur(ms(reqs[0].AgeMillis)), reqs[0].KeyName)
+		fmt.Fprintf(&b, " · oldest %s (%s)", dur(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
 	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "SERVER", w: 14}, {title: "PHASE", w: 9},
