@@ -305,12 +305,23 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 	return rec.Time, true
 }
 
-var attachment = regexp.MustCompile(`^(agent-.+)-[0-9]+$`)
+var (
+	attachment = regexp.MustCompile(`^(agent-.+)-[0-9]+$`)
+	generated  = regexp.MustCompile(`^auto-(.+)-[0-9a-f]{12}$`)
+)
 
-// server folds an agent attachment's backend name, which carries a
-// sequence number that changes on every reconnect, into one name per
-// agent key.
+// server folds a backend name into the server it ran on. A configured
+// server's backends are named auto-<server>-<hash of model and server>
+// (config.defaultBackendName), and the name alone gives the server: a
+// mapping through the current configuration loses the history of a
+// server since removed or renamed, and splits a server's rows when a
+// model change alters the hash. An agent attachment's name carries a
+// sequence number that changes on every reconnect; it folds into one
+// name per agent key.
 func server(backend string) string {
+	if m := generated.FindStringSubmatch(backend); m != nil {
+		return m[1]
+	}
 	if m := attachment.FindStringSubmatch(backend); m != nil {
 		return m[1]
 	}

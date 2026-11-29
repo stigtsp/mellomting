@@ -229,6 +229,28 @@ func TestLongLineSkipKeepsBudget(t *testing.T) {
 	}
 }
 
+// A configured server's generated backend names fold into the server
+// from the name alone, so its history survives the server leaving the
+// configuration or a model change altering the hash.
+func TestFoldsGeneratedBackends(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	write(t, p, line(now, "k", "m1", "auto-gpu-1-6a1d0c3e9b27", 1, 1, 2, "exact"),
+		line(now, "k", "m2", "auto-gpu-1-0f9e8d7c6b5a", 1, 1, 2, "exact"),
+		line(now, "k", "m", "auto-short-6a1d0c3e9b2", 1, 1, 2, "exact"),
+		line(now, "k", "m", "auto-upper-6A1D0C3E9B27", 1, 1, 2, "exact"))
+	h, _ := Open(p, now)
+	rows := h.Totals(ByServer, time.Hour, now)
+	if r := total(rows, "gpu-1"); r.Requests != 2 {
+		t.Fatalf("rows %+v", rows)
+	}
+	// Not the generated shape: kept as written.
+	for _, id := range []string{"auto-short-6a1d0c3e9b2", "auto-upper-6A1D0C3E9B27"} {
+		if total(rows, id).Requests != 1 {
+			t.Errorf("%s folded: %+v", id, rows)
+		}
+	}
+}
+
 // Unknown counts only a backend's success without usage: not a refusal,
 // a failure, or a request with none due, whatever an older log called
 // them.
