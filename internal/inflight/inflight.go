@@ -3,7 +3,8 @@
 // request already carries — who is calling, what it is doing, how long
 // it has been doing it — and forgets a request the moment it finishes,
 // so its size is bounded by max_inflight_requests rather than by
-// traffic.
+// traffic. Beside it, a fixed ring keeps the outcome of the last
+// RecentCap requests to finish, metadata only.
 //
 // Nothing here is on the request's critical path except a mutex per
 // state change, and every method is safe on a nil handle: a daemon with
@@ -71,10 +72,49 @@ type Record struct {
 	Tokens int64 `json:"tokens"`
 }
 
-// Registry holds the live requests.
+// Finished is one request after it ended, as the access log's request
+// line records it: who, where, the outcome and its size. It holds no
+// content — no prompt, response, or header beyond the user agent.
+type Finished struct {
+	RequestID string `json:"request_id"`
+	KeyID     string `json:"key_id"`
+	KeyName   string `json:"key_name"`
+	// Model is a model a route knows, else empty: a client's unknown
+	// model string is not repeated here.
+	Model string `json:"model,omitempty"`
+	// Server is the inference server or agent attachment of the last
+	// attempt, as the stats name it.
+	Server     string `json:"server,omitempty"`
+	Endpoint   string `json:"endpoint"`
+	Status     int    `json:"status"`
+	ErrorClass string `json:"error_class,omitempty"` // "ok" on success
+	// DurationMillis runs from the request's start to its end;
+	// TTFBMillis to its first response byte, 0 with none.
+	DurationMillis int64 `json:"duration_ms"`
+	TTFBMillis     int64 `json:"ttfb_ms,omitempty"`
+	// Tokens are what accounting charged, split as the backend
+	// reported.
+	TokensIn  int64  `json:"tokens_in,omitempty"`
+	TokensOut int64  `json:"tokens_out,omitempty"`
+	BytesOut  int64  `json:"bytes_out,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
+	// FinishedMillis is when it ended, in Unix milliseconds.
+	FinishedMillis int64 `json:"finished_ms"`
+}
+
+// RecentCap bounds the finished requests kept. 64 fills top's request
+// table a few times over, enough to see what just failed between two
+// polls; at a few hundred bytes each (the user agent is cut to 200)
+// the ring stays near 32 KB of memory and of every /stats reply.
+const RecentCap = 64
+
+// Registry holds the live requests, and the last RecentCap to finish.
 type Registry struct {
-	mu   sync.Mutex
-	live map[*Request]struct{}
+	mu     sync.Mutex
+	live   map[*Request]struct{}
+	recent [RecentCap]Finished
+	next   int // where the next finished request goes
+	count  int // filled slots, up to RecentCap
 }
 
 // New builds an empty registry.
@@ -100,6 +140,7 @@ type Request struct {
 	bytesIn    int64
 	bytesOut   int64
 	tokens     int64
+	finished   *Finished
 }
 
 // Begin records a request that has just been admitted. The returned
@@ -126,14 +167,51 @@ func (r *Registry) Begin(requestID, keyID, keyName, remote, userAgent, endpoint 
 	return req
 }
 
-// End forgets the request.
+// End forgets the request, and keeps its outcome among the recent ones
+// when Finish recorded it.
 func (q *Request) End() {
 	if q == nil {
 		return
 	}
-	q.reg.mu.Lock()
-	delete(q.reg.live, q)
-	q.reg.mu.Unlock()
+	q.mu.Lock()
+	f := q.finished
+	q.mu.Unlock()
+	r := q.reg
+	r.mu.Lock()
+	delete(r.live, q)
+	if f != nil {
+		r.recent[r.next] = *f
+		r.next = (r.next + 1) % RecentCap
+		r.count = min(r.count+1, RecentCap)
+	}
+	r.mu.Unlock()
+}
+
+// Finish records how the request ended, for End to keep. Request ID,
+// key, endpoint and user agent are the handle's own.
+func (q *Request) Finish(f Finished) {
+	if q == nil {
+		return
+	}
+	f.RequestID, f.KeyID, f.KeyName = q.requestID, q.keyID, q.keyName
+	f.Endpoint, f.UserAgent = q.endpoint, q.userAgent
+	q.mu.Lock()
+	q.finished = &f
+	q.mu.Unlock()
+}
+
+// Recent returns the last requests to finish, newest first.
+func (r *Registry) Recent() []Finished {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Finished, 0, r.count)
+	for i := 1; i <= r.count; i++ {
+		out = append(out, r.recent[(r.next-i+RecentCap)%RecentCap])
+	}
+	return out
 }
 
 // Phase records what the request is doing now.

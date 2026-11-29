@@ -149,6 +149,9 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	for _, r := range st.Requests {
 		m.red.Key(r.KeyID, r.KeyName)
 	}
+	for _, r := range st.Recent {
+		m.red.Key(r.KeyID, r.KeyName)
+	}
 	m.global.merge(st.Stats.Global)
 	seen := make(map[sid]bool, len(st.Stats.Series))
 	for _, se := range st.Stats.Series {

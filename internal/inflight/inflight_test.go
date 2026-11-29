@@ -1,6 +1,7 @@
 package inflight
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -136,5 +137,42 @@ func TestPhaseAndTTFB(t *testing.T) {
 	var nilReq *Request
 	if nilReq.TTFB() != 0 {
 		t.Fatal("nil request has a ttfb")
+	}
+}
+
+// A finished request is kept, newest first, with its identity from the
+// handle; the ring never grows past RecentCap.
+func TestRecentRing(t *testing.T) {
+	r := New()
+	q := r.Begin("req_1", "K1", "alice", "198.51.100.9", "codex/1.0", "POST /v1/chat/completions")
+	q.Finish(Finished{RequestID: "spoofed", Model: "gen-1", Server: "gpu1", Status: 200, ErrorClass: "backend_stream_error",
+		DurationMillis: 900, TTFBMillis: 120, TokensIn: 10, TokensOut: 5, BytesOut: 300, FinishedMillis: 1})
+	if len(r.Recent()) != 0 {
+		t.Fatal("kept before it ended")
+	}
+	q.End()
+	got := r.Recent()
+	want := Finished{RequestID: "req_1", KeyID: "K1", KeyName: "alice", Model: "gen-1", Server: "gpu1",
+		Endpoint: "POST /v1/chat/completions", Status: 200, ErrorClass: "backend_stream_error", DurationMillis: 900,
+		TTFBMillis: 120, TokensIn: 10, TokensOut: 5, BytesOut: 300, UserAgent: "codex/1.0", FinishedMillis: 1}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("recent = %+v", got)
+	}
+	// Ended without Finish: not kept.
+	r.Begin("req_x", "K1", "alice", "", "", "GET /v1/models").End()
+	for i := range RecentCap + 5 {
+		q := r.Begin(fmt.Sprintf("req_%d", i+2), "K1", "alice", "", "", "POST /v1/embeddings")
+		q.Finish(Finished{Status: 200})
+		q.End()
+	}
+	got = r.Recent()
+	if len(got) != RecentCap || got[0].RequestID != fmt.Sprintf("req_%d", RecentCap+6) || got[RecentCap-1].RequestID != "req_7" {
+		t.Fatalf("ring holds %d, newest %s, oldest %s", len(got), got[0].RequestID, got[len(got)-1].RequestID)
+	}
+	var nilReg *Registry
+	var nilReq *Request
+	nilReq.Finish(Finished{})
+	if nilReg.Recent() != nil {
+		t.Fatal("nil registry has recent requests")
 	}
 }

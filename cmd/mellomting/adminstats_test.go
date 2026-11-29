@@ -95,6 +95,12 @@ func TestStatsSourceAssembles(t *testing.T) {
 	if st.Global.MaxInflight != 64 || st.Agents != nil {
 		t.Fatalf("global %+v agents %v", st.Global, st.Agents)
 	}
+	q := src.live.Begin("req_1", key.ID, key.Name, "", "", "POST /v1/chat/completions")
+	q.Finish(inflight.Finished{Status: 502, ErrorClass: "backend_connect"})
+	q.End()
+	if r := src.Stats(0).Recent; len(r) != 1 || r[0].RequestID != "req_1" || r[0].ErrorClass != "backend_connect" {
+		t.Fatalf("recent %+v", r)
+	}
 
 	g := src.gauges()
 	if kg := g.Keys[key.ID]; kg.Inflight != 2 || !kg.AtLimit || kg.Name != "alice" {

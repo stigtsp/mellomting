@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
+	"mellomting/internal/inflight"
 	"mellomting/internal/stats"
 	"mellomting/internal/testsupport"
 )
@@ -163,6 +165,40 @@ func TestRetriesAndFallbacksRecorded(t *testing.T) {
 				t.Fatalf("model series %+v", m)
 			}
 		})
+	}
+}
+
+// A finished request is kept among the recent ones with the access
+// log's metadata, a failure included, and never the client's unknown
+// model string.
+func TestRecentRequestsKept(t *testing.T) {
+	fail := false
+	p, _ := agentProxy(t, []string{"agent-a-1"}, func(cfg *config.Config) fakeAgents {
+		return fakeAgents{"agent-a-1": flakyAgent(t, cfg, "agent-a-1", &fail)}
+	})
+	p.inflight = inflight.New()
+	run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[{"role":"user","content":"secret prompt"}]}`, labKey())
+	fail = true
+	run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[]}`, labKey())
+	run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/no-such-model","messages":[]}`, labKey())
+	got := p.inflight.Recent()
+	if len(got) != 3 {
+		t.Fatalf("recent %+v", got)
+	}
+	unknown, failed, ok := got[0], got[1], got[2]
+	if ok.Status != 200 || ok.ErrorClass != "ok" || ok.Model != "lab/m" || ok.Server != "agent-a-1" ||
+		ok.KeyID != "K1" || ok.Endpoint != "POST /v1/chat/completions" || ok.TokensIn+ok.TokensOut == 0 ||
+		ok.BytesOut == 0 || ok.RequestID == "" || ok.FinishedMillis == 0 {
+		t.Fatalf("success %+v", ok)
+	}
+	if failed.Status < 500 || failed.ErrorClass == "ok" || failed.Server != "agent-a-1" || failed.TokensIn+failed.TokensOut != 0 {
+		t.Fatalf("failure %+v", failed)
+	}
+	if unknown.Model != "" || unknown.Status < 400 {
+		t.Fatalf("unknown model %+v", unknown)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "secret") || strings.Contains(string(b), "no-such-model") {
+		t.Fatalf("content in recent requests: %s", b)
 	}
 }
 

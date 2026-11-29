@@ -72,6 +72,7 @@ func (s *statsSource) Stats(since int64) adminapi.Stats {
 		Keys:     s.keys(now),
 		Servers:  s.servers(),
 		Requests: s.live.Snapshot(),
+		Recent:   s.live.Recent(),
 	}
 	if s.acc != nil {
 		out.Global.Accounting.Dropped = s.acc.Dropped()

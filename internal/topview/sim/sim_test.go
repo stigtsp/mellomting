@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"mellomting/internal/inflight"
 	"mellomting/internal/usagehist"
 )
 
@@ -80,6 +81,25 @@ func TestSimRetries(t *testing.T) {
 				t.Fatal("edge2 rescued nothing from gpu2")
 			}
 		}
+	}
+}
+
+// The recently finished requests fill the ring, newest first, and hold
+// failures as well as successes.
+func TestSimRecent(t *testing.T) {
+	rec := New(3, start, nil).Snapshot(0).Recent
+	if len(rec) != inflight.RecentCap {
+		t.Fatalf("%d recent", len(rec))
+	}
+	classes := map[string]bool{}
+	for i, f := range rec {
+		classes[f.ErrorClass] = true
+		if i > 0 && f.FinishedMillis > rec[i-1].FinishedMillis {
+			t.Fatal("not newest first")
+		}
+	}
+	if !classes["ok"] || len(classes) < 3 {
+		t.Fatalf("classes %v", classes)
 	}
 }
 

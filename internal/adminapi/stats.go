@@ -24,6 +24,9 @@ type Stats struct {
 	Servers  []ServerInfo      `json:"servers"`
 	Agents   []agent.Record    `json:"agents"`
 	Requests []inflight.Record `json:"requests"`
+	// Recent is the last requests to finish, newest first, at most
+	// inflight.RecentCap; empty from a daemon without the ring.
+	Recent []inflight.Finished `json:"recent,omitempty"`
 }
 
 // GlobalInfo is the daemon-wide limits and their live use.

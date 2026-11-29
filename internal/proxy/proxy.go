@@ -331,7 +331,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		// their non-2xx status means account settles nothing, so a
 		// reject never touches quota.
 		p.account(q, o, start, out)
-		p.record(q, out, time.Since(start), live.TTFB())
+		p.record(q, out, time.Since(start), live)
 	}()
 
 	fail := func(e apiError) {
@@ -1609,25 +1609,33 @@ func (p *Proxy) account(q *Req, o operation, start time.Time, out result) {
 	}
 }
 
-// record adds a finished request to the throughput history. Tokens are
-// what accounting charged; an untrusted backend's reported split is
-// scaled down to that charge, so a claim accounting bounded cannot
-// inflate the view either.
-func (p *Proxy) record(q *Req, out result, dur, ttfb time.Duration) {
-	if p.stats == nil {
+// record adds a finished request to the throughput history and to the
+// recently finished requests. Tokens are what accounting charged; an
+// untrusted backend's reported split is scaled down to that charge, so
+// a claim accounting bounded cannot inflate the view either.
+func (p *Proxy) record(q *Req, out result, dur time.Duration, live *inflight.Request) {
+	if p.stats == nil && live == nil {
 		return
 	}
+	ttfb := live.TTFB()
 	in, outTok := scaleTokens(out.usage.Input, out.usage.Output, charged(out))
 	server := p.serverName(out.backend)
-	// A model no route knows is the client's string; it gets no series.
+	// A model no route knows is the client's string; it gets no series
+	// and is not repeated.
 	model := out.model
 	if !p.router.Has(model) {
 		model = ""
 	}
+	bytesOut := int64(max(out.bytesOut, 0))
+	live.Finish(inflight.Finished{
+		Model: model, Server: server, Status: out.status, ErrorClass: out.class,
+		DurationMillis: dur.Milliseconds(), TTFBMillis: ttfb.Milliseconds(),
+		TokensIn: in, TokensOut: outTok, BytesOut: bytesOut, FinishedMillis: time.Now().UnixMilli(),
+	})
 	p.stats.Record(stats.Sample{
 		KeyID: q.Key.ID, KeyName: q.Key.Name, Model: model, Server: server,
 		Status: out.status, ErrorClass: out.class,
-		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: int64(max(out.bytesOut, 0)),
+		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: bytesOut,
 		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur,
 		Retries: max(out.attempts-1, 0), Fallbacks: out.fallbacks,
 		Rescued: out.attempts > 1 && out.status < 300 && out.class == "ok",

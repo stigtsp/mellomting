@@ -276,7 +276,49 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: 12, At: now},
 	}}
 	st.Requests = s.requests(r)
+	// Its own generator, so the frames drawn from r do not move.
+	st.Recent = s.recent(s.rng(4))
 	return st
+}
+
+// recent makes up the last requests to finish, newest first: mostly
+// successes, with the failures the script has — gpu2 refusing
+// connections, the agent timing out and queueing, and a stream that
+// broke after its headers.
+func (s *Sim) recent(r *rand.Rand) []inflight.Finished {
+	out := make([]inflight.Finished, 0, inflight.RecentCap)
+	at := s.now
+	for i := range inflight.RecentCap {
+		k := keys[r.IntN(len(keys)-1)]
+		model := k.models[r.IntN(len(k.models))]
+		servers := serverOf[model]
+		f := inflight.Finished{RequestID: fmt.Sprintf("req-%04x%04x", at.Unix()&0xffff, 0x100+i), KeyID: k.id, KeyName: k.name,
+			Model: model, Server: servers[r.IntN(len(servers))], Endpoint: "POST /v1/chat/completions", Status: 200, ErrorClass: "ok",
+			TTFBMillis: int64(150 + r.IntN(1800)), TokensIn: int64(400 + r.IntN(3000)), TokensOut: int64(80 + r.IntN(900)),
+			UserAgent: k.ua, FinishedMillis: at.UnixMilli()}
+		f.DurationMillis = f.TTFBMillis + f.TokensOut*int64(20+r.IntN(40))
+		f.BytesOut = f.TokensOut * 6
+		if model == "embed-small" {
+			f.Endpoint, f.TokensOut, f.BytesOut = "POST /v1/embeddings", 0, 4096
+		}
+		switch x := r.Float64(); {
+		case f.Server == "gpu2" && x < 0.35:
+			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 502, "backend_connect", 0, 0, 0, 120
+			f.DurationMillis = int64(2 + r.IntN(30))
+		case f.Server == "agent-lab-6" && x < 0.06:
+			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 504, "backend_timeout", 0, 0, 0, 140
+			f.DurationMillis = 120_000
+		case f.Server == "agent-lab-6" && x < 0.12:
+			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 503, "queue_timeout", 0, 0, 0, 150
+			f.DurationMillis = 30_000
+		case f.Server == "gpu1" && x < 0.04:
+			f.ErrorClass = "backend_stream_error"
+			f.BytesOut /= 3
+		}
+		out = append(out, f)
+		at = at.Add(-time.Duration(50+r.IntN(900)) * time.Millisecond)
+	}
+	return out
 }
 
 // requests makes up the live table: the harness key's eight, the
