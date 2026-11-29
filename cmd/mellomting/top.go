@@ -502,6 +502,7 @@ func redactLegacy(red *topview.Redactor, snap *adminapi.Snapshot) {
 	red.Learn(nil, snap.Agents)
 	for i := range snap.Requests {
 		red.Key(snap.Requests[i].KeyID, snap.Requests[i].KeyName)
+		red.Served(snap.Requests[i].Model, snap.Requests[i].Backend)
 	}
 	for i := range snap.Requests {
 		r := &snap.Requests[i]

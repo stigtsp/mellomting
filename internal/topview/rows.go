@@ -166,7 +166,8 @@ func (m *Model) show(ui *UIState, s string) string {
 
 // name is a key's id or name, or an agent's name or namespace.
 func (m *Model) nameT(s string) string {
-	if m.redact {
+	// The folded series of keys beyond the bound names nobody.
+	if m.redact && s != usagehist.OtherID { // the stats window folds under the same name
 		return Mask(s)
 	}
 	return s

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"mellomting/internal/adminapi"
+	"mellomting/internal/stats"
 	"mellomting/internal/topview/sim"
 )
 
@@ -80,6 +81,9 @@ func TestRedactionSweep(t *testing.T) {
 		usageLine(simStart.Add(-30*60e9), "k-agents", "chat-large", "agent-lab-6", 100),
 		usageLine(simStart.Add(-90*60e9), "k-index", "lab/chat-large", "agent-lab-3", 50),
 		usageLine(simStart.Add(-3*24*3600e9), "k-retired", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 7),
+		// An agent key revoked before top started: nothing but its
+		// usage names it.
+		usageLine(simStart.Add(-2*24*3600e9), "k-gone", "gone/chat", "agent-gone-4", 9),
 	}), "")
 	// Sites the simulation does not reach by itself: a key near its
 	// hourly quota, a namespaced model in flight.
@@ -89,7 +93,7 @@ func TestRedactionSweep(t *testing.T) {
 	leaks := map[string]bool{}
 	for _, s := range screens(t, m, ui) {
 		for _, l := range strings.Split(s, "\n") {
-			for _, name := range append(sensitive, "k-retired") {
+			for _, name := range append(sensitive, "k-retired", "k-gone", "gone", "agent-gone") {
 				if wordRe(name).MatchString(l) {
 					leaks[strings.TrimSpace(l)] = true
 				}
@@ -139,6 +143,11 @@ func TestRedactionIsSpecific(t *testing.T) {
 	Plain(&plain, m.St, Options{Redact: true, Loc: time.UTC})
 	if !wordRe("gpu1").MatchString(plain.String()) {
 		t.Fatalf("a configured server masked in plain output:\n%s", plain.String())
+	}
+	// The folded series of keys beyond the bound is no one's name.
+	m.redact = true
+	if got := m.nameT(stats.OtherID); got != stats.OtherID {
+		t.Fatalf("the (other) key shown as %q", got)
 	}
 	ui.View, ui.Help = Keys, 1
 	if out := Frame(m, ui, 140, 50).String(); !strings.Contains(out, "s ") || strings.ContainsRune(out, MaskRune) {

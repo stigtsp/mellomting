@@ -87,12 +87,27 @@ func (r *Redactor) agentName(s string) bool {
 }
 
 // Server masks a server's name if it is an agent's, which carries its
-// key's name; a configured server's name is the operator's own.
+// key's name; a configured server's name is the operator's own. Every
+// attachment's backend, and usage history's fold of it, starts agent-
+// (configured backends start auto-), so this needs nothing learned and
+// holds for an agent key gone before top started. A configured server
+// the operator named agent-... is masked too: the error that hides.
 func (r *Redactor) Server(s string) string {
-	if r.agentName(s) {
+	if strings.HasPrefix(s, "agent-") {
 		return Mask(s)
 	}
 	return s
+}
+
+// Served learns from a model an agent served, named as the agent key's
+// namespace/model, that namespace.
+func (r *Redactor) Served(model, backend string) {
+	if !strings.HasPrefix(backend, "agent-") {
+		return
+	}
+	if ns, _, ok := strings.Cut(model, "/"); ok {
+		r.Namespace(ns)
+	}
 }
 
 // Model masks a model name's namespace prefix, the agent key's.

@@ -17,9 +17,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -111,6 +113,9 @@ type History struct {
 	hourBound time.Time // records before it are folded into days only
 	from, to  time.Time
 	truncated bool
+	// agentModels are the models an agent served, whose names carry
+	// the agent key's namespace; bounded like the names.
+	agentModels map[string]bool
 
 	// The current file's read position, and its identity to notice
 	// rotation by rename.
@@ -342,6 +347,12 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		row.Unknown = 1
 	}
 	ids := [3]string{rec.KeyID, rec.Model, Server(rec.Backend)}
+	if strings.HasPrefix(rec.Backend, agentPrefix) && rec.Model != "" && len(h.agentModels) < maxIDs {
+		if h.agentModels == nil {
+			h.agentModels = map[string]bool{}
+		}
+		h.agentModels[rec.Model] = true
+	}
 	day := h.dayKey(rec.Time)
 	addDay(h.dayTotal, day, row)
 	for d, id := range ids {
@@ -426,9 +437,13 @@ func addDay(days map[int32]*Row, day int32, row Row) {
 }
 
 var (
-	attachment = regexp.MustCompile(`^(agent-.+)-[0-9]+$`)
+	attachment = regexp.MustCompile(`^(` + agentPrefix + `.+)-[0-9]+$`)
 	generated  = regexp.MustCompile(`^auto-(.+)-[0-9a-f]{12}$`)
 )
+
+// agentPrefix starts every attachment's backend name (agent's
+// backendPrefix); configured backends start auto-.
+const agentPrefix = "agent-"
 
 // Server folds a backend name into the server it ran on. A configured
 // server's backends are named auto-<server>-<hash of model and server>
@@ -681,6 +696,9 @@ func (h *History) DayNames(dim Dim) []Row {
 
 // Covers is the time of the oldest and newest record read.
 func (h *History) Covers() (from, to time.Time) { return h.from, h.to }
+
+// AgentModels are the models an attached agent served, in no order.
+func (h *History) AgentModels() []string { return slices.Collect(maps.Keys(h.agentModels)) }
 
 // Truncated reports whether the byte budget stopped the read before the
 // span was covered.

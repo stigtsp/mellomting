@@ -276,9 +276,18 @@ func (m *Model) logValue(k, v string) string {
 		return m.serverT(v)
 	case "public_model", "model":
 		return m.modelT(v)
+	case "models": // agent/edge.go's modelSummary: name(ctx n),...
+		parts := strings.Split(v, ",")
+		for i, p := range parts {
+			parts[i] = m.modelT(p)
+		}
+		return strings.Join(parts, ",")
 	case "request_id", "endpoint", "status", "duration_ms", "bytes_in", "bytes_out", "tokens_in", "tokens_out",
 		"tokens_total", "usage_status", "retry_count", "queue_ms", "error_class", "class", "reason", "suppressed",
-		"path", "address", "network", "version", "tls", "mode", "signal":
+		"path", "address", "network", "version", "tls", "mode", "signal",
+		// Constant or the daemon's own text; an address in one is still
+		// masked by show.
+		"hint", "host", "upstream", "edge", "component", "role", "count":
 		return v
 	}
 	return m.scanT(v)

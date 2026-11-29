@@ -163,6 +163,7 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 						m.usageErr = "cannot read the accounting log: " + describeFile(err) + "; retrying"
 					} else {
 						m.usageErr = ""
+						m.learnUsage()
 					}
 					draw()
 				}

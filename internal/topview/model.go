@@ -116,11 +116,23 @@ func NewModel(loc *time.Location) *Model {
 	return &Model{Loc: loc, series: map[sid]*hist{}, red: NewRedactor()}
 }
 
-// SetUsage attaches the accounting history, or why there is none.
 // SetUsage gives the model the accounting history, or why there is
 // none.
 func (m *Model) SetUsage(h *usagehist.History, why string) {
 	m.usage, m.usageErr = h, why
+	m.learnUsage()
+}
+
+// learnUsage learns the namespaces of the models agents served in the
+// accounting history, which can name keys the daemon no longer has.
+// Called again after each refresh.
+func (m *Model) learnUsage() {
+	if m.usage == nil {
+		return
+	}
+	for _, model := range m.usage.AgentModels() {
+		m.red.Served(model, "agent-")
+	}
 }
 
 // Since is the seq to ask for next: 0 for the whole window.
@@ -152,9 +164,17 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	}
 	for _, r := range st.Requests {
 		m.red.Key(r.KeyID, r.KeyName)
+		m.red.Served(r.Model, r.Backend)
 	}
 	for _, r := range st.Recent {
 		m.red.Key(r.KeyID, r.KeyName)
+		m.red.Served(r.Model, r.Server)
+	}
+	for i := range st.Logs {
+		e := &st.Logs[i]
+		m.red.Key(attr(e, "key_id"), attr(e, "key_name"), attr(e, "key"))
+		m.red.Namespace(attr(e, "namespace"))
+		m.red.Served(attr(e, "public_model"), attr(e, "backend"))
 	}
 	m.global.merge(st.Stats.Global)
 	seen := make(map[sid]bool, len(st.Stats.Series))
