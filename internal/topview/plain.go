@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"mellomting/internal/adminapi"
 )
@@ -28,14 +29,19 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 		return "\x1b[" + sgr + "m" + s + "\x1b[0m"
 	}
 	heading := func(s string) string { return paint("1", s) }
-	fmt.Fprintf(w, "%s %s  %d in flight", paint("1;38;5;75", "mellomting"), m.now().Format("15:04:05"), len(st.Requests))
+	// Plain output is pasted into tickets and chats, so it carries the
+	// date and zone a screen leaves to the reader's clock.
+	fmt.Fprintf(w, "%s %s", paint("1;38;5;75", "mellomting"), m.now().Format("2006-01-02 15:04:05 -07:00"))
+	if st.StartedMillis > 0 {
+		fmt.Fprintf(w, " up %s", dur(m.now().Sub(time.UnixMilli(st.StartedMillis))))
+	}
 	if opt.Simulated {
 		fmt.Fprint(w, " "+paint("1;38;5;141", "SIMULATED"))
 	}
 	if opt.Redact {
 		fmt.Fprint(w, " "+paint("1;38;5;214", "REDACTED"))
 	}
-	fmt.Fprintf(w, "  in flight %d of %d  offered %s/s  completed %s/s  failed %s/s  refused %s/s",
+	fmt.Fprintf(w, "\nin flight %d of %d  offered %s/s  completed %s/s  failed %s/s  refused %s/s",
 		st.Global.Inflight, st.Global.MaxInflight, num(m.rate(g, offered)), num(m.rate(g, completed)), num(m.rate(g, failed)), num(m.rate(g, refused)))
 	if reason != "" {
 		fmt.Fprintf(w, " (mostly %s)", limitName(reason))
