@@ -13,7 +13,8 @@ import (
 // partition every request that was not refused. Broken is the part of
 // OK whose stream failed after its headers; its class is in the
 // series' Errors. A request finished without error is OK - Broken, and
-// one that failed on the server side is C5xx + Broken.
+// one that failed on the server side is C5xx + Broken. TTFBHist counts
+// the TTFBN first bytes on HistEdgesMs as Hist counts durations.
 type BucketExport struct {
 	Seq       int64                  `json:"seq"`
 	OK        uint32                 `json:"ok,omitempty"`
@@ -29,6 +30,7 @@ type BucketExport struct {
 	TTFBN     uint32                 `json:"ttfb_n,omitempty"`
 	DurSumMs  int64                  `json:"dur_ms_sum,omitempty"`
 	Hist      *[histBuckets]uint32   `json:"hist,omitempty"`
+	TTFBHist  *[histBuckets]uint32   `json:"ttfb_hist,omitempty"`
 	Gauged    bool                   `json:"gauged,omitempty"`
 	Inflight  uint32                 `json:"inflight,omitempty"`
 	AtLimit   bool                   `json:"at_limit,omitempty"`
@@ -170,6 +172,10 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 		if b.ok+b.c4xx+b.c5xx > 0 {
 			h := b.hist
 			be.Hist = &h
+		}
+		if b.ttfbN > 0 {
+			h := b.ttfbHist
+			be.TTFBHist = &h
 		}
 		// Keys carry reasons per second too: top names the limit behind
 		// a key's refusals in the last minute, not the last five.

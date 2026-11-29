@@ -281,6 +281,35 @@ func TestSinceSizesOutsideLock(t *testing.T) {
 	}
 }
 
+// TTFB lands on the duration histogram's edges; a request that never
+// sent a byte is not in it.
+func TestTTFBHistogram(t *testing.T) {
+	s, c := newTestStore()
+	for _, ms := range []int{50, 300, 300, 7000} {
+		smp := ok("k1", "m", "srv")
+		smp.TTFB = time.Duration(ms) * time.Millisecond
+		s.Record(smp)
+	}
+	none := ok("k1", "m", "srv")
+	none.TTFB = 0
+	s.Record(none)
+	c.add(time.Second)
+	b := s.Since(0, 1<<20).Global.Buckets[0]
+	if b.TTFBHist == nil || b.TTFBN != 4 {
+		t.Fatalf("bucket %+v", b)
+	}
+	want := [histBuckets]uint32{0: 1, 2: 2, 6: 1}
+	if *b.TTFBHist != want {
+		t.Fatalf("ttfb hist %v, want %v", *b.TTFBHist, want)
+	}
+	c.add(time.Second)
+	s.Record(none)
+	c.add(time.Second)
+	if b := s.Since(0, 1<<20).Global.Buckets[1]; b.TTFBHist != nil {
+		t.Fatalf("a second without first bytes exported %v", *b.TTFBHist)
+	}
+}
+
 // A stream that broke after its headers keeps the 200 the client got
 // but is told apart from a success, and its class is counted.
 func TestBrokenStreamCountsAsFailure(t *testing.T) {

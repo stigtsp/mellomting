@@ -123,8 +123,8 @@ type ServerGauge struct {
 	KVPercent        float64
 }
 
-// histEdges are the duration histogram's upper bounds in milliseconds;
-// the last bucket is open.
+// histEdges are the duration and TTFB histograms' upper bounds in
+// milliseconds; the last bucket is open.
 var histEdges = [...]int64{100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 120000, 300000}
 
 const histBuckets = len(histEdges) + 1
@@ -150,6 +150,10 @@ type bucket struct {
 	ttfbN             uint32
 	durSum            int64 // ms
 	hist              [histBuckets]uint32
+	// ttfbHist is time to first byte on the duration histogram's
+	// edges. It costs 48 bytes a bucket: 14 KB a series, about 2.8 MB
+	// with every dimension at MaxSeries.
+	ttfbHist [histBuckets]uint32
 	// gauges
 	gauged           bool
 	inflight         uint32
@@ -332,6 +336,7 @@ func (s *Store) Record(smp Sample) {
 		if smp.TTFB > 0 {
 			b.ttfbSum += ttfb
 			b.ttfbN++
+			b.ttfbHist[histIndex(ttfb)]++
 		}
 		b.durSum += dur
 		b.hist[histIndex(dur)]++

@@ -358,6 +358,27 @@ func mod(a int64, b int) int64 { return a - floorDiv(a, b)*int64(b) }
 // histogram, interpolating within the bucket it falls in; ok is false
 // with no completed requests.
 func (m *Model) percentile(h *hist, p float64) (ms int64, ok bool) {
+	return m.histPercentile(h, p, func(b *stats.BucketExport) []uint32 {
+		if b.Hist == nil {
+			return nil
+		}
+		return b.Hist[:]
+	})
+}
+
+// ttfbPercentile is percentile for time to first byte, over the
+// requests that sent one; ok is false with none, or from a daemon too
+// old to send the TTFB histogram.
+func (m *Model) ttfbPercentile(h *hist, p float64) (ms int64, ok bool) {
+	return m.histPercentile(h, p, func(b *stats.BucketExport) []uint32 {
+		if b.TTFBHist == nil {
+			return nil
+		}
+		return b.TTFBHist[:]
+	})
+}
+
+func (m *Model) histPercentile(h *hist, p float64, of func(*stats.BucketExport) []uint32) (ms int64, ok bool) {
 	if h == nil || len(m.edges) == 0 {
 		return 0, false
 	}
@@ -365,10 +386,10 @@ func (m *Model) percentile(h *hist, p float64) (ms int64, ok bool) {
 	var total float64
 	for i := range window {
 		b := &h.ring[i]
-		if b.Hist == nil || b.Seq <= m.seq-int64(window) || b.Seq > m.seq {
+		if b.Seq <= m.seq-int64(window) || b.Seq > m.seq {
 			continue
 		}
-		for j, c := range b.Hist {
+		for j, c := range of(b) {
 			if j < len(counts) {
 				counts[j] += float64(c)
 				total += float64(c)
