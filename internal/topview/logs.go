@@ -373,7 +373,9 @@ func (ui *UIState) filterToRequest(m *Model) {
 	}
 	if e := m.logEntry(rows[ui.selected(rows)].id); e != nil {
 		if id := attr(e, "request_id"); id != "" {
-			ui.Filter = id
+			// Every level, or the request's own access line, hidden
+			// by default, would be missing from what = promises.
+			ui.Filter, ui.LogLevel = id, 0
 		}
 	}
 }

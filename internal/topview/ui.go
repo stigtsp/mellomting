@@ -2,6 +2,7 @@ package topview
 
 import (
 	"io"
+	"strconv"
 	"time"
 
 	"mellomting/internal/topview/term"
@@ -22,6 +23,9 @@ const (
 	Logs
 	numViews
 )
+
+// pageKeys are the number keys that select a page.
+var pageKeys = "1-" + strconv.Itoa(int(numViews))
 
 var viewNames = [numViews]string{"Overview", "Keys", "Models", "Servers", "Requests", "Usage", "Logs"}
 
@@ -270,7 +274,29 @@ func (ui *UIState) selected(rows []row) int {
 	if ui.View == Logs && ui.LogFollow && len(rows) > 0 {
 		return len(rows) - 1
 	}
+	if ui.View == Logs {
+		return logSelIndex(rows, ui.Sel[Logs])
+	}
 	return selIndex(rows, ui.Sel[ui.View])
+}
+
+// logSelIndex is the selected log line's index or, when it is hidden by
+// the level or trimmed, the nearest line before it, so a paused reader
+// stays where they were rather than jumping to the oldest.
+func logSelIndex(rows []row, id string) int {
+	seq, err := strconv.ParseUint(id, 10, 64)
+	if err != nil {
+		return selIndex(rows, id)
+	}
+	at := 0
+	for i, r := range rows {
+		s, _ := strconv.ParseUint(r.id, 10, 64)
+		if s > seq {
+			break
+		}
+		at = i
+	}
+	return at
 }
 
 // selIndex is the selected row's index, or 0 when the item is gone.

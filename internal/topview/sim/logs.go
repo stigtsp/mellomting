@@ -12,8 +12,9 @@ import (
 	"mellomting/internal/stats"
 )
 
-// The simulated daemon's log: the lines a real one writes, with their
-// fields, at simulated times.
+// The simulated daemon's log: the lines a real one writes, with the
+// fields cmd/mellomting/serve.go, agent/edge.go, httpapi and the proxy
+// give them, at simulated times.
 
 func (s *Sim) logAt(t time.Time, level slog.Level, msg string, args ...any) {
 	rec := slog.NewRecord(t, level, msg, 0)
@@ -33,22 +34,26 @@ func (s *Sim) startupLogs() {
 	t := s.started
 	at := func(d time.Duration) time.Time { return t.Add(d) }
 	s.logAt(at(0), slog.LevelInfo, "configuration loaded", "path", "/etc/mellomting/config.yaml", "origin", "system")
-	s.logAt(at(3*time.Millisecond), slog.LevelInfo, "admin socket ready", "path", "/run/mellomting/admin.sock")
+	s.logAt(at(3*time.Millisecond), slog.LevelInfo, "admin socket ready", "address", "/run/mellomting/admin.sock")
 	s.logAt(at(9*time.Millisecond), slog.LevelInfo, "accounting enabled", "path", "/var/log/mellomting/usage.jsonl",
 		"fsync", "interval", "queue_size", 4096)
 	s.logAt(at(9*time.Millisecond), slog.LevelInfo, "agents enabled", "max_attachments", 16, "max_concurrency", 24, "max_models", 64)
 	s.logAt(at(10*time.Millisecond), slog.LevelInfo, "configuration loaded", "backends", 6, "models", 4, "keys", 5,
 		"accounting_enabled", true)
-	s.logAt(at(14*time.Millisecond), slog.LevelInfo, "sandbox enforced", "mechanism", "landlock", "abi", 8)
-	s.logAt(at(15*time.Millisecond), slog.LevelInfo, "mellomting ready", "listen", "tcp 0.0.0.0:8443", "tls", true)
+	s.logAt(at(14*time.Millisecond), slog.LevelInfo, "sandbox enforced", "backend", "landlock", "mode", "required",
+		"kernel_abi", 8, "applied_abi", 8, "rules", []string{"read /etc/mellomting/users.yaml",
+			"write /var/log/mellomting/usage.jsonl", "connect tcp 8000", "connect tcp 11434"})
+	s.logAt(at(15*time.Millisecond), slog.LevelInfo, "mellomting ready", "version", "1.4.0", "network", "tcp",
+		"address", "0.0.0.0:8443", "tls", true, "backends", 6, "models", 4)
 	s.logAt(at(41*time.Second), slog.LevelInfo, "agent attached", "agent", "agent-lab-3", "key", "lab", "namespace", "lab",
 		"remote", "203.0.113.24", "models", "chat-large", "max_concurrency", 24, "discovery_ms", 212)
 	end := s.now.Add(-time.Minute)
 	s.logAt(end.Add(-90*time.Minute), slog.LevelInfo, "users reloaded", "keys", 5)
-	s.logAt(end.Add(-6*time.Minute), slog.LevelWarn, "agent model discovery failed", "agent", "agent-lab-3",
-		"error_class", "backend_connect")
-	s.logAt(end.Add(-6*time.Minute+20*time.Second), slog.LevelInfo, "agent detached", "agent", "agent-lab-3",
-		"reason", "keepalive", "attached_s", 61200)
+	s.logAt(end.Add(-6*time.Minute), slog.LevelWarn, "agent model discovery failed", "agent", "agent-lab-3", "key", "lab",
+		"remote", "203.0.113.24", "error", "GET /v1/models: context deadline exceeded", "max_models", 64)
+	s.logAt(end.Add(-6*time.Minute+20*time.Second), slog.LevelInfo, "agent detached", "agent", "agent-lab-3", "key", "lab",
+		"remote", "203.0.113.24", "reason", "connection closed or lost", "attached_for", "17h0m0s", "requests", 48211, "failures", 3,
+		"open_streams", 0)
 	s.logAt(end.Add(-6*time.Minute+23*time.Second), slog.LevelInfo, "agent attached", "agent", "agent-lab-6", "key", "lab",
 		"namespace", "lab", "remote", "203.0.113.24", "models", "chat-large", "max_concurrency", 24, "discovery_ms", 340)
 	for i := range 3 {

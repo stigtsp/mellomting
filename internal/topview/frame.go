@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -165,7 +164,7 @@ func (f *frame) header() int {
 	} else {
 		t := fmt.Sprintf(" %d %s ", f.ui.View+1, f.ui.View)
 		tx := f.w - 2 - term.Width(t) - 6
-		f.s.Text(tx, 0, "┤ 1-"+strconv.Itoa(int(numViews)), borderSt)
+		f.s.Text(tx, 0, "┤ "+pageKeys, borderSt)
 		f.s.Text(tx+5, 0, t, tabOnSt)
 		f.s.Set(tx+5+term.Width(t), 0, '├', borderSt)
 	}
@@ -266,10 +265,10 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 // hints writes the keys into the bottom border, dropping the least
 // needed ones on a narrow terminal; quitting is always shown.
 func (f *frame) hints() {
-	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-7 view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
+	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ " + pageKeys + " view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
 	switch f.ui.View {
 	case Overview:
-		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-7 view", "a attention", "r redact", "p pause", "? help", "q quit"}
+		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ " + pageKeys + " view", "a attention", "r redact", "p pause", "? help", "q quit"}
 	case Requests:
 		items = slices.Insert(items, 4, "f in flight/finished")
 	case Logs:
