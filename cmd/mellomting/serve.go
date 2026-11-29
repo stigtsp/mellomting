@@ -321,7 +321,11 @@ func openAdminSocket(cfg *config.Config, log *slog.Logger) (net.Listener, error)
 			return nil, nil
 		}
 	}
-	return buildListener(config.Listen{Network: "unix", Address: p, Mode: adminSocketMode})
+	ln, err := buildListener(config.Listen{Network: "unix", Address: p, Mode: adminSocketMode})
+	if err != nil && p == config.DefaultAdminSocket {
+		err = fmt.Errorf("%w; set server.admin_socket to a path of your own, or to disabled", err)
+	}
+	return ln, err
 }
 
 // serveAttach runs a daemon that attaches to an edge (PLAN §104): no
