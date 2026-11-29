@@ -39,7 +39,27 @@ const (
 	maxIDs = 256
 	// OtherID collects names past maxIDs.
 	OtherID = "(other)"
+	// maxPairs bounds the distinct pairs of names per pair of
+	// dimensions; past it a new pair keeps its first name and folds
+	// the second into OtherID, so a dimension pair holds at most
+	// maxPairs+maxIDs+1 entries. Each entry is up to Hours rows of
+	// about 100 bytes with map overhead, so the worst case — every
+	// pair busy in every hour of the span — is about 3 × 769 × 168 ×
+	// 100 B ≈ 39 MB in top's process; real logs are far sparser.
+	maxPairs = 512
 )
+
+// pairDims are the dimension pairs Breakdown answers, first name first.
+var pairDims = [3][2]Dim{{ByKey, ByModel}, {ByKey, ByServer}, {ByModel, ByServer}}
+
+func addHour(hours map[int64]*Row, hour int64, row Row) {
+	b := hours[hour]
+	if b == nil {
+		b = &Row{}
+		hours[hour] = b
+	}
+	b.add(row)
+}
 
 // Dim is what totals are grouped by.
 type Dim int
@@ -72,6 +92,7 @@ type History struct {
 	path      string
 	budget    int
 	dims      [3]map[string]map[int64]*Row // id → unix hour → totals
+	pairs     [len(pairDims)]map[[2]string]map[int64]*Row
 	from, to  time.Time
 	truncated bool
 
@@ -92,6 +113,9 @@ func open(path string, now time.Time, budget int) (*History, error) {
 func (h *History) load(now time.Time) error {
 	for i := range h.dims {
 		h.dims[i] = make(map[string]map[int64]*Row)
+	}
+	for i := range h.pairs {
+		h.pairs[i] = make(map[[2]string]map[int64]*Row)
 	}
 	h.from, h.to, h.truncated, h.offset, h.info = time.Time{}, time.Time{}, false, 0, nil
 
@@ -273,7 +297,8 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		row.Unknown = 1
 	}
 	hour := rec.Time.Unix() / 3600
-	for d, id := range [3]string{rec.KeyID, rec.Model, server(rec.Backend)} {
+	ids := [3]string{rec.KeyID, rec.Model, server(rec.Backend)}
+	for d, id := range ids {
 		if id == "" {
 			continue
 		}
@@ -289,12 +314,30 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 				m[id] = hours
 			}
 		}
-		b := hours[hour]
-		if b == nil {
-			b = &Row{}
-			hours[hour] = b
+		// The pairs below use the folded name, which keeps their
+		// first half within maxIDs.
+		ids[d] = id
+		addHour(hours, hour, row)
+	}
+	for p, dims := range pairDims {
+		a, b := ids[dims[0]], ids[dims[1]]
+		if a == "" || b == "" {
+			continue
 		}
-		b.add(row)
+		m := h.pairs[p]
+		k := [2]string{a, b}
+		hours, ok := m[k]
+		if !ok {
+			if len(m) >= maxPairs {
+				k[1] = OtherID
+				hours = m[k]
+			}
+			if hours == nil {
+				hours = make(map[int64]*Row)
+				m[k] = hours
+			}
+		}
+		addHour(hours, hour, row)
 	}
 	if h.from.IsZero() || rec.Time.Before(h.from) {
 		h.from = rec.Time
@@ -362,15 +405,22 @@ func (h *History) Refresh(now time.Time) error {
 func (h *History) prune(now time.Time) {
 	first := firstHour(Span, now)
 	for _, m := range h.dims {
-		for id, hours := range m {
-			for hr := range hours {
-				if hr < first {
-					delete(hours, hr)
-				}
+		pruneHours(m, first)
+	}
+	for _, m := range h.pairs {
+		pruneHours(m, first)
+	}
+}
+
+func pruneHours[K comparable](m map[K]map[int64]*Row, first int64) {
+	for id, hours := range m {
+		for hr := range hours {
+			if hr < first {
+				delete(hours, hr)
 			}
-			if len(hours) == 0 {
-				delete(m, id)
-			}
+		}
+		if len(hours) == 0 {
+			delete(m, id)
 		}
 	}
 }
@@ -402,12 +452,65 @@ func (h *History) Totals(dim Dim, window time.Duration, now time.Time) []Row {
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b Row) int {
+	sortRows(out)
+	return out
+}
+
+func sortRows(rows []Row) {
+	slices.SortFunc(rows, func(a, b Row) int {
 		if c := cmp.Compare(b.Charged, a.Charged); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+}
+
+// Breakdown sums, within window of now (see firstHour), the usage of
+// one name split by a second dimension: the models and servers a key
+// used, or the keys behind a model. Rows are named in dimension by,
+// largest charge first; nil when dim and by are the same.
+//
+// Names past maxIDs are OtherID here as in Totals. Past maxPairs a new
+// pair's second name is OtherID, so in that case the second name's own
+// breakdown misses what folded and its first name shows it as OtherID.
+func (h *History) Breakdown(dim Dim, id string, by Dim, window time.Duration, now time.Time) []Row {
+	p, mine := -1, 0
+	for i, d := range pairDims {
+		switch {
+		case d[0] == dim && d[1] == by:
+			p, mine = i, 0
+		case d[0] == by && d[1] == dim:
+			p, mine = i, 1
+		}
+	}
+	if p < 0 {
+		return nil
+	}
+	first := firstHour(window, now)
+	sums := map[string]*Row{}
+	for k, hours := range h.pairs[p] {
+		if k[mine] != id {
+			continue
+		}
+		other := k[1-mine]
+		r := sums[other]
+		if r == nil {
+			r = &Row{ID: other}
+			sums[other] = r
+		}
+		for hr, b := range hours {
+			if hr >= first {
+				r.add(*b)
+			}
+		}
+	}
+	var out []Row
+	for _, r := range sums {
+		if r.Requests > 0 {
+			out = append(out, *r)
+		}
+	}
+	sortRows(out)
 	return out
 }
 

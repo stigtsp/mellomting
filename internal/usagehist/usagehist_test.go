@@ -251,6 +251,74 @@ func TestFoldsGeneratedBackends(t *testing.T) {
 	}
 }
 
+func TestBreakdown(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	write(t, p,
+		line(now, "k1", "m1", "auto-gpu1-6a1d0c3e9b27", 1, 1, 2, "exact"),
+		line(now, "k1", "m1", "auto-gpu2-6a1d0c3e9b27", 1, 1, 5, "exact"),
+		line(now, "k1", "m2", "auto-gpu1-0f9e8d7c6b5a", 1, 1, 3, "exact"),
+		line(now, "k2", "m1", "agent-lab-4", 1, 1, 7, "exact"),
+		line(now.Add(-2*time.Hour), "k2", "m2", "agent-lab-4", 1, 1, 1, "exact"))
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := func(dim Dim, id string, by Dim, window time.Duration) string {
+		var s []string
+		for _, r := range h.Breakdown(dim, id, by, window, now) {
+			s = append(s, fmt.Sprintf("%s:%d/%d", r.ID, r.Requests, r.Charged))
+		}
+		return strings.Join(s, " ")
+	}
+	for _, c := range []struct {
+		dim    Dim
+		id     string
+		by     Dim
+		window time.Duration
+		want   string
+	}{
+		{ByKey, "k1", ByModel, Span, "m1:2/7 m2:1/3"},
+		{ByKey, "k1", ByServer, Span, "gpu1:2/5 gpu2:1/5"},
+		{ByModel, "m1", ByKey, Span, "k1:2/7 k2:1/7"},
+		{ByServer, "agent-lab", ByModel, Span, "m1:1/7 m2:1/1"},
+		{ByServer, "agent-lab", ByModel, time.Hour, "m1:1/7"},
+		{ByModel, "m2", ByServer, Span, "gpu1:1/3 agent-lab:1/1"},
+		{ByKey, "k1", ByKey, Span, ""},
+		{ByKey, "nobody", ByModel, Span, ""},
+	} {
+		if g := got(c.dim, c.id, c.by, c.window); g != c.want {
+			t.Errorf("Breakdown(%d, %s, %d, %v) = %q, want %q", c.dim, c.id, c.by, c.window, g, c.want)
+		}
+	}
+}
+
+// Past maxPairs a new pair folds its second name, so the pairs stay
+// bounded and each first name's total is kept.
+func TestBreakdownBounded(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	var lines []string
+	for i := range maxPairs + 100 {
+		lines = append(lines, line(now, fmt.Sprintf("k%d", i%10), fmt.Sprintf("m%d", i), "b", 1, 1, 1, "exact"))
+	}
+	write(t, p, lines...)
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(h.pairs[0]); n > maxPairs+maxIDs+1 {
+		t.Fatalf("%d key/model pairs", n)
+	}
+	var sum int64
+	other := false
+	for _, r := range h.Breakdown(ByKey, "k3", ByModel, Span, now) {
+		sum += r.Requests
+		other = other || r.ID == OtherID
+	}
+	if want := total(h.Totals(ByKey, Span, now), "k3").Requests; sum != want || !other {
+		t.Fatalf("k3 breakdown sums to %d (other %v), total %d", sum, other, want)
+	}
+}
+
 // Unknown counts only a backend's success without usage: not a refusal,
 // a failure, or a request with none due, whatever an older log called
 // them.
