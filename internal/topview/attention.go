@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"mellomting/internal/topview/term"
 )
@@ -32,10 +33,14 @@ func attention(m *Model) []attn {
 	now := m.now()
 	for _, s := range servers(m) {
 		if d, model := cooldown(s, now); d > 0 {
-			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s in cooldown %s for %s", s.name, dur(d), model)
+			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s: %s in cooldown, not routed there for %s more", s.name, model, dur(d))
 		}
 		if s.queued > 0 {
-			add(2*float64(s.queued), warn, "server:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", s.name, s.queued, s.queueMax, s.max)
+			if s.queueMax > 0 {
+				add(2*float64(s.queued), warn, "server:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", s.name, s.queued, s.queueMax, s.max)
+			} else {
+				add(2*float64(s.queued), warn, "server:"+s.name, "%s: %d queued at the edge, max_concurrency %d reached", s.name, s.queued, s.max)
+			}
 		}
 		if r := s.metrics; r != nil && r.HasQueue && r.Waiting > 0 {
 			add(2*r.Waiting, warn, "server:"+s.name, "%s %s queueing %.0f (%.0f running, KV %.0f%%)",
@@ -82,7 +87,11 @@ func attention(m *Model) []attn {
 	for i := range m.St.Keys {
 		k := &m.St.Keys[i]
 		if k.TokensPerHour > 0 && float64(k.HourUsed) >= 0.9*float64(k.TokensPerHour) {
-			add(50, warn, "key:"+k.ID, "%s at %.0f%% of tokens_per_hour", k.Name, 100*float64(k.HourUsed)/float64(k.TokensPerHour))
+			l := fmt.Sprintf("%s at %.0f%% of tokens_per_hour", k.Name, 100*float64(k.HourUsed)/float64(k.TokensPerHour))
+			if k.HourResetsMillis > 0 {
+				l += ", resets " + time.UnixMilli(k.HourResetsMillis).In(m.Loc).Format("15:04")
+			}
+			add(50, warn, "key:"+k.ID, "%s", l)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b attn) int {

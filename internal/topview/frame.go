@@ -349,7 +349,7 @@ func (f *frame) overview(top int) {
 		x, w        int
 		cols        []col
 	}{
-		{"Keys", "key", 0, bw, []col{{title: "KEY", w: 10, flex: true}, {title: "INFLIGHT", w: 10}, {title: "REQ/S", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 8, drop: 1}}},
+		{"Keys", "key", 0, bw, []col{{title: "KEY", w: 10, flex: true}, {title: "INFLIGHT", w: 10}, {title: "REFUSED/MIN", w: 11, right: true, drop: 2}, {title: "REQ/S", w: 6, right: true, drop: 1}}},
 		{"Servers", "server", bw, bw, []col{{title: "SERVER", w: 10, flex: true}, {title: "SLOTS", w: 11}, {title: "ENGINE", w: 9, right: true, drop: 1}}},
 		{"Models", "model", 2 * bw, f.w - 2*bw, []col{{title: "MODEL", w: 10, flex: true}, {title: "REQ/S", w: 6, right: true}, {title: "TOK/S", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 8, drop: 1}}},
 	}
@@ -383,7 +383,11 @@ func (f *frame) overview(top int) {
 func overviewCells(m *Model, kind string, r row) []cell {
 	switch kind {
 	case "key":
-		return []cell{r.cells[0], r.cells[1], r.cells[2], r.cells[8]}
+		ref := styled("0", dim)
+		if r.sortv[0] > 0 {
+			ref = styled(num(r.sortv[0]), bad)
+		}
+		return []cell{r.cells[0], r.cells[1], ref, r.cells[2]}
 	case "server":
 		s := m.server(strings.TrimPrefix(r.id, "server:"))
 		eng := styled("–", dim)
@@ -403,7 +407,7 @@ func overviewCells(m *Model, kind string, r row) []cell {
 				eng = styled("cooldown", bad)
 			}
 		}
-		return []cell{r.cells[0], r.cells[2], eng, txt("")}
+		return []cell{r.cells[0], r.cells[3], eng, txt("")}
 	case "model":
 		return []cell{r.cells[0], r.cells[1], r.cells[2], r.cells[8]}
 	}
@@ -598,7 +602,10 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 		}
 	}
 	if len(rows) == 0 {
-		msg := "nothing to show"
+		msg := emptyText[f.ui.View]
+		if msg == "" {
+			msg = "nothing to show"
+		}
 		if f.ui.Filter != "" {
 			msg = "nothing matches the filter"
 		}
@@ -631,4 +638,13 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		}
 	}
 	f.put(x, y, w, c.text, base, right)
+}
+
+// emptyText says why a page has no rows.
+var emptyText = [numViews]string{
+	Keys:     "no client keys in the users file",
+	Models:   "no models configured and none attached",
+	Servers:  "no servers configured and no agents attached",
+	Requests: "no requests in flight",
+	Usage:    "no accounting records in the last 7 days",
 }

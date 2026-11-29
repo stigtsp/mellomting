@@ -4,21 +4,21 @@
 │ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────╮
-│  KEY              MODEL                PHASE         AGE IN PHASE   TTFB     │
-│▶ doc_indexer      chat-large           streaming   2m40s    2m39s  415ms     │
-│  doc_indexer      chat-large           waiting     2m04s    2m03s      –     │
-│  doc_indexer      chat-large           waiting     1m17s    1m16s      –     │
-│  doc_indexer      chat-large           waiting     1m00s      59s      –     │
-│  coding_agents    chat-fast            streaming     56s      54s   1.4s     │
-│  coding_agents    chat-large           waiting       55s      54s      –     │
-│  doc_indexer      chat-large           waiting       47s      46s      –     │
-│  doc_indexer      chat-large           streaming     46s      45s  726ms     │
-│  coding_agents    chat-fast            streaming     39s      37s   1.5s     │
-│  coding_agents    chat-fast            streaming     27s      25s   1.3s     │
-│  coding_agents    chat-fast            waiting       16s      15s      –     │
-│  coding_agents    chat-large           streaming     15s      13s   1.7s     │
-│  coding_agents    chat-large           streaming     10s     9.1s  926ms     │
-│  coding_agents    chat-large           waiting      9.0s     8.8s      –     │
-│  batch_jobs       local-30b            streaming    4.0s     1.9s   2.1s     │
-│  batch_jobs       chat-fast            queued       1.2s     1.2s      –     │
+│  KEY              MODEL                SERVER       PHASE         AGE        │
+│▶ doc_indexer      chat-large           agent-lab-6  streaming   2m40s        │
+│  doc_indexer      chat-large           agent-lab-6  waiting     2m04s        │
+│  doc_indexer      chat-large           agent-lab-6  waiting     1m17s        │
+│  doc_indexer      chat-large           agent-lab-6  waiting     1m00s        │
+│  coding_agents    chat-fast            gpu1         streaming     56s        │
+│  coding_agents    chat-large           gpu1         waiting       55s        │
+│  doc_indexer      chat-large           agent-lab-6  waiting       47s        │
+│  doc_indexer      chat-large           agent-lab-6  streaming     46s        │
+│  coding_agents    chat-fast            gpu1         streaming     39s        │
+│  coding_agents    chat-fast            gpu1         streaming     27s        │
+│  coding_agents    chat-fast            gpu1         waiting       16s        │
+│  coding_agents    chat-large           gpu1         streaming     15s        │
+│  coding_agents    chat-large           gpu1         streaming     10s        │
+│  coding_agents    chat-large           gpu1         waiting      9.0s        │
+│  batch_jobs       local-30b            ollama1      streaming    4.0s        │
+│  batch_jobs       chat-fast            gpu1         queued       1.2s        │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  ? help  q quit ├───────╯

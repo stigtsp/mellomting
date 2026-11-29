@@ -111,7 +111,7 @@ func TestAttentionRanking(t *testing.T) {
 	if len(got) < 4 {
 		t.Fatalf("attention %q", texts(got))
 	}
-	order := []string{"accounting dropped 12", "gpu2 in cooldown", "coding_agents refused", "agent-lab-6 vLLM queueing"}
+	order := []string{"accounting dropped 12", "gpu2: embed-small in cooldown", "coding_agents refused", "agent-lab-6 vLLM queueing"}
 	at := 0
 	for _, a := range got {
 		if at < len(order) && strings.Contains(a.text, order[at]) {
@@ -590,7 +590,7 @@ func TestAttentionOpensItsItem(t *testing.T) {
 	}
 	var cool int
 	for i, r := range rows {
-		if strings.Contains(r.name, "gpu2 in cooldown") {
+		if strings.Contains(r.name, "gpu2: embed-small in cooldown") {
 			cool = i
 		}
 	}

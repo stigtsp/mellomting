@@ -247,10 +247,16 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 		}
 	}
 	if a := s.agent; a != nil {
-		out = append(out, plain("agent of key %s from %s · %s · attached %s · %d requests, %d failed",
-			a.KeyName, a.Remote, a.State, dur(ms(a.AgeMillis)), a.Requests, a.Failures))
+		out = append(out,
+			plain("agent key %s · namespace %s · from %s", a.KeyName, a.Namespace, a.Remote),
+			plain("%s · attached %s · %d requests, %d got no response · %d streams open",
+				a.State, dur(ms(a.AgeMillis)), a.Requests, a.Failures, a.Streams))
 	}
-	out = append(out, line{{"models ", dim}, {strings.Join(s.models, ", "), term.Style{}}})
+	models := strings.Join(s.models, ", ")
+	if models == "" {
+		models = "none yet" // an agent still discovering its server's models
+	}
+	out = append(out, line{{"models ", dim}, {models, term.Style{}}})
 	if h != nil {
 		out = append(out, refusalsLine("failed 5m:", h.errors, nil))
 	}

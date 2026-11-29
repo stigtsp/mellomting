@@ -7,18 +7,18 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Attention · 4 more · a shows more├───────────────────────────────────────────────────────────────────────────────────╮
 │▶● accounting dropped 105 records since start: the disk did not keep up                                               │
-│ ● gpu2 in cooldown 26s for embed-small                                                                               │
+│ ● gpu2: embed-small in cooldown, not routed there for 26s more                                                       │
 │ ● coding_agents refused 162/min by concurrent_requests (8)                                                           │
 │ ● batch_jobs refused 50/min by requests_per_second (2)                                                               │
 │ ● agent-lab-6 vLLM queueing 20 (6 running, KV 94%)                                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys├────────────────────────────────╮╭┤Servers├─────────────────────────────╮╭┤Models├──────────────────────────────╮
-│  KEY               INFLIGHT    REQ/S ││  SERVER        SLOTS          ENGINE ││  MODEL         REQ/S  TOK/S LAST 5M  │
-│  coding_agents     ■■■■■ 8/8  9.3/10 ││  gpu2          cooldown 2…  cooldown ││  chat-large       10  24.4k ⣤⣤⣶⣾⣷⣀⣤⣠ │
-│  doc_indexer       ■■■·· 5/8  6.3/10 ││  agent-lab-6   ok             6r 20w ││  chat-fast         7  16.7k ⣠⣤⣶⣾⣧⣤⣤⣠ │
-│  batch_jobs        2           3.9/2 ││  ollama1       ok           2 loaded ││  local-30b       3.7     9k ⣤⣤⣴⣶⣧⣄⣄⣠ │
-│  dashboard         0             2.9 ││  gpu1          ok             14r 0w ││  embed-small     3.1   5.6k ⣤⣤⣿⣾⣧⣤⣤⣠ │
-│  notebooks         ■···· 1/4     1.8 ││  edge2         ok                  – ││                                      │
+│  KEY          INFLIGHT   REFUSED/MIN ││  SERVER        SLOTS          ENGINE ││  MODEL         REQ/S  TOK/S LAST 5M  │
+│  coding_agen… ■■■■■ 8/8          162 ││  gpu2          ■···· 1/8    cooldown ││  chat-large       10  24.4k ⣤⣤⣶⣾⣷⣀⣤⣠ │
+│  batch_jobs   2                   50 ││  agent-lab-6   ■■■■■ 24/24    6r 20w ││  chat-fast         7  16.7k ⣠⣤⣶⣾⣧⣤⣤⣠ │
+│  doc_indexer  ■■■·· 5/8            3 ││  ollama1       ■■■·· 2/4    2 loaded ││  local-30b       3.7     9k ⣤⣤⣴⣶⣧⣄⣄⣠ │
+│  dashboard    0                    0 ││  gpu1          ■■··· 14/32    14r 0w ││  embed-small     3.1   5.6k ⣤⣤⣿⣾⣧⣤⣤⣠ │
+│  notebooks    ■···· 1/4            0 ││  edge2         ····· 1/16          – ││                                      │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯╰──────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · oldest 55s (coding_agents)                  │

@@ -72,9 +72,9 @@ func columns(v View) []col {
 			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 22, flex: true, drop: 6}, {title: "REQ/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
-		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 3}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 4},
-			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 5},
-			{title: "TTFB", w: 6, right: true, drop: 6}, {title: "OUT", w: 8, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
+		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
+			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
+			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
 		return []col{{title: "NAME", w: 14, flex: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true},
 			{title: "REQ 24H", w: 8, right: true, drop: 3}, {title: "TOK 24H", w: 8, right: true}, {title: "REQ 7D", w: 7, right: true, drop: 2},
@@ -588,7 +588,16 @@ func overviewRows(m *Model, ui *UIState) []row {
 		return rows[:min(n, len(rows))]
 	}
 	out := attnRows(m, ui)
-	for _, r := range pick(keyRows(m), 2) {
+	// Keys rank by refusals, then rate: a key refused outright completes
+	// nothing and would rank last by rate alone.
+	keys := keyRows(m)
+	slices.SortStableFunc(keys, func(a, b row) int {
+		if c := cmp.Compare(b.sortv[0], a.sortv[0]); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.sortv[2], a.sortv[2])
+	})
+	for _, r := range keys[:min(n, len(keys))] {
 		r.id = "key:" + r.id
 		out = append(out, r)
 	}
