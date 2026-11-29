@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -144,11 +145,92 @@ func pollAgentMetrics(ctx context.Context, rt http.RoundTripper, a *attachment) 
 	return backendmetrics.Interval
 }
 
+// fresh is r unless it is older than backendmetrics.Stale, as the
+// configured servers' poller shows them. A draining attachment is not
+// polled again, and a poll can take its time, so without the bound a
+// reading could stand for minutes; r.At is the edge's clock, so a
+// reader can show its age.
+func fresh(r *backendmetrics.Reading, now time.Time) *backendmetrics.Reading {
+	if r == nil || now.Sub(r.At) > backendmetrics.Stale {
+		return nil
+	}
+	return r
+}
+
+// maxMetricsPolls bounds the agent polls in flight at once. Each is
+// bounded by metricsTimeout, so a slow agent holds one slot, not the
+// schedule of every other.
+const maxMetricsPolls = 8
+
+// metricsPolls schedules agent polls: each attachment on its own due
+// time, at most maxMetricsPolls at once, and never two for one.
+type metricsPolls struct {
+	poll func(context.Context, *attachment) time.Duration
+	due  map[*attachment]time.Time
+	busy map[*attachment]bool
+	// done carries finished polls back. It holds maxMetricsPolls, as
+	// many as can be running, so a poll never blocks on its send, even
+	// after the loop has gone.
+	done chan polled
+}
+
+type polled struct {
+	a    *attachment
+	next time.Time
+}
+
+func newMetricsPolls(poll func(context.Context, *attachment) time.Duration) *metricsPolls {
+	return &metricsPolls{poll: poll, due: map[*attachment]time.Time{}, busy: map[*attachment]bool{},
+		done: make(chan polled, maxMetricsPolls)}
+}
+
+// start records the polls that have finished, then starts those of
+// ready that are due while slots remain. ready is every attachment that
+// may be polled; the rest are forgotten.
+func (m *metricsPolls) start(ctx context.Context, now time.Time, ready []*attachment) {
+	for settled := false; !settled; {
+		select {
+		case p := <-m.done:
+			delete(m.busy, p.a)
+			m.due[p.a] = p.next
+		default:
+			settled = true
+		}
+	}
+	keep := make(map[*attachment]bool, len(ready))
+	for _, a := range ready {
+		keep[a] = true
+	}
+	for a := range m.due {
+		if !keep[a] && !m.busy[a] {
+			delete(m.due, a)
+		}
+	}
+	var due []*attachment
+	for _, a := range ready {
+		if !m.busy[a] && !now.Before(m.due[a]) {
+			due = append(due, a)
+		}
+	}
+	// Longest overdue first, so with every slot taken no attachment
+	// waits behind others that keep coming due.
+	slices.SortStableFunc(due, func(x, y *attachment) int { return m.due[x].Compare(m.due[y]) })
+	for _, a := range due[:min(len(due), maxMetricsPolls-len(m.busy))] {
+		m.busy[a] = true
+		go func() {
+			next := m.poll(ctx, a)
+			m.done <- polled{a, time.Now().Add(next)}
+		}()
+	}
+}
+
 // PollMetrics asks every serving attachment for its report on its own
 // schedule until ctx ends. The daemon runs it only when an admin socket
 // can show the result.
 func (g *Registry) PollMetrics(ctx context.Context) {
-	due := map[*attachment]time.Time{}
+	polls := newMetricsPolls(func(ctx context.Context, a *attachment) time.Duration {
+		return pollAgentMetrics(ctx, a.tr, a)
+	})
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -157,26 +239,14 @@ func (g *Registry) PollMetrics(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		now := time.Now()
 		g.mu.Lock()
 		var ready []*attachment
-		live := map[*attachment]bool{}
 		for _, a := range g.atts {
-			live[a] = true
-			if a.client != nil && !a.draining.Load() && !now.Before(due[a]) {
+			if a.client != nil && !a.draining.Load() {
 				ready = append(ready, a)
-				due[a] = now.Add(backendmetrics.Interval) // until the poll says otherwise
 			}
 		}
 		g.mu.Unlock()
-		for a := range due {
-			if !live[a] {
-				delete(due, a)
-			}
-		}
-		for _, a := range ready {
-			next := pollAgentMetrics(ctx, a.tr, a)
-			due[a] = time.Now().Add(next)
-		}
+		polls.start(ctx, time.Now(), ready)
 	}
 }

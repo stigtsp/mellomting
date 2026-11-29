@@ -221,7 +221,7 @@ func (g *Registry) Snapshot() []Record {
 			Streams:        a.counters.active.Load(),
 			Requests:       a.counters.requests.Load(),
 			Failures:       a.counters.failures.Load(),
-			Metrics:        a.metrics.Load(),
+			Metrics:        fresh(a.metrics.Load(), now),
 		}
 		if a.client != nil {
 			r.State = "serving"
