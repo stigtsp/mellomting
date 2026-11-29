@@ -223,7 +223,7 @@ func (a *adminSource) Stats(ctx context.Context, since int64) (adminapi.Stats, e
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return st, fmt.Errorf("cannot reach the admin socket: %w", err)
+		return st, adminReachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -286,6 +286,21 @@ func simUsage(s *sim.Sim) (string, func(), error) {
 	return f.Name(), cleanup, nil
 }
 
+// adminReachError says why the admin socket could not be reached, without
+// the placeholder URL the HTTP client wraps the dial error in. Nothing
+// there, or nothing accepting, means no daemon with this configuration
+// is running.
+func adminReachError(err error) error {
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" {
+		return fmt.Errorf("cannot reach the admin socket: %w", err)
+	}
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("no daemon is listening on %s; is it running with this configuration?", op.Addr)
+	}
+	return fmt.Errorf("cannot reach the admin socket %s: %w", op.Addr, op.Err)
+}
+
 // unixClient talks HTTP over the admin socket. The host in the URL is
 // ignored by the dialer and exists only because HTTP requires one.
 func unixClient(sock string) *http.Client {
@@ -308,7 +323,7 @@ func fetchInflight(ctx context.Context, client *http.Client) (adminapi.Snapshot,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return snap, fmt.Errorf("cannot reach the admin socket: %w", err)
+		return snap, adminReachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
