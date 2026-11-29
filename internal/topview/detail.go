@@ -39,8 +39,11 @@ type graph struct {
 func (f *frame) detail(r row, x, y, w, h int) {
 	kind, id := r.kind, strings.TrimPrefix(r.id, r.kind+":")
 	title := fmt.Sprintf("%s %s", kind, r.name)
-	if kind == "attn" {
+	switch kind {
+	case "attn":
 		title = "attention"
+	case "request":
+		title = "request " + id // its key is the first line
 	}
 	f.box(x, y, w, h, title)
 	var lines []line
@@ -306,7 +309,7 @@ func (f *frame) requestDetail(id string) []line {
 			plain("%s %s → %s", r.Endpoint, r.Model, r.Backend),
 			{{"now ", dim}, {fmt.Sprintf("%s for %s", r.Phase, dur(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
 				{fmt.Sprintf(" · age %s · first byte %s", dur(ms(r.AgeMillis)), ttfb), term.Style{}}},
-			plain("in %s · out %s · tokens %s", size(float64(r.BytesIn)), size(float64(r.BytesOut)), num(float64(r.Tokens))),
+			plain("in %s · out %s · tokens %s", size(float64(r.BytesIn)), size(float64(r.BytesOut)), tokensSoFar(r.Tokens)),
 			{{"id ", dim}, {r.RequestID, dim}},
 		}
 	}
@@ -342,4 +345,13 @@ func (f *frame) usageDetail(name string) ([]line, []graph) {
 		return lines, []graph{{"tokens charged per hour", vals, term.Ansi256(141), f.m.now().Unix() / 3600, "", [2]string{"7 days ago", "now"}}}
 	}
 	return []line{plain("no history")}, nil
+}
+
+// tokensSoFar is a live request's token count, which the server reports
+// only at the end.
+func tokensSoFar(n int64) string {
+	if n <= 0 {
+		return "not reported yet"
+	}
+	return num(float64(n))
 }

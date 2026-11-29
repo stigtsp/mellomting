@@ -33,8 +33,10 @@ func (v View) String() string {
 
 // Options configure Run and Plain.
 type Options struct {
-	Redact  bool
-	NoColor bool
+	Redact bool
+	// Simulated marks every frame as made up, for --simulate.
+	Simulated bool
+	NoColor   bool
 	// Color lets Plain mark headings and attention lines, for --once on
 	// a terminal; never set for a pipe.
 	Color    bool
@@ -89,6 +91,7 @@ type UIState struct {
 	Redact    bool
 	Paused    bool
 	Help      int // the help page shown, from 1; 0 is none
+	Simulated bool
 	NoColor   bool
 	UsageDim  int
 	AttnAll   bool // Overview shows every Attention line that fits
@@ -100,7 +103,7 @@ type UIState struct {
 
 // NewUI opens on the Overview dashboard.
 func NewUI(opt Options) UIState {
-	return UIState{View: Overview, Redact: opt.Redact, NoColor: opt.NoColor, Height: 40}
+	return UIState{View: Overview, Redact: opt.Redact, Simulated: opt.Simulated, NoColor: opt.NoColor, Height: 40}
 }
 
 const maxFilter = 40
@@ -150,7 +153,10 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 	case term.End:
 		ui.move(m, 1<<30)
 	case term.Enter:
-		if len(viewRows(m, ui)) > 0 {
+		// Pin the detail to the row shown selected, which may only be
+		// the first by default, so it does not follow whatever is first.
+		if rows := viewRows(m, ui); len(rows) > 0 {
+			ui.Sel[ui.View] = rows[selIndex(rows, ui.Sel[ui.View])].id
 			ui.Detail = true
 		}
 	case term.Esc:

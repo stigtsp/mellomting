@@ -29,6 +29,9 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 	}
 	heading := func(s string) string { return paint("1", s) }
 	fmt.Fprintf(w, "%s %s  %d in flight", paint("1;38;5;75", "mellomting"), m.now().Format("15:04:05"), len(st.Requests))
+	if opt.Simulated {
+		fmt.Fprint(w, " "+paint("1;38;5;141", "SIMULATED"))
+	}
 	if opt.Redact {
 		fmt.Fprint(w, " "+paint("1;38;5;214", "REDACTED"))
 	}

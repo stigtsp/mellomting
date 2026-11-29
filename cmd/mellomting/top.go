@@ -74,6 +74,7 @@ func topCmd(args []string) int {
 
 	var src topview.Source
 	if simulate {
+		opt.Simulated = true
 		s := sim.New(1, time.Now(), time.Now)
 		src = s
 		if path, cleanup, err := simUsage(s); err == nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mellomting/internal/inflight"
 	"mellomting/internal/stats"
 	"os"
 	"path/filepath"
@@ -617,5 +618,42 @@ func TestServerStateColumn(t *testing.T) {
 	}
 	if strings.Contains(rows[0].cells[5].text, "cooldown") {
 		t.Fatalf("cooldown still replaces the engine report: %q", rows[0].cells[5].text)
+	}
+}
+
+// Before the first reply nothing claims all is well; a lost daemon says
+// how long ago and how old the screen is; --simulate says it is made up.
+func TestContextStates(t *testing.T) {
+	out := Frame(NewModel(time.UTC), NewUI(Options{}), 120, 40).String()
+	if strings.Contains(out, "nothing held back") || strings.Contains(out, "accounting off") || !strings.Contains(out, "first reply") {
+		t.Fatalf("before any data:\n%s", out)
+	}
+	m, _ := simModel(t)
+	m.Fail(errors.New("boom"))
+	m.lostAt = time.Now().Add(-42 * time.Second)
+	if out := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(out, "disconnected for 42s") || !strings.Contains(out, "showing 13:23:34") {
+		t.Fatalf("disconnected banner:\n%s", out)
+	}
+	if out := Frame(m, NewUI(Options{Simulated: true}), 120, 40).String(); !strings.Contains(out, "SIMULATED") {
+		t.Fatal("no SIMULATED badge")
+	}
+}
+
+// A request's detail stays on it after it finishes, rather than showing
+// whichever request is now first.
+func TestDetailStaysOnFinishedRequest(t *testing.T) {
+	m, st := simModel(t)
+	ui := NewUI(Options{})
+	ui.View = Requests
+	ui.handle(term.Key{Code: term.Enter}, m)
+	id := ui.Sel[Requests]
+	if id == "" {
+		t.Fatal("Enter did not pin the selection")
+	}
+	st.Requests = slices.DeleteFunc(st.Requests, func(r inflight.Record) bool { return r.RequestID == id })
+	st.Stats.Seq++
+	m.Apply(st)
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, id+" finished") {
+		t.Fatalf("detail after the request finished:\n%s", out)
 	}
 }

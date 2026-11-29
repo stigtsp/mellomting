@@ -51,6 +51,15 @@ func Frame(m *Model, ui UIState, w, h int) *term.Screen {
 		return s
 	}
 	top := f.header()
+	if !m.have {
+		// Nothing has been received: zero gauges and an all-clear
+		// would read as a quiet, healthy daemon.
+		f.box(0, top, f.w, f.h-top, ui.View.String()+" · no data yet")
+		f.put(2, top+1, f.w-4, "waiting for the daemon's first reply", dim, false)
+		f.hints()
+		f.banner(top)
+		return s
+	}
 	switch ui.View {
 	case Overview:
 		f.overview(top)
@@ -112,6 +121,10 @@ func (f *frame) header() int {
 		}
 	}
 	seg(" ", tabSt)
+	if f.ui.Simulated {
+		seg("SIMULATED", term.Style{FG: term.Ansi256(16), BG: term.Ansi256(141), Bold: true})
+		seg(" ", tabSt)
+	}
 	if f.ui.Redact {
 		seg("REDACTED", term.Style{FG: term.Ansi256(16), BG: term.Ansi256(214), Bold: true})
 		seg(" ", tabSt)
@@ -180,10 +193,12 @@ func (f *frame) header() int {
 	}
 	fmt.Fprintf(&b, "in flight %d of %d · offered %s/s · completed %s/s · failed %s/s",
 		m.St.Global.Inflight, m.St.Global.MaxInflight, num(offRate), num(compRate), num(m.rate(g, failed)))
-	if !m.St.Global.Accounting.Enabled {
+	if m.have && !m.St.Global.Accounting.Enabled {
 		b.WriteString(" · accounting off")
 	}
-	f.put(2, 1+2*gh, f.w-4, b.String(), dim, false)
+	if m.have {
+		f.put(2, 1+2*gh, f.w-4, b.String(), dim, false)
+	}
 	return hh
 }
 
@@ -283,7 +298,11 @@ func (f *frame) banner(top int) {
 	var msg string
 	switch {
 	case f.m.err != "":
+		// The data beneath stays as last received, so say how old it is.
 		msg = " disconnected: " + f.m.err + " · retrying "
+		if !f.m.lostAt.IsZero() && f.m.have {
+			msg = fmt.Sprintf(" disconnected for %s: %s · showing %s · retrying ", dur(time.Since(f.m.lostAt)), f.m.err, f.m.now().Format("15:04:05"))
+		}
 	case !f.m.have:
 		msg = " connecting… "
 	default:
@@ -425,9 +444,13 @@ func (f *frame) live(x, y, w, h int) {
 func (f *frame) table(top int) {
 	rows := viewRows(f.m, f.ui)
 	sel := selIndex(rows, f.ui.Sel[f.ui.View])
+	// A detail stays on its item: when the item goes (a request
+	// finishes), the box says so rather than showing another.
+	id := f.ui.Sel[f.ui.View]
+	gone := f.ui.Detail && id != "" && !slices.ContainsFunc(rows, func(r row) bool { return r.id == id })
 	avail := f.h - top
 	dh := 0
-	if f.ui.Detail && len(rows) > 0 {
+	if f.ui.Detail && (len(rows) > 0 || gone) {
 		dh = min(max(avail/2, 8), 14)
 		dh = min(dh, avail-6)
 	}
@@ -444,9 +467,21 @@ func (f *frame) table(top int) {
 		if f.ui.View == Usage {
 			cols[0].title = usageHeads[f.ui.UsageDim]
 		}
-		f.grid(1, top+1, f.w-2, avail-dh-2, cols, rows, sel)
+		shown := sel
+		if gone {
+			shown = -1
+		}
+		f.grid(1, top+1, f.w-2, avail-dh-2, cols, rows, shown)
 	}
-	if dh > 0 {
+	switch {
+	case dh > 0 && gone:
+		f.box(0, f.h-dh, f.w, dh, "")
+		what := "no longer listed"
+		if f.ui.View == Requests {
+			what = "finished"
+		}
+		f.put(2, f.h-dh+1, f.w-4, fmt.Sprintf("%s %s; esc closes, ↑↓ picks another", id, what), dim, false)
+	case dh > 0:
 		f.detail(rows[sel], 0, f.h-dh, f.w, dh)
 	}
 	f.hints()

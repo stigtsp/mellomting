@@ -85,8 +85,10 @@ type Model struct {
 	Loc *time.Location
 	// St is the latest reply; its series have been merged into the
 	// history below.
-	St      adminapi.Stats
-	have    bool
+	St   adminapi.Stats
+	have bool
+	// lostAt is when polls began failing; zero while they succeed.
+	lostAt  time.Time
 	seq     int64
 	started int64
 	global  hist
@@ -130,7 +132,7 @@ func (m *Model) Since() int64 {
 // daemon restarted or its clock went back: the reply is a delta against
 // history that no longer exists, so the caller asks again with since=0.
 func (m *Model) Apply(st adminapi.Stats) (reset bool) {
-	m.err = ""
+	m.err, m.lostAt = "", time.Time{}
 	if m.have && (st.StartedMillis != m.started || st.Stats.Seq < m.seq) {
 		m.reset()
 		return true
@@ -178,7 +180,12 @@ func (m *Model) reset() {
 }
 
 // Fail records a failed poll. The data already shown stays.
-func (m *Model) Fail(err error) { m.err = describe(err) }
+func (m *Model) Fail(err error) {
+	if m.err == "" {
+		m.lostAt = time.Now()
+	}
+	m.err = describe(err)
+}
 
 // Banner is an error a Source can return to say what the banner should
 // read, such as a daemon too old for this view.
