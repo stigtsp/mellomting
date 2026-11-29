@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"mellomting/internal/inflight"
+	"mellomting/internal/logging"
 	"mellomting/internal/stats"
 	"os"
 	"path/filepath"
@@ -31,10 +32,21 @@ var simStart = time.Date(2026, 11, 18, 13, 23, 34, 0, time.UTC)
 
 func simModel(t *testing.T) (*Model, adminapi.Stats) {
 	t.Helper()
-	st := sim.New(42, simStart, nil).Snapshot(0)
+	s := sim.New(42, simStart, nil)
+	st := s.Snapshot(0)
 	m := NewModel(time.UTC)
 	if m.Apply(st) {
 		t.Fatal("first apply reported a reset")
+	}
+	// The log comes a page a poll, as from the daemon.
+	for {
+		next, _ := s.Stats(context.Background(), m.Since(), m.LogsAfter())
+		if m.Apply(next) {
+			t.Fatal("a log poll reported a reset")
+		}
+		if len(next.Logs) == 0 {
+			break
+		}
 	}
 	return m, st
 }
@@ -303,7 +315,7 @@ type stubSource struct {
 	since   []int64
 }
 
-func (s *stubSource) Stats(_ context.Context, since int64) (adminapi.Stats, error) {
+func (s *stubSource) Stats(_ context.Context, since, _ int64) (adminapi.Stats, error) {
 	s.since = append(s.since, since)
 	i := len(s.since) - 1
 	if i < len(s.errs) && s.errs[i] != nil {
@@ -418,7 +430,7 @@ func TestUsageMapsBackendsToServers(t *testing.T) {
 // hangingSource never answers until ctx ends, like a stuck daemon.
 type hangingSource struct{ calls chan struct{} }
 
-func (h hangingSource) Stats(ctx context.Context, _ int64) (adminapi.Stats, error) {
+func (h hangingSource) Stats(ctx context.Context, _, _ int64) (adminapi.Stats, error) {
 	h.calls <- struct{}{}
 	<-ctx.Done()
 	return adminapi.Stats{}, ctx.Err()
@@ -775,5 +787,93 @@ func TestUsageByDay(t *testing.T) {
 	ui.handle(term.Key{Code: term.Rune, Rune: 'd'}, m) // back to keys
 	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "coding_agents") || strings.Contains(out, "retired") {
 		t.Fatalf("a key name in a redacted day:\n%s", out)
+	}
+}
+
+// The Logs page: access lines start hidden and v shows them; it follows
+// the newest record until moved up, and again from the end; repeats
+// fold; the detail has every field; = narrows to a request; redaction
+// covers the log too.
+func TestLogsPage(t *testing.T) {
+	m, st := simModel(t)
+	ui := NewUI(Options{})
+	ui.View = Logs
+	out := Frame(m, ui, 120, 40).String()
+	for _, want := range []string{"since the daemon started", "no access lines (v)", "following", "mellomting ready", "×25 auth rejected"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "→ gpu2") {
+		t.Fatal("access lines shown by default")
+	}
+	for range 3 { // warnings, errors, everything
+		ui.handle(term.Key{Code: term.Rune, Rune: 'v'}, m)
+	}
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "chat-fast → gpu1") {
+		t.Fatalf("v did not show access lines:\n%s", out)
+	}
+	ui.handle(term.Key{Code: term.Up}, m)
+	if ui.LogFollow || !strings.Contains(Frame(m, ui, 120, 40).String(), "paused, 1 newer below") {
+		t.Fatal("moving up did not stop following")
+	}
+	// A new record arrives while paused: the selection stays.
+	sel := ui.Sel[Logs]
+	st.Logs = []logging.Entry{{Seq: uint64(m.LogsAfter()) + 1, TimeMillis: st.NowMillis, Level: "ERROR", Msg: "accounting write failed",
+		Attrs: []logging.Attr{{Key: "error_class", Value: "io"}}}}
+	st.LogsFirst = 1
+	m.Apply(st)
+	if ui.Sel[Logs] != sel || !strings.Contains(Frame(m, ui, 120, 40).String(), "paused, 2 newer below") {
+		t.Fatal("a new record moved a paused selection")
+	}
+	ui.handle(term.Key{Code: term.End}, m)
+	if !ui.LogFollow {
+		t.Fatal("End did not follow again")
+	}
+	ui.handle(term.Key{Code: term.Enter}, m)
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "log record") || !strings.Contains(out, "error_class  io") {
+		t.Fatalf("detail of the newest record:\n%s", out)
+	}
+	// = on an access line keeps that request's lines only.
+	ui.Detail = false
+	rows := viewRows(m, &ui)
+	ui.LogFollow, ui.Sel[Logs] = false, rows[len(rows)-3].id
+	ui.handle(term.Key{Code: term.Rune, Rune: '='}, m)
+	if !strings.HasPrefix(ui.Filter, "req-") || len(viewRows(m, &ui)) != 1 {
+		t.Fatalf("= filter %q leaves %d rows", ui.Filter, len(viewRows(m, &ui)))
+	}
+	ui.Filter, ui.Redact = "", true
+	ui.handle(term.Key{Code: term.End}, m)
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "203.0.113.50") || strings.Contains(out, "coding_agents") {
+		t.Fatalf("an address or key name in the redacted log:\n%s", out)
+	}
+	// The error is on Overview, and Enter on it opens the log there.
+	ov := NewUI(Options{})
+	var at int
+	for i, r := range overviewRows(m, &ov) {
+		if r.ref == "logs:error" {
+			at = i + 1
+		}
+	}
+	if at == 0 {
+		t.Fatal("no Attention line for the log's error")
+	}
+	ov.Sel[Overview] = overviewRows(m, &ov)[at-1].id
+	ov.handle(term.Key{Code: term.Enter}, m)
+	if ov.View != Logs || ov.LogLevel != 3 {
+		t.Fatalf("Enter on the log's error: view %v level %d", ov.View, ov.LogLevel)
+	}
+}
+
+// A daemon older than the log ring says so rather than showing an empty
+// log.
+func TestLogsFromOldDaemon(t *testing.T) {
+	st := sim.New(42, simStart, nil).Snapshot(0)
+	m := NewModel(time.UTC)
+	m.Apply(st)
+	ui := NewUI(Options{})
+	ui.View = Logs
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "older than this top") {
+		t.Fatalf("old daemon:\n%s", out)
 	}
 }

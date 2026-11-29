@@ -341,7 +341,7 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 	if rec.UsageStatus == "unknown" && rec.HTTPStatus >= 200 && rec.HTTPStatus < 300 {
 		row.Unknown = 1
 	}
-	ids := [3]string{rec.KeyID, rec.Model, server(rec.Backend)}
+	ids := [3]string{rec.KeyID, rec.Model, Server(rec.Backend)}
 	day := h.dayKey(rec.Time)
 	addDay(h.dayTotal, day, row)
 	for d, id := range ids {
@@ -430,7 +430,7 @@ var (
 	generated  = regexp.MustCompile(`^auto-(.+)-[0-9a-f]{12}$`)
 )
 
-// server folds a backend name into the server it ran on. A configured
+// Server folds a backend name into the server it ran on. A configured
 // server's backends are named auto-<server>-<hash of model and server>
 // (config.defaultBackendName), and the name alone gives the server: a
 // mapping through the current configuration loses the history of a
@@ -438,7 +438,7 @@ var (
 // model change alters the hash. An agent attachment's name carries a
 // sequence number that changes on every reconnect; it folds into one
 // name per agent key.
-func server(backend string) string {
+func Server(backend string) string {
 	if m := generated.FindStringSubmatch(backend); m != nil {
 		return m[1]
 	}

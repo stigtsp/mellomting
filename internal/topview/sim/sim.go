@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/inflight"
+	"mellomting/internal/logging"
 	"mellomting/internal/stats"
 )
 
@@ -65,6 +67,9 @@ type Sim struct {
 	seed    uint64
 	clock   func() time.Time
 	quota   int64
+	logs    *logging.Ring
+	log     slog.Handler
+	reqs    int64
 }
 
 // New fills the five-minute window ending at start. With a clock, each
@@ -73,16 +78,22 @@ func New(seed uint64, start time.Time, clock func() time.Time) *Sim {
 	s := &Sim{seed: seed, now: start.Add(-stats.Window).Truncate(time.Second), started: start.Add(-17*time.Hour - 9*time.Minute), clock: clock}
 	s.store = stats.New(func() time.Time { return s.now })
 	s.quota = 1_610_000
+	s.logs, s.log = newLog()
+	s.startupLogs()
 	s.advanceTo(start)
 	return s
 }
 
 // Stats is the simulated GET /stats.
-func (s *Sim) Stats(_ context.Context, since int64) (adminapi.Stats, error) {
+func (s *Sim) Stats(_ context.Context, since, logsAfter int64) (adminapi.Stats, error) {
 	if s.clock != nil {
 		s.advanceTo(s.clock())
 	}
-	return s.Snapshot(since), nil
+	st := s.Snapshot(since)
+	if logsAfter >= 0 {
+		st.Logs, st.LogsFirst = s.logs.Since(uint64(logsAfter), adminapi.MaxLogBytes)
+	}
+	return st, nil
 }
 
 func (s *Sim) advanceTo(t time.Time) {
@@ -140,6 +151,7 @@ func (s *Sim) second() {
 			}
 			s.retry(rr, &smp, servers)
 			s.store.Record(smp)
+			s.accessLog(smp)
 			s.quota += smp.TokensIn + smp.TokensOut
 		}
 	}
@@ -154,10 +166,13 @@ func (s *Sim) second() {
 	}
 	if r.Float64() < 0.08 {
 		s.store.Refuse(stats.Auth, "", "", "", "")
+		s.logAt(s.now, slog.LevelWarn, "auth rejected", "class", "unknown_key", "remote", "203.0.113.50", "suppressed", 0)
 	}
 	if r.Float64() < 0.05 {
-		s.store.Record(stats.Sample{KeyID: "k-index", KeyName: "doc_indexer", Model: "chat-large",
-			Server: "agent-lab-6", Status: 503, ErrorClass: "queue_timeout", Duration: 30 * time.Second})
+		smp := stats.Sample{KeyID: "k-index", KeyName: "doc_indexer", Model: "chat-large",
+			Server: "agent-lab-6", Status: 503, ErrorClass: "queue_timeout", Duration: 30 * time.Second}
+		s.store.Record(smp)
+		s.accessLog(smp)
 	}
 	s.store.Sample(s.gauges(r))
 }

@@ -19,10 +19,11 @@ const (
 	Servers
 	Requests
 	Usage
+	Logs
 	numViews
 )
 
-var viewNames = [numViews]string{"Overview", "Keys", "Models", "Servers", "Requests", "Usage"}
+var viewNames = [numViews]string{"Overview", "Keys", "Models", "Servers", "Requests", "Usage", "Logs"}
 
 func (v View) String() string {
 	if v >= 0 && v < numViews {
@@ -94,6 +95,8 @@ type UIState struct {
 	UsageDim  int
 	UsageDays bool // Usage lists days rather than names
 	Finished  bool // Requests lists the last to finish rather than those in flight
+	LogLevel  int  // which records Logs shows; see logLevels
+	LogFollow bool // Logs keeps the newest record selected
 	AttnAll   bool // Overview shows every Attention line that fits
 	// Height is the terminal height of the last frame; it sets page
 	// size and how many items Overview lists.
@@ -103,7 +106,7 @@ type UIState struct {
 
 // NewUI opens on the Overview dashboard.
 func NewUI(opt Options) UIState {
-	return UIState{View: Overview, Redact: opt.Redact, Simulated: opt.Simulated, NoColor: opt.NoColor, Height: 40}
+	return UIState{View: Overview, Redact: opt.Redact, Simulated: opt.Simulated, NoColor: opt.NoColor, Height: 40, LogFollow: true, LogLevel: defaultLogLevel}
 }
 
 const maxFilter = 40
@@ -166,8 +169,20 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 		// Pin the detail to the row shown selected, which may only be
 		// the first by default, so it does not follow whatever is first.
 		if rows := viewRows(m, ui); len(rows) > 0 {
-			ui.Sel[ui.View] = rows[selIndex(rows, ui.Sel[ui.View])].id
+			// An Attention line about the log opens the log there.
+			if r := rows[ui.selected(rows)]; r.ref == "logs:error" || r.ref == "logs:warn" {
+				ui.setView(Logs)
+				ui.LogLevel, ui.LogFollow = 3, true
+				if r.ref == "logs:warn" {
+					ui.LogLevel = 2
+				}
+				return
+			}
+			ui.Sel[ui.View] = rows[ui.selected(rows)].id
 			ui.Detail = true
+			if ui.View == Logs {
+				ui.LogFollow = false // the detail stays on this record
+			}
 		}
 	case term.Esc:
 		if ui.Filter != "" {
@@ -205,6 +220,12 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 		case r == 'f' && ui.View == Requests:
 			ui.Finished = !ui.Finished
 			ui.Detail = false
+		case r == 'v' && ui.View == Logs:
+			ui.LogLevel = (ui.LogLevel + 1) % len(logLevels)
+		case r == 'F' && ui.View == Logs:
+			ui.LogFollow, ui.Detail = true, false
+		case r == '=' && ui.View == Logs:
+			ui.filterToRequest(m)
 		case r == 'w' && ui.View == Usage:
 			ui.UsageDays = !ui.UsageDays
 			ui.Detail = false
@@ -235,8 +256,21 @@ func (ui *UIState) move(m *Model, by int) {
 	if len(rows) == 0 {
 		return
 	}
-	i := min(max(selIndex(rows, ui.Sel[ui.View])+by, 0), len(rows)-1)
+	i := min(max(ui.selected(rows)+by, 0), len(rows)-1)
 	ui.Sel[ui.View] = rows[i].id
+	if ui.View == Logs {
+		// Reaching the newest record follows again, as in less +F.
+		ui.LogFollow = i == len(rows)-1
+	}
+}
+
+// selected is the index of the row shown selected: the newest while
+// Logs follows, else the chosen row, else the first.
+func (ui *UIState) selected(rows []row) int {
+	if ui.View == Logs && ui.LogFollow && len(rows) > 0 {
+		return len(rows) - 1
+	}
+	return selIndex(rows, ui.Sel[ui.View])
 }
 
 // selIndex is the selected row's index, or 0 when the item is gone.

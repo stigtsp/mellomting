@@ -523,7 +523,12 @@ accounting log, split into input, cached input, output and reasoning output;
 `s` sorts by any of the three, `d` switches between keys, models and
 servers, and `w` lists the last 31 days one row each, a day's detail split
 by what `d` picks). Days are local dates. Enter opens a detail box for the
-selected item. `?` lists the keys and explains the windows and terms.
+selected item. **Logs** shows the daemon's log since it started: the last
+2000 records it holds, with access lines evicted first and hidden until `v`;
+it follows the newest record until you move up (`F` or End follows again),
+folds identical lines into one with a count, and `=` keeps the selected
+request's lines. Overview names the log's errors and warnings of the last
+five minutes. `?` lists the keys and explains the windows and terms.
 
 Server reports come from `/metrics` (vLLM; SGLang started with
 `--enable-metrics`) or `/api/ps` (Ollama). A server that publishes neither

@@ -29,9 +29,9 @@ func TestSimDeterministic(t *testing.T) {
 func TestSimAdvancesWithClock(t *testing.T) {
 	now := start
 	s := New(1, start, func() time.Time { return now })
-	first, _ := s.Stats(context.Background(), 0)
+	first, _ := s.Stats(context.Background(), 0, -1)
 	now = now.Add(3 * time.Second)
-	next, _ := s.Stats(context.Background(), first.Stats.Seq)
+	next, _ := s.Stats(context.Background(), first.Stats.Seq, -1)
 	if next.Stats.Seq != first.Stats.Seq+3 || len(next.Stats.Global.Buckets) != 3 {
 		t.Fatalf("seq %d → %d, %d new buckets", first.Stats.Seq, next.Stats.Seq, len(next.Stats.Global.Buckets))
 	}
@@ -48,7 +48,7 @@ func TestSimScriptedIncidents(t *testing.T) {
 	var dropped, cooldown, queueing bool
 	for range 300 {
 		now = now.Add(time.Second)
-		st, _ := s.Stats(context.Background(), 0)
+		st, _ := s.Stats(context.Background(), 0, -1)
 		dropped = dropped || st.Global.Accounting.Dropped > 0
 		for _, srv := range st.Servers {
 			cooldown = cooldown || len(srv.Health) > 0

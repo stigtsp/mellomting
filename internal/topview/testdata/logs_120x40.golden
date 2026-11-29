@@ -1,0 +1,40 @@
+╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
+│ completed/s         24          ⢀⣀⡀  ⢠⣤⣴              ↑80  tok/s            55.7k            ⣀   ⣤⣤⡀           ↑200k │
+│ offered 29/s           ⣤⣴⣶⣶⣶⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣤⣤⣤⣦⣶⣤⣶⣤⣤⣤      in 44.3k · out 11.4k      ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣶⣦⣤⣤⣤⣶⣤⣄⣤⣤       │
+│ net         294.7 KB/s           ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1 MB  refused/s            5 ⢀⡀⢰⣧⣄⢀       ⢀⢰⣾⣤⣆⡀⡀⢀⡄    ⢠⡇ ⣀ ↑8  │
+│ in 214.1k · out 80.5k     ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤        ← concurrent_requests  ⣿⣿⣿⣿⣿⣿⣶⣄⣴⣷⣠⣴⣴⣿⣾⣿⣿⣿⣷⣧⣿⣷⣤⣠⣀⣤⣾⣿⣿⣿     │
+│ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · failed 0.6/s       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭┤Logs · since the daemon started, Nov 17 20:14 · no access lines (v) · following├─────────────────────────────────────╮
+│  TIME         LVL MESSAGE                                                                                            │
+│  Nov 17 20:14 INF configuration loaded  path=/etc/mellomting/config.yaml  origin=system                              │
+│  Nov 17 20:14 INF admin socket ready  path=/run/mellomting/admin.sock                                                │
+│  Nov 17 20:14 INF accounting enabled  path=/var/log/mellomting/usage.jsonl  fsync=interval  queue_size=4096          │
+│  Nov 17 20:14 INF agents enabled  max_attachments=16  max_concurrency=24  max_models=64                              │
+│  Nov 17 20:14 INF configuration loaded  backends=6  models=4  keys=5  accounting_enabled=true                        │
+│  Nov 17 20:14 INF sandbox enforced  mechanism=landlock  abi=8                                                        │
+│  Nov 17 20:14 INF mellomting ready  listen="tcp 0.0.0.0:8443"  tls=true                                              │
+│  Nov 17 20:15 INF agent attached  agent=agent-lab-3  key=lab  namespace=lab  remote=203.0.113.24  models=chat-large… │
+│  11:47:34.000 INF users reloaded  keys=5                                                                             │
+│  13:11:34.000 WRN agent model discovery failed  agent=agent-lab-3  error_class=backend_connect                       │
+│  13:11:54.000 INF agent detached  agent=agent-lab-3  reason=keepalive  attached_s=61200                              │
+│  13:11:57.000 INF agent attached  agent=agent-lab-6  key=lab  namespace=lab  remote=203.0.113.24  models=chat-large… │
+│▶ 13:23:25.000 WRN ×25 auth rejected  class=unknown_key  remote=203.0.113.50  suppressed=0                            │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  F follow  v level  = request  / filter  r redact  ? help  q quit ├─────╯

@@ -14,7 +14,8 @@ import (
 // Source is where top reads the daemon: the admin socket, or the
 // simulator.
 type Source interface {
-	Stats(ctx context.Context, since int64) (adminapi.Stats, error)
+	// logsAfter is the last log record read; < 0 asks for none.
+	Stats(ctx context.Context, since, logsAfter int64) (adminapi.Stats, error)
 }
 
 const (
@@ -29,7 +30,7 @@ const (
 
 // poll reads the daemon once into m.
 func poll(ctx context.Context, src Source, m *Model) {
-	st, err := src.Stats(ctx, m.Since())
+	st, err := src.Stats(ctx, m.Since(), m.LogsAfter())
 	if err != nil {
 		m.Fail(err)
 		return
@@ -70,7 +71,7 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 			return
 		}
 		polling = true
-		since := m.Since()
+		since, logsAfter := m.Since(), m.LogsAfter()
 		go func() {
 			var r result
 			defer func() {
@@ -81,7 +82,7 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 			}()
 			pctx, cancel := context.WithTimeout(ctx, pollTimeout)
 			defer cancel()
-			r.st, r.err = src.Stats(pctx, since)
+			r.st, r.err = src.Stats(pctx, since, logsAfter)
 		}()
 	}
 	draw := func() {

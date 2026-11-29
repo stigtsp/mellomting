@@ -48,6 +48,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = "request " + id // its key is the first line
 	case "done":
 		title = "request " + id + " · finished"
+	case "log":
+		title = "log record"
 	case "day":
 		title = id
 	}
@@ -65,6 +67,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		lines = f.requestDetail(id)
 	case "done":
 		lines = f.finishedDetail(id)
+	case "log":
+		lines = f.logDetail(r, w-4)
 	case "usage":
 		lines, graphs = f.usageDetail(id)
 	case "day":

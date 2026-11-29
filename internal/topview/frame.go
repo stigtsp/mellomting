@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,7 +165,7 @@ func (f *frame) header() int {
 	} else {
 		t := fmt.Sprintf(" %d %s ", f.ui.View+1, f.ui.View)
 		tx := f.w - 2 - term.Width(t) - 6
-		f.s.Text(tx, 0, "┤ 1-6", borderSt)
+		f.s.Text(tx, 0, "┤ 1-"+strconv.Itoa(int(numViews)), borderSt)
 		f.s.Text(tx+5, 0, t, tabOnSt)
 		f.s.Set(tx+5+term.Width(t), 0, '├', borderSt)
 	}
@@ -265,12 +266,15 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 // hints writes the keys into the bottom border, dropping the least
 // needed ones on a narrow terminal; quitting is always shown.
 func (f *frame) hints() {
-	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
+	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-7 view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
 	switch f.ui.View {
 	case Overview:
-		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "a attention", "r redact", "p pause", "? help", "q quit"}
+		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-7 view", "a attention", "r redact", "p pause", "? help", "q quit"}
 	case Requests:
 		items = slices.Insert(items, 4, "f in flight/finished")
+	case Logs:
+		items = slices.Insert(items, 4, "F follow", "v level", "= request")
+		items = slices.DeleteFunc(items, func(s string) bool { return s == "s sort" })
 	case Usage:
 		items = slices.Insert(items, 4, "w names/days", "d keys/models/servers")
 	}
@@ -451,11 +455,12 @@ func (f *frame) live(x, y, w, h int) {
 // table is a list view: the table, and the detail box when open.
 func (f *frame) table(top int) {
 	rows := viewRows(f.m, f.ui)
-	sel := selIndex(rows, f.ui.Sel[f.ui.View])
+	sel := f.ui.selected(rows)
 	// A detail stays on its item: when the item goes (a request
 	// finishes), the box says so rather than showing another.
 	id := f.ui.Sel[f.ui.View]
-	gone := f.ui.Detail && id != "" && !slices.ContainsFunc(rows, func(r row) bool { return r.id == id })
+	gone := f.ui.Detail && id != "" && !(f.ui.View == Logs && f.ui.LogFollow) &&
+		!slices.ContainsFunc(rows, func(r row) bool { return r.id == id })
 	avail := f.h - top
 	dh := 0
 	if f.ui.Detail && (len(rows) > 0 || gone) {
@@ -463,8 +468,13 @@ func (f *frame) table(top int) {
 		dh = min(dh, avail-6)
 	}
 	title := f.tableTitle(len(rows))
+	if f.ui.View == Logs {
+		title = f.logsTitle(rows, sel)
+	}
 	f.box(0, top, f.w, avail-dh, title)
-	if f.ui.View == Usage && f.m.usage == nil {
+	if f.ui.View == Logs && f.m.have && !f.m.logs.on {
+		f.put(2, top+2, f.w-4, "this daemon sends no log records: it is older than this top", warn, false)
+	} else if f.ui.View == Usage && f.m.usage == nil {
 		why := f.m.usageErr
 		if why == "" {
 			why = "accounting history is not available"
@@ -477,6 +487,8 @@ func (f *frame) table(top int) {
 			cols = dayColumns()
 		case f.ui.View == Requests && f.ui.Finished:
 			cols = finishedColumns()
+		case f.ui.View == Logs:
+			cols = logColumns()
 		case f.ui.View == Usage:
 			cols[0].title = usageHeads[f.ui.UsageDim]
 		}
@@ -649,6 +661,21 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		f.s.Text(x, y, line, term.Style{FG: c.color, BG: row.BG})
 		return
 	}
+	if c.segs != nil {
+		used := 0
+		for _, s := range c.segs {
+			if used >= w {
+				break
+			}
+			st := s.st
+			if row.BG != 0 {
+				st.BG, st.Bold = row.BG, st.Bold || row.Bold
+			}
+			t := term.Truncate(f.m.show(f.ui, s.text), w-used)
+			used += f.s.Text(x+used, y, t, st)
+		}
+		return
+	}
 	if c.hbar > 0 {
 		f.s.Text(x, y, hbar(c.hbar, w), term.Style{FG: c.color, BG: row.BG})
 		return
@@ -683,5 +710,6 @@ var emptyText = [numViews]string{
 	Models:   "no models configured and none attached",
 	Servers:  "no servers configured and no agents attached",
 	Requests: "no requests in flight",
+	Logs:     "no log records yet",
 	Usage:    "no accounting records in the last 7 days",
 }

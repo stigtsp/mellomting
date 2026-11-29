@@ -94,6 +94,16 @@ func attention(m *Model) []attn {
 			add(50, warn, "key:"+k.ID, "%s", l)
 		}
 	}
+	// The log's errors and warnings of the last five minutes; auth
+	// rejections are left out, as the line above covers them. Enter on
+	// one opens the log at that level.
+	errs, warns, lastErr, lastWarn := m.logProblems(5 * time.Minute)
+	if errs > 0 {
+		add(100+float64(errs), bad, "logs:error", "log: %d errors in 5m, latest %q", errs, lastErr)
+	}
+	if warns > 0 {
+		add(float64(warns)/2, warn, "logs:warn", "log: %d warnings in 5m, latest %q", warns, lastWarn)
+	}
 	slices.SortStableFunc(out, func(a, b attn) int {
 		if c := cmp.Compare(b.score, a.score); c != 0 {
 			return c

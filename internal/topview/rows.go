@@ -20,11 +20,12 @@ import (
 // sortv lines up with the view's sort modes.
 type row struct {
 	id, name string
-	kind     string // key, server, model, request, usage, attn
+	kind     string // key, server, model, request, usage, attn, log
 	cells    []cell
 	sortv    []float64
 	ref      string // an Attention line's item, kind:id, whose detail Enter opens
 	st       term.Style
+	count    int // a log line: how many times in a row it was written
 }
 
 // cell is one column of a row: text, optionally a meter or a graph.
@@ -34,6 +35,7 @@ type cell struct {
 	meter float64   // fraction 0..1 drawn as a bar before text; <0 none
 	graph []float64 // drawn as one row of braille when set
 	hbar  float64   // fraction 0..1 drawn as a bar across the cell; 0 none
+	segs  []seg     // text in several styles, drawn in place of text
 	gtop  float64   // the graph's scale; 0 scales to its own peak
 	color term.Color
 }
@@ -108,6 +110,8 @@ func viewRows(m *Model, ui *UIState) []row {
 		rows = modelRows(m)
 	case Servers:
 		rows = serverRows(m)
+	case Logs:
+		rows = logRows(m, ui)
 	case Requests:
 		if ui.Finished {
 			rows = finishedRows(m)
@@ -564,7 +568,7 @@ func usageTable(m *Model, which int) []usageRow {
 // unsorted is a list kept in time order, newest first: Usage by day,
 // finished requests.
 func unsorted(ui *UIState) bool {
-	return (ui.View == Usage && ui.UsageDays) || (ui.View == Requests && ui.Finished)
+	return (ui.View == Usage && ui.UsageDays) || (ui.View == Requests && ui.Finished) || ui.View == Logs
 }
 
 // finishedRows are the last requests to finish, newest first, as the

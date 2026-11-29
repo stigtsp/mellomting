@@ -1,4 +1,4 @@
-╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────┤ 1-6 5 Requests ├─╮
+╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────┤ 1-7 5 Requests ├─╮
 │ completed/s    24 ⣀⣠⣤⣤⣤⣤⣤⣶⣦⣄⣀⣀⣀⣀⣀ ↑80  tok/s       55.7k ⢀⣤⣤⣤⣶⣶⣾⣷⣤⣀⣤⣀⣀ ↑150k │
 │ net    294.7 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
 │ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 2… │
@@ -21,4 +21,4 @@
 │  coding_agents    chat-large           gpu1         waiting      9.0s        │
 │  batch_jobs       local-30b            ollama1      streaming    4.0s        │
 │  batch_jobs       chat-fast            gpu1         queued       1.2s        │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  ? help  q quit ├───────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  ? help  q quit ├───────────────╯

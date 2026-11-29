@@ -102,6 +102,8 @@ type Model struct {
 
 	usage    *usagehist.History
 	usageErr string
+
+	logs logState
 }
 
 // NewModel is an empty model; loc is the time zone of displayed clocks.
@@ -137,6 +139,7 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 		return true
 	}
 	m.St, m.have, m.started, m.seq = st, true, st.StartedMillis, st.Stats.Seq
+	m.logs.apply(st)
 	// Keys reach the view from the store, the stats window and live
 	// requests; a key deleted from the store still has history.
 	m.red.Learn(st.Keys, st.Agents)
@@ -179,6 +182,7 @@ func (m *Model) reset() {
 	m.St, m.have, m.seq, m.started = adminapi.Stats{}, false, 0, 0
 	m.global = hist{}
 	m.series = map[sid]*hist{}
+	m.logs = logState{}
 }
 
 // Fail records a failed poll. The data already shown stays.

@@ -1,4 +1,4 @@
-╭┤ mellomting 13:23:34 up 17h09m ├─────────────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage ├╮
+╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
 │ completed/s         24          ⢀⣀⡀  ⢠⣤⣴              ↑80  tok/s            55.7k            ⣀   ⣤⣤⡀           ↑200k │
 │ offered 29/s           ⣤⣴⣶⣶⣶⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣤⣤⣤⣦⣶⣤⣶⣤⣤⣤      in 44.3k · out 11.4k      ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣶⣦⣤⣤⣤⣶⣤⣄⣤⣤       │
 │ net         294.7 KB/s           ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1 MB  refused/s            5 ⢀⡀⢰⣧⣄⢀       ⢀⢰⣾⣤⣆⡀⡀⢀⡄    ⢠⡇ ⣀ ↑8  │
@@ -37,4 +37,4 @@
 │ live servers gpu1 (8)                                                         ⢀⣿⣶⢸⣷⣷⡇⣀      ⢀  ⣷⣀⣿⣿⣿⣷⣇⣇          ⢀⣶⣷ │
 │                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣧⣤   ⢠⢸⡆⣼⣿⣿⣿⣿⣿⣿⣿⣿⣸⣧⡄   ⢀⢰⣼⣠⣼⣿⣿ │
 │                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣸⣶⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣼⣆⣼⣿⣿⣿⣿⣿⣿ │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  / filter  r redact  p pause  ? help  q quit ├──────────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  s sort  / filter  r redact  p pause  ? help  q quit ├──────────────────╯

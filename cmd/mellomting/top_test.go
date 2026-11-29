@@ -272,7 +272,7 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // the HTTP client's placeholder URL.
 func TestTopNoDaemon(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "admin.sock")
-	_, err := newAdminSource(unixClient(sock)).Stats(context.Background(), 0)
+	_, err := newAdminSource(unixClient(sock)).Stats(context.Background(), 0, -1)
 	if err == nil || !strings.Contains(err.Error(), "no daemon is listening on "+sock) || strings.Contains(err.Error(), "http://") {
 		t.Fatalf("err = %v", err)
 	}

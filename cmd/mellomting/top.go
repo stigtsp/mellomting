@@ -135,7 +135,7 @@ func topCmd(args []string) int {
 
 	// Ask once before taking over the terminal, so an old daemon or a
 	// missing socket is reported on a normal screen.
-	if _, err := src.Stats(ctx, 0); err != nil {
+	if _, err := src.Stats(ctx, 0, -1); err != nil {
 		if errors.Is(err, errOldDaemon) {
 			fmt.Fprintln(os.Stderr, "mellomting: top: the daemon is older than this top and serves only the request table; upgrade it for the full view")
 			return legacyTop(ctx, src.(*adminSource).client, interval, opt.Redact)
@@ -161,7 +161,7 @@ func topCmd(args []string) int {
 // topOnce prints one snapshot. Against a daemon older than /stats it
 // says so and prints the request table that daemon can serve.
 func topOnce(ctx context.Context, w, errw io.Writer, src topview.Source, opt topview.Options) int {
-	st, err := src.Stats(ctx, 0)
+	st, err := src.Stats(ctx, 0, -1)
 	if errors.Is(err, errOldDaemon) {
 		fmt.Fprintln(errw, "mellomting: top: the daemon is older than this top and serves only the request table; upgrade it for the full view")
 		snap, err := fetchInflight(ctx, src.(*adminSource).client)
@@ -224,9 +224,13 @@ type adminSource struct{ client *http.Client }
 
 func newAdminSource(c *http.Client) *adminSource { return &adminSource{client: c} }
 
-func (a *adminSource) Stats(ctx context.Context, since int64) (adminapi.Stats, error) {
+func (a *adminSource) Stats(ctx context.Context, since, logsAfter int64) (adminapi.Stats, error) {
 	var st adminapi.Stats
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://admin/stats?since="+strconv.FormatInt(since, 10), nil)
+	u := "http://admin/stats?since=" + strconv.FormatInt(since, 10)
+	if logsAfter >= 0 {
+		u += "&logs_after=" + strconv.FormatInt(logsAfter, 10)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return st, err
 	}
