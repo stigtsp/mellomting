@@ -204,12 +204,11 @@ func rowNames(rows []row) []string {
 func TestRedactStableLabels(t *testing.T) {
 	r := NewRedactor()
 	a := r.Apply("from 192.0.2.10:4431 via [2001:db8::17]:443")
-	b := r.Apply("again 192.0.2.10 and 2001:db8::17")
-	if strings.Contains(a+b, "192.0.2") || strings.Contains(a+b, "2001:db8") {
-		t.Fatalf("address survived: %q %q", a, b)
+	if strings.Contains(a, "192.0.2") || strings.Contains(a, "2001:db8") {
+		t.Fatalf("address survived: %q", a)
 	}
-	if a != "from ip-1:4431 via [ip-2]:443" || b != "again ip-1 and ip-2" {
-		t.Fatalf("labels not stable: %q %q", a, b)
+	if a != "from 1█████████:4431 via [2███████████]:443" {
+		t.Fatalf("Apply = %q", a)
 	}
 	if got := r.Apply("version 1.2.3 and 999.1.1.1 and a::b::c"); got != "version 1.2.3 and 999.1.1.1 and a::b::c" {
 		t.Fatalf("non-addresses rewritten: %q", got)
@@ -221,8 +220,40 @@ func TestRedactStableLabels(t *testing.T) {
 	if strings.Contains(out, "192.0.2.") || strings.Contains(out, "198.51.100.") || strings.Contains(out, "2001:db8") || strings.Contains(out, "203.0.113") {
 		t.Fatalf("redacted frame shows an address:\n%s", out)
 	}
-	if !strings.Contains(out, "REDACTED") || !strings.Contains(out, "ip-") {
-		t.Fatal("no REDACTED marker or labels")
+	if !strings.Contains(out, "REDACTED") || !strings.Contains(out, "█") {
+		t.Fatal("no REDACTED marker or masks")
+	}
+}
+
+// Redaction hides who a key is: its id, name and agent namespace, on
+// every view, the namespace inside a model name included.
+func TestRedactKeyNames(t *testing.T) {
+	r := NewRedactor()
+	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Agent: "lab"}}, nil)
+	if got := r.Apply("alice refused by k1; lab/llama on lab-key; alicex stays"); got != "a████ refused by k█; l██/llama on l██████; alicex stays" {
+		t.Fatalf("Apply = %q", got)
+	}
+	m, st := simModel(t)
+	for _, view := range []View{Overview, Keys, Models, Backends, Requests, Usage} {
+		ui := NewUI(Options{Redact: true})
+		ui.View = view
+		out := Frame(m, ui, 200, 60).String()
+		words := map[string]bool{}
+		for _, w := range word.FindAllString(out, -1) {
+			words[w] = true
+		}
+		for _, k := range st.Keys {
+			for _, s := range []string{k.ID, k.Name, k.Agent} {
+				if s != "" && words[s] {
+					t.Errorf("view %v shows key %q under --redact", view, s)
+				}
+			}
+		}
+		for _, a := range st.Agents {
+			if words[a.Name] {
+				t.Errorf("view %v shows agent %q under --redact", view, a.Name)
+			}
+		}
 	}
 }
 
@@ -325,9 +356,14 @@ func TestPlainNoEscapes(t *testing.T) {
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
 		t.Fatalf("escape in plain output: %q", out)
 	}
-	for _, want := range []string{"evil/1.0", "coding_agents", "agent-lab-6", "REQUESTS"} {
+	for _, want := range []string{"evil/1.0", "c████████████", "a██████████", "REQUESTS"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plain output lacks %q", want)
+		}
+	}
+	for _, leak := range []string{"coding_agents", "agent-lab-6"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("plain --redact shows %q", leak)
 		}
 	}
 	if strings.Contains(out, "192.0.2.") {

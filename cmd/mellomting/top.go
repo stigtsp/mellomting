@@ -49,7 +49,7 @@ func topCmd(args []string) int {
 	fs.DurationVar(&interval, "interval", time.Second, "refresh `INTERVAL`")
 	fs.BoolVar(&once, "once", false, "print one snapshot as plain text and exit")
 	fs.IntVar(&rows, "rows", 0, "most requests --once prints (default all)")
-	fs.BoolVar(&redact, "redact", false, "replace IP addresses with stable labels (toggle with r)")
+	fs.BoolVar(&redact, "redact", false, "black out IP addresses, key and agent names but their first character (toggle with r)")
 	fs.BoolVar(&simulate, "simulate", false, "show a made-up busy daemon, to try the view without one")
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
@@ -172,12 +172,23 @@ func topOnce(ctx context.Context, w, errw io.Writer, src topview.Source, opt top
 		}
 		if opt.Redact {
 			red := topview.NewRedactor()
+			red.Learn(nil, snap.Agents)
 			for i := range snap.Requests {
-				snap.Requests[i].Remote = red.Apply(snap.Requests[i].Remote)
-				snap.Requests[i].UserAgent = red.Apply(snap.Requests[i].UserAgent)
+				r := &snap.Requests[i]
+				red.Key(r.KeyID, r.KeyName)
+				r.KeyID, r.KeyName = red.Apply(r.KeyID), red.Apply(r.KeyName)
+				r.Remote = red.Apply(r.Remote)
+				r.UserAgent = red.Apply(r.UserAgent)
+				r.Model = red.Apply(r.Model)
+				r.Backend = red.Apply(r.Backend)
 			}
 			for i := range snap.Agents {
-				snap.Agents[i].Remote = red.Apply(snap.Agents[i].Remote)
+				a := &snap.Agents[i]
+				a.Name, a.KeyName, a.Namespace = red.Apply(a.Name), red.Apply(a.KeyName), red.Apply(a.Namespace)
+				a.Remote = red.Apply(a.Remote)
+				for j := range a.Models {
+					a.Models[j].Name = red.Apply(a.Models[j].Name)
+				}
 			}
 		}
 		render(w, snap, time.Now(), false, opt.Rows)

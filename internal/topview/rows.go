@@ -138,14 +138,18 @@ func (m *Model) keyInfo(id string) *adminapi.KeyInfo {
 	return nil
 }
 
+// keyName is how a key is shown. Every key shown goes through here, so
+// the redactor learns it here too: usage history can name keys that
+// neither the store nor the stats window has.
 func keyName(m *Model, id string) string {
+	name := id
 	if k := m.keyInfo(id); k != nil {
-		return k.Name
+		name = k.Name
+	} else if h := m.get("key", id); h != nil && h.name != "" {
+		name = h.name
 	}
-	if h := m.get("key", id); h != nil && h.name != "" {
-		return h.name
-	}
-	return id
+	m.red.Key(id, name)
+	return name
 }
 
 // keyRows lists the client keys: every key in the store that is not an

@@ -1996,8 +1996,8 @@ report, so it is not read unless `metrics: true` is written. Pages are bounded a
 the limit and the item; other views list keys, models, servers, live
 requests and accounting history (read by `top` from the accounting log and
 its rotations, not served by the daemon). It never changes anything.
-`--redact` (or `r`) replaces IP addresses with stable labels for screen
-sharing; `--simulate` shows a made-up daemon.
+`--redact` (or `r`) blacks out IP addresses, key names and namespaces, and
+agent names, keeping the first character, for screen sharing; `--simulate` shows a made-up daemon.
 
 ---
 

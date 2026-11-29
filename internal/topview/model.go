@@ -135,6 +135,17 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 		return true
 	}
 	m.St, m.have, m.started, m.seq = st, true, st.StartedMillis, st.Stats.Seq
+	// Keys reach the view from the store, the stats window and live
+	// requests; a key deleted from the store still has history.
+	m.red.Learn(st.Keys, st.Agents)
+	for _, se := range st.Stats.Series {
+		if se.Dim == "key" {
+			m.red.Key(se.ID, se.Name)
+		}
+	}
+	for _, r := range st.Requests {
+		m.red.Key(r.KeyID, r.KeyName)
+	}
 	m.global.merge(st.Stats.Global)
 	seen := make(map[sid]bool, len(st.Stats.Series))
 	for _, se := range st.Stats.Series {

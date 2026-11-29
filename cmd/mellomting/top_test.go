@@ -250,7 +250,7 @@ func TestTopOldDaemonFallback(t *testing.T) {
 	client := &http.Client{Transport: handlerTransport{old}}
 	var out, errw strings.Builder
 	code := topOnce(context.Background(), &out, &errw, newAdminSource(client), topview.Options{Redact: true})
-	if code != 0 || !strings.Contains(errw.String(), "older") || !strings.Contains(out.String(), "old-key") {
+	if code != 0 || !strings.Contains(errw.String(), "older") || strings.Contains(out.String(), "old-key") || !strings.Contains(out.String(), "o██████") {
 		t.Fatalf("exit %d\nstdout %s\nstderr %s", code, out.String(), errw.String())
 	}
 	if strings.Contains(out.String(), "192.0.2.9") {
