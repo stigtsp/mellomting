@@ -802,3 +802,23 @@ func TestServiceGroupIDMissingGroupIsAnError(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the missing group", err)
 	}
 }
+
+// A scaffold written before a comment change is still a scaffold; an
+// edited one is not.
+func TestIsScaffold(t *testing.T) {
+	if !IsScaffold(ConfigTemplate()) {
+		t.Fatal("current template not recognised")
+	}
+	for _, r := range scaffoldRevisions {
+		if !bytes.Contains(ConfigTemplate(), []byte(r.now)) {
+			t.Fatalf("revision text no longer in the template: %q", r.now)
+		}
+		old := bytes.Replace(ConfigTemplate(), []byte(r.now), []byte(r.was), 1)
+		if !IsScaffold(old) {
+			t.Fatal("earlier scaffold not recognised")
+		}
+	}
+	if IsScaffold(append(ConfigTemplate(), "backends: []\n"...)) {
+		t.Fatal("edited scaffold taken for a scaffold")
+	}
+}

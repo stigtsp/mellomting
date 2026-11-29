@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -213,7 +212,7 @@ func attachNextSteps(configPath string, unitInstalled, root bool, goos string) s
 func setScaffoldAside(path string) (restore func(committed bool), err error) {
 	restore = func(bool) {}
 	data, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(data, systemd.ConfigTemplate()) {
+	if err != nil || !systemd.IsScaffold(data) {
 		return restore, nil
 	}
 	aside := path + ".install-scaffold"

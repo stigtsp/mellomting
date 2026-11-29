@@ -25,8 +25,9 @@ server:
   # trusted_proxies:
   #   - unix
 
-# Enable 'mellomting top'. Only the service account and root can read
-# this socket, which exposes client addresses, user agents and token usage.
+# The socket 'mellomting top' reads, open by default; disabled turns it
+# off. Only the service account and root can read it: it exposes client
+# addresses, user agents and token usage.
   # admin_socket: /run/mellomting/admin.sock
 
 auth:

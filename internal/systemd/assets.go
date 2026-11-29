@@ -8,6 +8,7 @@
 package systemd
 
 import (
+	"bytes"
 	_ "embed"
 	"strings"
 )
@@ -51,4 +52,28 @@ func Logrotate() []byte {
 // deploy/mellomting-config.yaml.example (asserted by the sync test).
 func ConfigTemplate() []byte {
 	return configTemplateAsset
+}
+
+// IsScaffold reports whether data is a scaffold some release of install
+// --systemd wrote and nobody has edited since: the current template, or
+// an earlier one that differs only in a comment.
+func IsScaffold(data []byte) bool {
+	if bytes.Equal(data, configTemplateAsset) {
+		return true
+	}
+	for _, r := range scaffoldRevisions {
+		if bytes.Equal(data, bytes.Replace(configTemplateAsset, []byte(r.now), []byte(r.was), 1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// scaffoldRevisions records each comment change to the scaffold, so init
+// still recognises one written before it.
+var scaffoldRevisions = []struct{ now, was string }{
+	{
+		now: "# The socket 'mellomting top' reads, open by default; disabled turns it\n# off. Only the service account and root can read it: it exposes client\n# addresses, user agents and token usage.\n",
+		was: "# Enable 'mellomting top'. Only the service account and root can read\n# this socket, which exposes client addresses, user agents and token usage.\n",
+	},
 }
