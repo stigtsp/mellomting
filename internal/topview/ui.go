@@ -84,6 +84,7 @@ type UIState struct {
 	Filtering bool
 	Redact    bool
 	Paused    bool
+	Help      int // the help page shown, from 1; 0 is none
 	NoColor   bool
 	UsageDim  int
 	// Height is the terminal height of the last frame; it sets page
@@ -103,6 +104,14 @@ const maxFilter = 40
 func (ui *UIState) handle(k term.Key, m *Model) {
 	if k.Code == term.CtrlC {
 		ui.Quit = true
+		return
+	}
+	if ui.Help > 0 {
+		if k.Code == term.Enter && ui.Help < len(helpPages(ui.Height)) {
+			ui.Help++
+		} else {
+			ui.Help = 0
+		}
 		return
 	}
 	if ui.Filtering {
@@ -171,6 +180,8 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 			ui.Redact = !ui.Redact
 		case r == 'p':
 			ui.Paused = !ui.Paused
+		case r == '?':
+			ui.Help = 1
 		}
 	}
 }

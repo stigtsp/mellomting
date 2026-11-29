@@ -21,4 +21,4 @@
 │  coding_agents      chat-large               gpu1           streaming    10s │
 │  coding_agents      chat-fast                gpu1           waiting      16s │
 │  coding_agents      chat-large               gpu1           streaming    15s │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  r redact  p pause  q quit ├────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  r redact  ? help  q quit ├─────╯

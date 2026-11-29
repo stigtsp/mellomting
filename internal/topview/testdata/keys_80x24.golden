@@ -21,4 +21,4 @@
 │ failed 5m: backend_timeout 31                                                │
 │ live models chat-fast (4), chat-large (4)                                    │
 │ live servers gpu1 (8)                                                        │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  / filter  q quit ├─────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  ? help  q quit ├───────╯

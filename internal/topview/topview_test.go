@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mellomting/internal/stats"
 	"os"
 	"path/filepath"
 	"slices"
@@ -497,5 +498,56 @@ func TestNiceCeil(t *testing.T) {
 		if got := niceCeil(in); math.Abs(got-want) > 1e-9*want {
 			t.Errorf("niceCeil(%v) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+// AT LIMIT is a share of the five minutes: 15 seconds at the limit in a
+// 30-second burst is 5%, not 50%, once the daemon has run that long; a
+// daemon up for one minute shares out that minute.
+func TestAtLimitShareOfWindow(t *testing.T) {
+	m := NewModel(time.UTC)
+	m.seq = 1000
+	h := &hist{}
+	for i := int64(0); i < 30; i++ {
+		b := &h.ring[(m.seq-i)%int64(window)]
+		*b = stats.BucketExport{Seq: m.seq - i, Gauged: true, AtLimit: i < 15}
+	}
+	now := time.Unix(1_000_000, 0)
+	m.St.NowMillis = now.UnixMilli()
+	m.St.StartedMillis = now.Add(-time.Hour).UnixMilli()
+	if f, ok := m.atLimit(h); !ok || math.Abs(f-0.05) > 1e-9 {
+		t.Fatalf("an hour up: atLimit = %v, %v; want 0.05", f, ok)
+	}
+	m.St.StartedMillis = now.Add(-time.Minute).UnixMilli()
+	if f, _ := m.atLimit(h); math.Abs(f-0.25) > 1e-9 {
+		t.Fatalf("a minute up: atLimit = %v; want 0.25", f)
+	}
+}
+
+// ? opens help over the page, any key closes it, and the hint for it
+// survives the narrowest terminal.
+func TestHelp(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.View = Keys
+	if !strings.Contains(Frame(m, ui, 80, 24).String(), "? help") {
+		t.Fatal("no ? help hint at 80 columns")
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: '?'}, m)
+	out := Frame(m, ui, 120, 40).String()
+	for _, want := range []string{"Help", "mean of the last 10 seconds", "AT LIMIT", "cooldown"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help lacks %q", want)
+		}
+	}
+	// 24 rows take two pages: Enter turns to the second, with the words.
+	ui.Height = 24
+	ui.handle(term.Key{Code: term.Enter}, m)
+	if out := Frame(m, ui, 80, 24).String(); ui.Help != 2 || !strings.Contains(out, "Help 2/2") || !strings.Contains(out, "refused") {
+		t.Fatalf("second page %d:\n%s", ui.Help, out)
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: 'q'}, m)
+	if ui.Help > 0 || ui.Quit {
+		t.Fatalf("a key on the help page should only close it: help %v quit %v", ui.Help, ui.Quit)
 	}
 }

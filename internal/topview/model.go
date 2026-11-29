@@ -401,8 +401,8 @@ func (m *Model) ttfb(h *hist) (time.Duration, bool) {
 	return time.Duration(sum/n) * time.Millisecond, true
 }
 
-// atLimit is the share of gauged seconds a key spent at its
-// concurrency bound.
+// atLimit is the share of the window a key spent at its concurrency
+// bound.
 func (m *Model) atLimit(h *hist) (float64, bool) {
 	if h == nil {
 		return 0, false
@@ -420,12 +420,18 @@ func (m *Model) atLimit(h *hist) (float64, bool) {
 	if gauged == 0 {
 		return 0, false
 	}
-	return float64(at) / float64(gauged), true
+	// A share of the window, not of the seconds the key was busy: a key
+	// at its limit for its one burst a minute is not "at limit 100%".
+	// Only a daemon younger than the window has fewer seconds to share.
+	span := window
+	if m.St.StartedMillis > 0 {
+		span = min(span, max(int(m.now().Sub(time.UnixMilli(m.St.StartedMillis)).Seconds()), gauged))
+	}
+	return float64(at) / float64(span), true
 }
 
 // refusalReason is the reason behind most of h's refusals in the last n
-// seconds, from the global series, which keeps every reason per
-// second.
+// seconds. Only the global and key series carry reasons per second.
 func (m *Model) refusalReason(h *hist, n int) (string, float64) {
 	order := m.St.Stats.RefusalOrder
 	counts := make([]float64, len(order))

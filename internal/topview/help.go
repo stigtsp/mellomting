@@ -1,0 +1,105 @@
+package topview
+
+import (
+	"fmt"
+
+	"mellomting/internal/topview/term"
+)
+
+// helpText is the ? page: the keys, and what the figures mean. Every
+// window and word a page uses without explaining it belongs here.
+var helpText = []struct{ key, text string }{
+	{"", "Keys"},
+	{"↑↓ j k", "select a row; PgUp PgDn Home End move by a page"},
+	{"⏎ / esc", "open the selected row's detail; close it, or clear the filter"},
+	{"←→ Tab 1-6", "switch page"},
+	{"s", "next sort order; on Usage, next of keys, models and servers"},
+	{"/", "filter rows by name"},
+	{"r", "redact: black out addresses, key and agent names"},
+	{"p", "pause; the data stops, the keys still work"},
+	{"q", "quit"},
+	{"", ""},
+	{"", "Windows"},
+	{"…/s", "mean of the last 10 seconds"},
+	{"…/MIN", "count over the last minute"},
+	{"5m", "P50, TTFB, AT LIMIT, the graphs and the \"5m:\" lines cover the last five minutes"},
+	{"Usage", "the accounting log: the last hour, 24 hours and 7 days"},
+	{"", ""},
+	{"", "Words"},
+	{"completed", "finished without an error"},
+	{"failed", "ended in an error from or on the way to the server, or broke mid-stream"},
+	{"refused", "turned away by a limit before reaching a server"},
+	{"tok/s", "prompt and output tokens together"},
+	{"TTFB", "from the request's arrival to its first byte back, queueing included"},
+	{"AT LIMIT", "share of the window the key spent at concurrent_requests"},
+	{"QUOTA", "tokens used of tokens_per_hour this hour"},
+	{"queued", "waiting for a free slot on its server (edge queue)"},
+	{"waiting", "sent to the server; no first byte yet"},
+	{"cooldown", "a model is not routed to a server for the time shown, after failures"},
+	{"KV", "the engine's KV cache in use"},
+	{"↑N", "the top of a graph's scale"},
+}
+
+// helpPages splits the help into pages that fit h rows: one on a tall
+// terminal, else at the section breaks, as many sections a page as fit.
+func helpPages(h int) [][]int {
+	var sections [][]int
+	cur := []int{}
+	for i, l := range helpText {
+		if l.key == "" && l.text == "" {
+			sections = append(sections, cur)
+			cur = []int{}
+			continue
+		}
+		cur = append(cur, i)
+	}
+	sections = append(sections, cur)
+	rows := h - 2
+	var pages [][]int
+	var page []int
+	for _, sec := range sections {
+		if len(page) > 0 && len(page)+1+len(sec) > rows {
+			pages = append(pages, page)
+			page = nil
+		}
+		if len(page) > 0 {
+			page = append(page, -1) // a blank line between sections
+		}
+		page = append(page, sec...)
+	}
+	return append(pages, page)
+}
+
+// help draws the ? page over the whole frame.
+func (f *frame) help() {
+	pages := helpPages(f.h)
+	p := min(f.ui.Help, len(pages)) - 1
+	title := "Help · any key closes"
+	if len(pages) > 1 {
+		title = fmt.Sprintf("Help %d/%d · ⏎ next page · any other key closes", p+1, len(pages))
+	}
+	f.s.Fill(0, 0, f.w, f.h, ' ', term.Style{})
+	f.box(0, 0, f.w, f.h, title)
+	kw := 0
+	for _, l := range helpText {
+		kw = max(kw, term.Width(l.key))
+	}
+	y := 1
+	for _, i := range pages[p] {
+		l := struct{ key, text string }{}
+		if i >= 0 {
+			l = helpText[i]
+		}
+		if y >= f.h-1 {
+			break
+		}
+		switch {
+		case l.key == "" && l.text != "":
+			f.put(2, y, f.w-4, l.text, headSt, false)
+		case l.key != "":
+			f.put(2, y, kw, l.key, term.Style{Bold: true}, false)
+			f.put(4+kw, y, f.w-6-kw, l.text, term.Style{}, false)
+		}
+		y++
+	}
+}

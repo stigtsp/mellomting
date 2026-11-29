@@ -45,6 +45,10 @@ func Frame(m *Model, ui UIState, w, h int) *term.Screen {
 		f.s.Text(max((w-term.Width(msg))/2, 0), h/2, term.Truncate(msg, w), warn)
 		return s
 	}
+	if ui.Help > 0 {
+		f.help()
+		return s
+	}
 	top := f.header()
 	switch ui.View {
 	case Overview:
@@ -243,22 +247,28 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 // hints writes the keys into the bottom border, dropping the least
 // needed ones on a narrow terminal; quitting is always shown.
 func (f *frame) hints() {
-	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "s sort", "/ filter", "r redact", "p pause", "q quit"}
+	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
 	switch f.ui.View {
 	case Overview:
-		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "r redact", "p pause", "q quit"}
+		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "r redact", "p pause", "? help", "q quit"}
 	case Usage:
 		items[4] = "s keys/models/servers"
 	}
 	if f.ui.Filtering {
 		items = []string{"filter: " + f.ui.Filter + "▏", "⏎ done", "esc clear", "^C quit"}
 	}
-	for len(items) > 1 {
+	// Quitting and help are never dropped: help lists what was.
+	keep := 1
+	if len(items) >= 2 && items[len(items)-2] == "? help" {
+		keep = 2
+	}
+	for len(items) > keep {
 		s := strings.Join(items, "  ")
 		if term.Width(s)+6 <= f.w {
 			break
 		}
-		items = append(items[:len(items)-2], items[len(items)-1]) // drop the one before quit
+		i := len(items) - keep - 1
+		items = append(items[:i], items[i+1:]...)
 	}
 	s := strings.Join(items, "  ")
 	f.s.Set(1, f.h-1, '┤', borderSt)

@@ -21,4 +21,4 @@
 │  coding_agents    chat-large           waiting      9.0s     8.8s      –     │
 │  batch_jobs       local-30b            streaming    4.0s     1.9s   2.1s     │
 │  batch_jobs       chat-fast            queued       1.2s     1.2s      –     │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  / filter  q quit ├─────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  ? help  q quit ├───────╯

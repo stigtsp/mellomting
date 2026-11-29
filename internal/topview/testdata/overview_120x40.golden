@@ -37,4 +37,4 @@
 │  doc_indexer        chat-large                        agent-lab-6    waiting     2m04s      – 198.51.100.7:50452     │
 │  doc_indexer        chat-large                        agent-lab-6    waiting     1m00s      – 198.51.100.7:40654     │
 │  doc_indexer        chat-large                        agent-lab-6    waiting     1m17s      – 198.51.100.7:42136     │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  r redact  p pause  q quit ├────────────────────────────────────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  r redact  p pause  ? help  q quit ├────────────────────────────────────╯
