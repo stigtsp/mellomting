@@ -97,7 +97,7 @@ func TestBraille(t *testing.T) {
 	if b := Braille([]float64{5, 7}, 3, 1, 0); Width(b[0]) != 3 {
 		t.Fatalf("auto max / right alignment %q", b)
 	}
-	if s := Spark([]float64{0, 1, 2, 4, 8}, 5); s != " ▁▂▄█" {
+	if s := Spark([]float64{0, 1, 2, 4, 8}, 5, 0); s != " ▁▂▄█" {
 		t.Fatalf("spark %q", s)
 	}
 	if s, _ := Meter(0.5, 4); s != "■■··" {
@@ -170,7 +170,7 @@ func TestSessionRestoresOnPanic(t *testing.T) {
 		}()
 		s.Guard(func() { panic("boom") })
 	}()
-	if !tty.restored || !strings.Contains(out.String(), "\x1b[?1049l") || !strings.Contains(out.String(), "\x1b[?25h") {
+	if !tty.restored || !strings.Contains(out.String(), "\x1b[?1049l") || !strings.Contains(out.String(), "\x1b[?25h") || !strings.Contains(out.String(), "\x1b[?7h") {
 		t.Fatalf("not restored: %v %q", tty.restored, out.String())
 	}
 	n := out.Len()

@@ -90,21 +90,25 @@ func Braille(values []float64, w, h int, top float64) []string {
 
 var sparks = []rune(" ▁▂▃▄▅▆▇█")
 
-// Spark draws the last w values as one row of block heights.
-func Spark(values []float64, w int) string {
+// Spark draws the last w values as one row of block heights, eight to
+// a cell where braille has four: for a graph one row high. top <= 0
+// scales to the largest value; a value above zero shows at least the
+// lowest block, so a trickle is visible.
+func Spark(values []float64, w int, top float64) string {
 	if len(values) > w {
 		values = values[len(values)-w:]
 	}
-	var top float64
-	for _, v := range values {
-		top = math.Max(top, v)
+	if top <= 0 {
+		for _, v := range values {
+			top = math.Max(top, v)
+		}
 	}
 	var b strings.Builder
 	b.WriteString(strings.Repeat(" ", w-len(values)))
 	for _, v := range values {
 		i := 0
 		if top > 0 && v > 0 {
-			i = max(1, int(math.Round(v/top*float64(len(sparks)-1))))
+			i = min(max(1, int(math.Round(v/top*float64(len(sparks)-1)))), len(sparks)-1)
 		}
 		b.WriteRune(sparks[i])
 	}

@@ -52,7 +52,10 @@ func start(t tty, out io.Writer) (*Session, error) {
 		return nil, err
 	}
 	s := &Session{tty: t, out: out}
-	if _, err := io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[2J"); err != nil {
+	// Autowrap goes off: should a terminal draw a character wider than
+	// RuneWidth says, the line is cut at the edge rather than wrapping
+	// into the next and shifting every row below until a full redraw.
+	if _, err := io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J"); err != nil {
 		s.Restore()
 		return nil, err
 	}
@@ -63,7 +66,7 @@ func start(t tty, out io.Writer) (*Session, error) {
 // terminal mode. Only the first call does anything.
 func (s *Session) Restore() {
 	s.once.Do(func() {
-		_, _ = io.WriteString(s.out, "\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1049l")
+		_, _ = io.WriteString(s.out, "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
 		_ = s.tty.restore()
 	})
 }

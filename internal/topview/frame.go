@@ -623,7 +623,7 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		base.BG, base.Bold = row.BG, base.Bold || row.Bold
 	}
 	if c.graph != nil {
-		line := term.Braille(bin(c.graph, f.m.seq, 2*w), w, 1, c.gtop)[0]
+		line := term.Spark(bin(c.graph, f.m.seq, w), w, c.gtop)
 		f.s.Text(x, y, line, term.Style{FG: c.color, BG: row.BG})
 		return
 	}
