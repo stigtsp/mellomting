@@ -439,7 +439,23 @@ func TestInstallLaunchd(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	cfg := filepath.Join(home, "config.yaml")
-	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/agent.key\n  servers: [\"http://127.0.0.1:11434\"]\nshutdown:\n  grace_period: 60s\n")
+	key := filepath.Join(home, "agent.key")
+	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: "+key+"\n  servers: [\"http://127.0.0.1:11434\"]\nshutdown:\n  grace_period: 60s\n")
+
+	// Without its key the agent could not start: refused, nothing written.
+	code, _, errOut := captureOutput(t, func() int {
+		return installCmd([]string{"--launchd", "--config", cfg})
+	})
+	if code != 1 || !strings.Contains(errOut, "attach.key_file") {
+		t.Fatalf("missing key: exit = %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(launchd.PlistPath(home)); !os.IsNotExist(err) {
+		t.Fatalf("plist written for an agent without its key: %v", err)
+	}
+	if err := os.WriteFile(key, []byte("mt_agent_test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	code, out, errOut := captureOutput(t, func() int {
 		return installCmd([]string{"--launchd", "--config", cfg})
 	})

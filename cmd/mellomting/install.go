@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 
+	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
@@ -137,6 +138,9 @@ func installLaunchd(prefix string, prefixSet bool, configPath string) int {
 	// launchd would restart a daemon that cannot start every ten seconds;
 	// refuse the configuration here instead.
 	cfg, err := config.Load(abs)
+	if err == nil {
+		err = checkStartupFiles(cfg)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
@@ -163,6 +167,30 @@ func installLaunchd(prefix string, prefixSet bool, configPath string) int {
 	}
 	fmt.Fprint(os.Stdout, launchdNextSteps(plist, agent.LogPath))
 	return 0
+}
+
+// checkStartupFiles reads the secrets serve reads before it does
+// anything else, which config.Load leaves alone: the agent key, or the
+// pepper and users file. It contacts nothing.
+func checkStartupFiles(cfg *config.Config) error {
+	if a := cfg.Attach; a != nil {
+		if _, err := readSecret(a.KeyFile); err != nil {
+			return fmt.Errorf("attach.key_file: %w", err)
+		}
+		if a.BackendKeyFile != "" {
+			if _, err := readSecret(a.BackendKeyFile); err != nil {
+				return fmt.Errorf("attach.backend_key_file: %w", err)
+			}
+		}
+		return nil
+	}
+	if _, err := auth.LoadPepper(cfg.Auth.PepperFile); err != nil {
+		return fmt.Errorf("auth.pepper_file: %w", err)
+	}
+	if _, err := auth.LoadUsers(cfg.Auth.UsersFile); err != nil {
+		return fmt.Errorf("auth.users_file: %w", err)
+	}
+	return nil
 }
 
 // checkLaunchdHost refuses hosts a per-user LaunchAgent does not fit:
