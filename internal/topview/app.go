@@ -51,7 +51,7 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 		opt.Interval = time.Second
 	}
 	m := NewModel(opt.Loc)
-	m.SetUsage(opt.Usage, opt.UsageErr, opt.BackendServer)
+	m.SetUsage(opt.Usage, opt.UsageErr)
 	ui := NewUI(opt)
 
 	input := make(chan []byte, 32)

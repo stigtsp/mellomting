@@ -80,7 +80,6 @@ func topCmd(args []string) int {
 		if path, cleanup, err := simUsage(s); err == nil {
 			defer cleanup()
 			opt.Usage, _ = usagehist.Open(path, time.Now())
-			opt.BackendServer = sim.BackendServer
 		}
 	} else {
 		resolved, _, err := ResolveConfigPath(configPath)
@@ -112,7 +111,6 @@ func topCmd(args []string) int {
 		src = newAdminSource(unixClient(sock))
 		if !once {
 			opt.Usage, opt.UsageErr = openUsage(cfg)
-			opt.BackendServer = backendServers(cfg)
 		}
 	}
 
@@ -265,18 +263,6 @@ func openUsage(cfg *config.Config) (*usagehist.History, string) {
 		return nil, "the accounting log does not exist yet"
 	}
 	return nil, "cannot read the accounting log"
-}
-
-// backendServers maps each generated backend name to its server, so
-// the Usage view lists servers.
-func backendServers(cfg *config.Config) map[string]string {
-	out := make(map[string]string, len(cfg.Backends))
-	for name, b := range cfg.Backends {
-		if b.Server != "" {
-			out[name] = b.Server
-		}
-	}
-	return out
 }
 
 // simUsage writes the simulator's history to a temporary file.

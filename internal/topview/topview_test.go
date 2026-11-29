@@ -387,7 +387,7 @@ func TestUsageMapsBackendsToServers(t *testing.T) {
 		usageLine(simStart.Add(-time.Hour), "k-agents", "chat-large", "auto-gpu1-bbbbbbbbbbbb", 50),
 		usageLine(simStart.Add(-2*time.Hour), "k-index", "chat-large", "agent-lab-6", 7),
 	})
-	m.SetUsage(h, "", map[string]string{"auto-gpu1-aaaaaaaaaaaa": "gpu1", "auto-gpu1-bbbbbbbbbbbb": "gpu1"})
+	m.SetUsage(h, "")
 	ui := NewUI(Options{})
 	ui.View = Usage
 	ui.UsageDim = 2
@@ -560,7 +560,7 @@ func TestUsageSortAndDimension(t *testing.T) {
 	m.SetUsage(writeUsage(t, []string{
 		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-a","model":"m1","backend":"b","charged_tokens":10}` + "\n",
 		`{"time":"` + simStart.Add(-48*time.Hour).Format(time.RFC3339) + `","key_id":"k-b","model":"m1","backend":"b","charged_tokens":100}` + "\n",
-	}), "", nil)
+	}), "")
 	ui := NewUI(Options{})
 	ui.View = Usage
 	first := func() string { return viewRows(m, &ui)[0].id }

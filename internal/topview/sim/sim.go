@@ -370,16 +370,6 @@ func bracket(ip string) string {
 	return ip
 }
 
-// BackendServer maps the generated backend names in the simulated
-// accounting log to their servers, as top builds it from configuration.
-var BackendServer = map[string]string{
-	"auto-gpu1-6a1d0c3e9b27":    "gpu1",
-	"auto-gpu1-0f9e8d7c6b5a":    "gpu1",
-	"auto-gpu2-1f2e3d4c5b6a":    "gpu2",
-	"auto-ollama1-3c4d5e6f7a8b": "ollama1",
-	"auto-edge2-9a8b7c6d5e4f":   "edge2",
-}
-
 var usageBackend = map[string][]string{
 	"chat-large":  {"auto-gpu1-6a1d0c3e9b27", "agent-lab-3", "agent-lab-6"},
 	"chat-fast":   {"auto-gpu1-0f9e8d7c6b5a"},

@@ -459,14 +459,11 @@ type usageRow struct {
 	hourly      [usagehist.Hours]usagehist.Row
 }
 
+// usageName is how a Usage row is shown: a key by its name, a model or
+// server as the history names it.
 func (m *Model) usageName(which int, id string) string {
-	switch which {
-	case 0:
+	if which == int(usagehist.ByKey) {
 		return keyName(m, id)
-	case 2:
-		if s, ok := m.backendServer[id]; ok {
-			return s
-		}
 	}
 	return id
 }

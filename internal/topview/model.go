@@ -99,9 +99,8 @@ type Model struct {
 
 	red *Redactor
 
-	usage         *usagehist.History
-	usageErr      string
-	backendServer map[string]string
+	usage    *usagehist.History
+	usageErr string
 }
 
 // NewModel is an empty model; loc is the time zone of displayed clocks.
@@ -113,11 +112,10 @@ func NewModel(loc *time.Location) *Model {
 }
 
 // SetUsage attaches the accounting history, or why there is none.
-// backendServer maps a configured backend's generated name to the
-// server it runs on, so the Usage view lists servers, not
-// auto-<server>-<hex> names.
-func (m *Model) SetUsage(h *usagehist.History, why string, backendServer map[string]string) {
-	m.usage, m.usageErr, m.backendServer = h, why, backendServer
+// SetUsage gives the model the accounting history, or why there is
+// none.
+func (m *Model) SetUsage(h *usagehist.History, why string) {
+	m.usage, m.usageErr = h, why
 }
 
 // Since is the seq to ask for next: 0 for the whole window.

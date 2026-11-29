@@ -46,8 +46,6 @@ type Options struct {
 	// Usage is the accounting history, or nil with UsageErr saying why.
 	Usage    *usagehist.History
 	UsageErr string
-	// BackendServer maps generated backend names to their server.
-	BackendServer map[string]string
 	// In is the terminal's input.
 	In  io.Reader
 	Loc *time.Location

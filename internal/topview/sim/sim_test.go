@@ -118,7 +118,4 @@ func TestSimUsageHistory(t *testing.T) {
 	if start.Sub(from) < 6*24*time.Hour || len(h.Totals(usagehist.ByServer, usagehist.Span, start)) < 3 {
 		t.Fatalf("history covers from %v, servers %v", from, h.Totals(usagehist.ByServer, usagehist.Span, start))
 	}
-	if BackendServer["auto-gpu1-6a1d0c3e9b27"] != "gpu1" {
-		t.Fatal("no backend → server map for the generated names")
-	}
 }
