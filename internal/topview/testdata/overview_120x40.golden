@@ -5,8 +5,8 @@
 │ in 214.1k · out 80.5k     ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤        ← concurrent_requests  ⣿⣿⣿⣿⣿⣿⣶⣄⣴⣷⣠⣴⣴⣿⣾⣿⣿⣿⣷⣧⣿⣷⣤⣠⣀⣤⣾⣿⣿⣿     │
 │ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · failed 0.6/s       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭┤Attention · 4 more├──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ● accounting dropped 105 records: the disk is not keeping up                                                         │
+╭┤Attention · 4 more · a shows more├───────────────────────────────────────────────────────────────────────────────────╮
+│▶● accounting dropped 105 records since start: the disk did not keep up                                               │
 │ ● gpu2 in cooldown 26s for embed-small                                                                               │
 │ ● coding_agents refused 162/min by concurrent_requests (8)                                                           │
 │ ● batch_jobs refused 50/min by requests_per_second (2)                                                               │
@@ -14,7 +14,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys├────────────────────────────────╮╭┤Servers├─────────────────────────────╮╭┤Models├──────────────────────────────╮
 │  KEY               INFLIGHT    REQ/S ││  SERVER        SLOTS          ENGINE ││  MODEL         REQ/S  TOK/S LAST 5M  │
-│▶ coding_agents     ■■■■■ 8/8  9.3/10 ││  agent-lab-6   ■■■■■ 24/24    6r 20w ││  chat-large       10  24.4k ⣤⣤⣶⣾⣷⣀⣤⣠ │
+│  coding_agents     ■■■■■ 8/8  9.3/10 ││  agent-lab-6   ■■■■■ 24/24    6r 20w ││  chat-large       10  24.4k ⣤⣤⣶⣾⣷⣀⣤⣠ │
 │  doc_indexer       ■■■·· 5/8  6.3/10 ││  ollama1       ■■■·· 2/4    2 loaded ││  chat-fast         7  16.7k ⣠⣤⣶⣾⣧⣤⣤⣠ │
 │  batch_jobs        2           3.9/2 ││  gpu1          ■■··· 14/32    14r 0w ││  local-30b       3.7     9k ⣤⣤⣴⣶⣧⣄⣄⣠ │
 │  dashboard         0             2.9 ││  gpu2          ■···· 1/8    cooldown ││  embed-small     3.1   5.6k ⣤⣤⣿⣾⣧⣤⣤⣠ │
@@ -37,4 +37,4 @@
 │  doc_indexer        chat-large                        agent-lab-6    waiting     2m04s      – 198.51.100.7:50452     │
 │  doc_indexer        chat-large                        agent-lab-6    waiting     1m00s      – 198.51.100.7:40654     │
 │  doc_indexer        chat-large                        agent-lab-6    waiting     1m17s      – 198.51.100.7:42136     │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  r redact  p pause  ? help  q quit ├────────────────────────────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  a attention  r redact  p pause  ? help  q quit ├───────────────────────╯

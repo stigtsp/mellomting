@@ -576,3 +576,31 @@ func TestUsageSortAndDimension(t *testing.T) {
 		t.Fatalf("d did not switch to models:\n%s", out)
 	}
 }
+
+// An Attention line is selectable and opens the detail of what it names;
+// a shows the lines a small terminal hides.
+func TestAttentionOpensItsItem(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.Height = 24
+	rows := overviewRows(m, &ui)
+	if rows[0].kind != "attn" {
+		t.Fatalf("first row %+v", rows[0])
+	}
+	var cool int
+	for i, r := range rows {
+		if strings.Contains(r.name, "gpu2 in cooldown") {
+			cool = i
+		}
+	}
+	ui.Sel[Overview] = rows[cool].id
+	ui.handle(term.Key{Code: term.Enter}, m)
+	if out := Frame(m, ui, 80, 24).String(); !strings.Contains(out, "server gpu2") {
+		t.Fatalf("Enter on the cooldown line did not open gpu2:\n%s", out)
+	}
+	before := len(attnRows(m, &ui))
+	ui.handle(term.Key{Code: term.Rune, Rune: 'a'}, m)
+	if after := len(attnRows(m, &ui)); after <= before {
+		t.Fatalf("a showed %d lines, was %d", after, before)
+	}
+}

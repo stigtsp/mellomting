@@ -38,7 +38,11 @@ type graph struct {
 // doing, what it relates to; and its own graphs on the right.
 func (f *frame) detail(r row, x, y, w, h int) {
 	kind, id := r.kind, strings.TrimPrefix(r.id, r.kind+":")
-	f.box(x, y, w, h, fmt.Sprintf("%s %s", kind, r.name))
+	title := fmt.Sprintf("%s %s", kind, r.name)
+	if kind == "attn" {
+		title = "attention"
+	}
+	f.box(x, y, w, h, title)
 	var lines []line
 	var graphs []graph
 	switch kind {
@@ -52,6 +56,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		lines = f.requestDetail(id)
 	case "usage":
 		lines, graphs = f.usageDetail(id)
+	case "attn":
+		lines = attnDetail(r)
 	}
 	inner := h - 2
 	tw := w - 4

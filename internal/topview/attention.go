@@ -17,7 +17,7 @@ type attn struct {
 	score float64
 	text  string
 	st    term.Style
-	id    string // the item to select for its detail, if any
+	id    string // kind:id of the item whose detail it opens, or what it is about
 }
 
 // attention lists what an operator should look at, worst first.
@@ -27,7 +27,7 @@ func attention(m *Model) []attn {
 		out = append(out, attn{score: score, text: fmt.Sprintf(format, args...), st: st, id: id})
 	}
 	if d := m.St.Global.Accounting.Dropped; d > 0 {
-		add(1e7, bad, "", "accounting dropped %d records: the disk is not keeping up", d)
+		add(1e7, bad, "accounting", "accounting dropped %d records since start: the disk did not keep up", d)
 	}
 	now := m.now()
 	for _, s := range servers(m) {
@@ -73,9 +73,9 @@ func attention(m *Model) []attn {
 		for reason, n := range counts {
 			switch reason {
 			case "global_inflight", "global_rate", "source_rate":
-				add(n, bad, "", "%s refused %s/min", limitName(reason), num(n))
+				add(n, bad, "global:"+reason, "%s refused %s/min", limitName(reason), num(n))
 			case "auth":
-				add(n/10, dim, "", "%s/min refused with a bad or missing key", num(n))
+				add(n/10, dim, "auth", "%s/min refused with a bad or missing key", num(n))
 			}
 		}
 	}
@@ -111,6 +111,40 @@ func (m *Model) globalRefusals(n int) map[string]float64 {
 				out[string(order[j])] += float64(c)
 			}
 		}
+	}
+	return out
+}
+
+// target is the row whose detail an Attention line opens: its key or
+// server, or the line itself when it names none.
+func (f *frame) target(r row) row {
+	if r.kind != "attn" {
+		return r
+	}
+	kind, id, _ := strings.Cut(r.ref, ":")
+	switch kind {
+	case "key":
+		return row{id: r.ref, kind: kind, name: keyName(f.m, id)}
+	case "server":
+		return row{id: r.ref, kind: kind, name: id}
+	}
+	return r
+}
+
+// attnDetail explains an Attention line that names no key or server.
+func attnDetail(r row) []line {
+	out := []line{{{r.name, r.st}}}
+	why := ""
+	switch kind, _, _ := strings.Cut(r.ref, ":"); kind {
+	case "accounting":
+		why = "the accounting writer's queue was full, so records were dropped; usage history and token quotas undercount them. See accounting in OPERATIONS."
+	case "global":
+		why = "a daemon-wide limit in the server section refused these, whichever key sent them."
+	case "auth":
+		why = "requests with a bad, disabled, expired or missing key; check the client's configuration."
+	}
+	if why != "" {
+		out = append(out, plain("%s", why))
 	}
 	return out
 }

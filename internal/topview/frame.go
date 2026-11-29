@@ -251,7 +251,7 @@ func (f *frame) hints() {
 	items := []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "s sort", "/ filter", "r redact", "p pause", "? help", "q quit"}
 	switch f.ui.View {
 	case Overview:
-		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "r redact", "p pause", "? help", "q quit"}
+		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "a attention", "r redact", "p pause", "? help", "q quit"}
 	case Usage:
 		items = slices.Insert(items, 5, "d keys/models/servers")
 	}
@@ -298,27 +298,30 @@ func (f *frame) banner(top int) {
 func (f *frame) overview(top int) {
 	m := f.m
 	y := top
-	att := attention(m)
-	limit := 2
-	if f.h >= 34 {
-		limit = 5
-	}
-	n := min(len(att), limit)
-	title := "Attention"
-	if more := len(att) - n; more > 0 {
-		title = fmt.Sprintf("Attention · %d more", more)
-	}
-	f.box(0, y, f.w, n+2, title)
-	for i := range n {
-		f.s.Text(2, y+1+i, "●", term.Style{FG: att[i].st.FG})
-		st := att[i].st
-		st.Dim = false
-		f.put(4, y+1+i, f.w-6, att[i].text, term.Style{FG: st.FG, Bold: i == 0 && att[i].score > 0}, false)
-	}
-	y += n + 2
-
 	rows := overviewRows(m, f.ui)
 	sel := selIndex(rows, f.ui.Sel[Overview])
+	total := len(attention(m))
+	n := attnLimit(f.ui, total)
+	title := "Attention"
+	switch {
+	case total > n:
+		title = fmt.Sprintf("Attention · %d more · a shows more", total-n)
+	case f.ui.AttnAll && total > attnLimit(&UIState{Height: f.ui.Height}, total):
+		title = "Attention · a shows fewer"
+	}
+	f.box(0, y, f.w, n+2, title)
+	for i := 0; i < n && i < len(rows) && rows[i].kind == "attn"; i++ {
+		r := rows[i]
+		st := term.Style{FG: r.st.FG, Bold: i == 0}
+		if i == sel {
+			f.s.Fill(1, y+1+i, f.w-2, 1, ' ', selSt)
+			f.s.Text(1, y+1+i, "▶", term.Style{FG: term.Ansi256(75), BG: selSt.BG, Bold: true})
+			st.BG = selSt.BG
+		}
+		f.s.Text(2, y+1+i, "●", term.Style{FG: r.st.FG, BG: st.BG})
+		f.put(4, y+1+i, f.w-6, r.name, st, false)
+	}
+	y += n + 2
 	top3 := topN(f.h)
 	th := top3 + 3
 	bw := f.w / 3
@@ -350,7 +353,7 @@ func (f *frame) overview(top int) {
 	y += th
 
 	if f.ui.Detail && len(rows) > 0 {
-		f.detail(rows[sel], 0, y, f.w, f.h-y)
+		f.detail(f.target(rows[sel]), 0, y, f.w, f.h-y)
 	} else {
 		f.live(0, y, f.w, f.h-y)
 	}

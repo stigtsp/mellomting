@@ -19,9 +19,11 @@ import (
 // sortv lines up with the view's sort modes.
 type row struct {
 	id, name string
-	kind     string // key, server, model, request, usage
+	kind     string // key, server, model, request, usage, attn
 	cells    []cell
 	sortv    []float64
+	ref      string // an Attention line's item, kind:id, whose detail Enter opens
+	st       term.Style
 }
 
 // cell is one column of a row: text, optionally a meter or a graph.
@@ -518,8 +520,41 @@ func usageRows(m *Model, which int) []row {
 	return rows
 }
 
-// overviewRows are the dashboard's selectable items: the busiest keys,
-// servers and models, in that order.
+// attnLimit is how many Attention lines Overview shows: a few, or with
+// a pressed, up to half the screen.
+func attnLimit(ui *UIState, total int) int {
+	n := 2
+	if ui.Height >= 34 {
+		n = 5
+	}
+	if ui.AttnAll {
+		n = max(n, ui.Height/2)
+	}
+	return min(total, n)
+}
+
+// attnRows are the Attention lines shown, as selectable rows. A line's
+// id is its item and its place among that item's lines, so selection
+// stays on it while the numbers in its text change.
+func attnRows(m *Model, ui *UIState) []row {
+	att := attention(m)
+	att = att[:attnLimit(ui, len(att))]
+	seen := map[string]int{}
+	out := make([]row, 0, len(att))
+	for _, a := range att {
+		key := a.id
+		if key == "" {
+			key = a.text
+		}
+		seen[key]++
+		r := row{id: fmt.Sprintf("attn:%s#%d", key, seen[key]), kind: "attn", name: a.text, ref: a.id, st: a.st}
+		out = append(out, r)
+	}
+	return out
+}
+
+// overviewRows are the dashboard's selectable items: the Attention lines
+// shown, then the busiest keys, servers and models.
 func overviewRows(m *Model, ui *UIState) []row {
 	n := topN(ui.Height)
 	pick := func(rows []row, by int) []row {
@@ -531,7 +566,7 @@ func overviewRows(m *Model, ui *UIState) []row {
 		})
 		return rows[:min(n, len(rows))]
 	}
-	var out []row
+	out := attnRows(m, ui)
 	for _, r := range pick(keyRows(m), 2) {
 		r.id = "key:" + r.id
 		out = append(out, r)

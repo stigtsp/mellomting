@@ -91,6 +91,7 @@ type UIState struct {
 	Help      int // the help page shown, from 1; 0 is none
 	NoColor   bool
 	UsageDim  int
+	AttnAll   bool // Overview shows every Attention line that fits
 	// Height is the terminal height of the last frame; it sets page
 	// size and how many items Overview lists.
 	Height int
@@ -185,6 +186,8 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 			ui.Redact = !ui.Redact
 		case r == 'p':
 			ui.Paused = !ui.Paused
+		case r == 'a' && ui.View == Overview:
+			ui.AttnAll = !ui.AttnAll
 		case r == '?':
 			ui.Help = 1
 		}

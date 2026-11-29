@@ -13,6 +13,7 @@ var helpText = []struct{ key, text string }{
 	{"↑↓ j k", "select a row; PgUp PgDn Home End move by a page"},
 	{"⏎ / esc", "open the selected row's detail; close it, or clear the filter"},
 	{"←→ Tab 1-6", "switch page"},
+	{"a", "on Overview, show more Attention lines; ⏎ on one opens what it names"},
 	{"s", "next sort order"},
 	{"d", "on Usage, next of keys, models and servers"},
 	{"/", "filter rows by name"},
