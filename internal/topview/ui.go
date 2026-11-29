@@ -16,13 +16,13 @@ const (
 	Overview View = iota
 	Keys
 	Models
-	Backends
+	Servers
 	Requests
 	Usage
 	numViews
 )
 
-var viewNames = [numViews]string{"Overview", "Keys", "Models", "Backends", "Requests", "Usage"}
+var viewNames = [numViews]string{"Overview", "Keys", "Models", "Servers", "Requests", "Usage"}
 
 func (v View) String() string {
 	if v >= 0 && v < numViews {
@@ -55,8 +55,8 @@ type Options struct {
 // ascending, everything else largest first.
 var sortModes = [numViews][]string{
 	Keys:     {"refused", "inflight", "req/s", "tokens", "name"},
-	Models:   {"req/s", "tokens", "errors", "name"},
-	Backends: {"load", "req/s", "errors", "name"},
+	Models:   {"req/s", "tokens", "failed", "name"},
+	Servers:  {"load", "req/s", "failed", "name"},
 	Requests: {"age", "phase", "key", "bytes"},
 }
 

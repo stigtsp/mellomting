@@ -63,12 +63,12 @@ func columns(v View) []col {
 			{title: "QUOTA", w: 11, drop: 2}, {title: "AT LIMIT", w: 8, right: true, drop: 4}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Models:
 		return []col{{title: "MODEL", w: 16, flex: true}, {title: "REQ/S", w: 7, right: true}, {title: "TOK/S", w: 7, right: true},
-			{title: "ERR/MIN", w: 8, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
+			{title: "FAILED/MIN", w: 10, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 16, drop: 5}, {title: "LAST 5M", w: 16, drop: 1}}
-	case Backends:
+	case Servers:
 		return []col{{title: "SERVER", w: 12, flex: true}, {title: "KIND", w: 6, drop: 4}, {title: "SLOTS", w: 13},
 			{title: "QUEUE", w: 7, right: true}, {title: "ENGINE", w: 30}, {title: "REQ/S", w: 7, right: true},
-			{title: "ERR/MIN", w: 8, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 5}, {title: "LAST 5M", w: 16, drop: 2}}
+			{title: "FAILED/MIN", w: 10, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 5}, {title: "LAST 5M", w: 16, drop: 2}}
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 3}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 4},
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 5},
@@ -92,7 +92,7 @@ func viewRows(m *Model, ui *UIState) []row {
 		rows = keyRows(m)
 	case Models:
 		rows = modelRows(m)
-	case Backends:
+	case Servers:
 		rows = serverRows(m)
 	case Requests:
 		rows = requestRows(m)
@@ -184,8 +184,8 @@ func keyRows(m *Model) []row {
 		}
 		refCell := styled("0", dim)
 		if refMin > 0 {
-			reason, _ := dominant(h.refusals)
-			refCell = styled(num(refMin)+" "+reason, bad)
+			reason, _ := m.refusalReason(h, 60)
+			refCell = styled(num(refMin)+" "+limitName(reason), bad)
 		}
 		p50 := styled("–", dim)
 		if v, ok := m.percentile(h, 0.5); ok {
@@ -284,7 +284,7 @@ func mapsKeys(m map[string]bool) func(func(string) bool) {
 	}
 }
 
-// server is one row of the Backends view: a configured server or an
+// server is one row of the Servers view: a configured server or an
 // agent attachment.
 type server struct {
 	name, kind       string

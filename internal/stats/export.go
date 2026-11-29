@@ -164,7 +164,9 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 			h := b.hist
 			be.Hist = &h
 		}
-		if global && b.refused > 0 {
+		// Keys carry reasons per second too: top names the limit behind
+		// a key's refusals in the last minute, not the last five.
+		if (global || dim == dimNames[dimKey]) && b.refused > 0 {
 			r := b.refusals
 			be.Refusals = &r
 		}

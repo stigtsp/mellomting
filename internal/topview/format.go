@@ -83,6 +83,8 @@ func limitName(reason string) string {
 		return "authentication"
 	case "body_budget":
 		return "request memory budget"
+	case "draining":
+		return "daemon shutting down"
 	}
 	return reason
 }

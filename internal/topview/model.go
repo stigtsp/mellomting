@@ -423,14 +423,14 @@ func (m *Model) atLimit(h *hist) (float64, bool) {
 	return float64(at) / float64(gauged), true
 }
 
-// recentRefusal is the reason behind most refusals in the last n
+// refusalReason is the reason behind most of h's refusals in the last n
 // seconds, from the global series, which keeps every reason per
 // second.
-func (m *Model) recentRefusal(n int) (string, float64) {
+func (m *Model) refusalReason(h *hist, n int) (string, float64) {
 	order := m.St.Stats.RefusalOrder
 	counts := make([]float64, len(order))
 	for i := range n {
-		if b := m.global.at(m.seq - int64(i)); b != nil && b.Refusals != nil {
+		if b := h.at(m.seq - int64(i)); b != nil && b.Refusals != nil {
 			for j, c := range b.Refusals {
 				if j < len(counts) {
 					counts[j] += float64(c)

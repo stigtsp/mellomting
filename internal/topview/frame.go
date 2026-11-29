@@ -151,16 +151,20 @@ func (f *frame) header() int {
 
 	g := &m.global
 	pw := (f.w - 2) / 2
-	reason, _ := m.recentRefusal(10)
+	reason, _ := m.refusalReason(g, 10)
 	compRate, offRate := m.rate(g, completed), m.rate(g, offered)
 	full5 := func(fn func(b *stats.BucketExport) float64) []float64 { return g.values(m.seq, window, fn) }
-	f.panel(1, 1, pw, gh, "req/s", num(compRate), "offered "+num(offRate)+" · err "+num(m.rate(g, failed)), full5(completed), 0, num)
-	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s out", num(m.rate(g, tokOut)), "in "+num(m.rate(g, tokIn))+"/s", full5(tokOut), term.Ansi256(141), num)
-	f.panel(1, 1+gh, pw, gh, "net in", size(m.rate(g, bytesIn))+"/s", "out "+size(m.rate(g, bytesOut))+"/s",
+	// Failures are on the summary line below; the subtitle has room for
+	// one figure.
+	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", full5(completed), 0, num)
+	// Tokens are prompt and output together, as in every table; a
+	// surge of long prompts loads a server as much as long answers do.
+	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), full5(tokAll), term.Ansi256(141), num)
+	f.panel(1, 1+gh, pw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+num(m.rate(g, bytesIn))+" · out "+num(m.rate(g, bytesOut)),
 		full5(func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), size)
 	refSub := "nothing refused"
 	if reason != "" {
-		refSub = "← " + reason
+		refSub = "← " + limitName(reason)
 	}
 	f.panel(1+pw, 1+gh, f.w-2-pw, gh, "refused/s", num(m.rate(g, refused)), refSub, full5(refused), term.Ansi256(203), num)
 
@@ -169,7 +173,7 @@ func (f *frame) header() int {
 	if reason != "" {
 		fmt.Fprintf(&b, "refused %s/s mostly by %s · ", num(m.rate(g, refused)), limitName(reason))
 	}
-	fmt.Fprintf(&b, "inflight %d/%d · offered %s/s · completed %s/s · errors %s/s",
+	fmt.Fprintf(&b, "in flight %d of %d · offered %s/s · completed %s/s · failed %s/s",
 		m.St.Global.Inflight, m.St.Global.MaxInflight, num(offRate), num(compRate), num(m.rate(g, failed)))
 	if !m.St.Global.Accounting.Enabled {
 		b.WriteString(" · accounting off")

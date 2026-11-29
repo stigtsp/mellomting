@@ -18,7 +18,7 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 	ui := NewUI(opt)
 	show := func(s string) string { return m.show(&ui, s) }
 	g := &m.global
-	reason, _ := m.recentRefusal(10)
+	reason, _ := m.refusalReason(g, 10)
 	// Colour, when on, marks only what to look at: the title, section
 	// headings and attention lines. Tables stay plain so they align.
 	paint := func(sgr, s string) string {
@@ -32,12 +32,12 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 	if opt.Redact {
 		fmt.Fprint(w, " "+paint("1;38;5;214", "REDACTED"))
 	}
-	fmt.Fprintf(w, "  inflight %d/%d  offered %s/s  completed %s/s  errors %s/s  refused %s/s",
+	fmt.Fprintf(w, "  in flight %d of %d  offered %s/s  completed %s/s  failed %s/s  refused %s/s",
 		st.Global.Inflight, st.Global.MaxInflight, num(m.rate(g, offered)), num(m.rate(g, completed)), num(m.rate(g, failed)), num(m.rate(g, refused)))
 	if reason != "" {
-		fmt.Fprintf(w, " (%s)", reason)
+		fmt.Fprintf(w, " (mostly %s)", limitName(reason))
 	}
-	fmt.Fprintf(w, "  tok/s %s\n\n%s\n", num(m.rate(g, tokOut)), heading("ATTENTION"))
+	fmt.Fprintf(w, "  tok/s %s (in %s, out %s)\n\n%s\n", num(m.rate(g, tokAll)), num(m.rate(g, tokIn)), num(m.rate(g, tokOut)), heading("ATTENTION"))
 	for _, a := range attention(m) {
 		sgr := "38;5;114"
 		switch a.st.FG {
@@ -81,7 +81,7 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 		}
 		tw.Flush()
 	}
-	for _, v := range []View{Keys, Backends, Models} {
+	for _, v := range []View{Keys, Servers, Models} {
 		u := ui
 		u.View = v
 		table(strings.ToUpper(v.String()), columns(v), viewRows(m, &u), 0)

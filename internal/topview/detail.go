@@ -115,14 +115,18 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 	}
 }
 
-func refusalsLine(label string, m map[string]int64) line {
+func refusalsLine(label string, m map[string]int64, name func(string) string) line {
 	if len(m) == 0 {
 		return line{{label + " none", dim}}
 	}
 	keys := slices.SortedFunc(maps.Keys(m), func(a, b string) int { return cmp.Compare(m[b], m[a]) })
 	var parts []string
 	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("%s %d", k, m[k]))
+		n := k
+		if name != nil {
+			n = name(k)
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", n, m[k]))
 	}
 	return line{{label + " ", dim}, {strings.Join(parts, ", "), bad}}
 }
@@ -163,7 +167,7 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 	}
 	out = append(out, plain("req/s %s · tok/s %s · refused %s/min", num(m.rate(h, completed)), num(m.rate(h, tokAll)), num(m.perMin(h, refused))))
 	if h != nil {
-		out = append(out, refusalsLine("refused 5m:", h.refusals), refusalsLine("errors 5m:", h.errors))
+		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
 	models, servers := map[string]int{}, map[string]int{}
 	for _, r := range m.St.Requests {
@@ -205,7 +209,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	if s.queueMax > 0 || s.queued > 0 {
 		slots = append(slots, seg{" · queue ", dim}, seg{fmt.Sprintf("%d/%d", s.queued, s.queueMax), term.Style{}})
 	}
-	slots = append(slots, seg{fmt.Sprintf(" · req/s %s · failing %s/min", num(m.rate(h, completed)), num(m.perMin(h, failed))), dim})
+	slots = append(slots, seg{fmt.Sprintf(" · req/s %s · failed %s/min", num(m.rate(h, completed)), num(m.perMin(h, failed))), dim})
 	out = append(out, slots)
 	eng, est := engine(s.metrics)
 	out = append(out, line{{"engine ", dim}, {eng, est}})
@@ -228,7 +232,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	}
 	out = append(out, line{{"models ", dim}, {strings.Join(s.models, ", "), term.Style{}}})
 	if h != nil {
-		out = append(out, refusalsLine("errors 5m:", h.errors))
+		out = append(out, refusalsLine("failed 5m:", h.errors, nil))
 	}
 	keys := map[string]int{}
 	for _, r := range m.St.Requests {
@@ -253,7 +257,7 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 	slices.Sort(srv)
 	out := []line{
 		{{"served by ", dim}, {strings.Join(srv, ", "), term.Style{}}},
-		plain("req/s %s · tok/s %s · failing %s/min · refused %s/min", num(m.rate(h, completed)), num(m.rate(h, tokAll)),
+		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, completed)), num(m.rate(h, tokAll)),
 			num(m.perMin(h, failed)), num(m.perMin(h, refused))),
 	}
 	if p50, ok := m.percentile(h, 0.5); ok {
@@ -265,7 +269,7 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 		out = append(out, l)
 	}
 	if h != nil {
-		out = append(out, refusalsLine("refused 5m:", h.refusals), refusalsLine("errors 5m:", h.errors))
+		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
 	return out, []graph{{"req/s", m.spark(h, completed), term.Ansi256(141), m.seq, "last 5m"}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m"}}
 }

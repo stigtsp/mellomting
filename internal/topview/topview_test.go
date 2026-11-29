@@ -240,7 +240,7 @@ func TestRedactKeyNames(t *testing.T) {
 		t.Fatalf("Apply = %q", got)
 	}
 	m, st := simModel(t)
-	for i, view := range []View{Overview, Keys, Models, Backends, Requests, Usage, Usage, Usage} {
+	for i, view := range []View{Overview, Keys, Models, Servers, Requests, Usage, Usage, Usage} {
 		ui := NewUI(Options{Redact: true})
 		ui.View = view
 		ui.UsageDim = max(0, i-5) // keys, models, servers

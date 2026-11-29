@@ -1,7 +1,7 @@
 ╭┤ mellomting 13:23:34 up 17h09m ├─────────────────────────────┤ 1-6 6 Usage ├─╮
-│ req/s          24 ⣀⣠⣤⣤⣴⣤⣤⣶⣦⣄⣀⣀⣀⣀⣀ ↑80  tok/s out   11.4k ⢀⣤⣤⣤⣴⣶⣶⣿⣦⣄⣠⣤⣀⣠ ↑30k │
-│ net in 214.1 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
-│ refused 5/s mostly by concurrent_requests · inflight 35/256 · offered 29/s … │
+│ completed/s    24 ⣀⣠⣤⣤⣴⣤⣤⣶⣦⣄⣀⣀⣀⣀⣀ ↑80  tok/s       55.7k ⢀⣤⣤⣤⣶⣶⣾⣷⣤⣀⣤⣀⣀ ↑150k │
+│ net    294.7 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
+│ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Usage · keys├────────────────────────────────────────────────────────────────╮
 │                                                                              │

@@ -43,8 +43,10 @@ func attention(m *Model) []attn {
 		}
 		h := m.get("server", s.name)
 		if n := m.perMin(h, failed); n > 0 {
+			// The class is from the whole window: buckets count
+			// failures by status, not by class.
 			class, _ := dominant(h.errors)
-			add(n, bad, "server:"+s.name, "%s failing %s/min (%s)", s.name, num(n), class)
+			add(n, bad, "server:"+s.name, "%s failed %s/min (5m: mostly %s)", s.name, num(n), class)
 		}
 	}
 	for _, k := range keyRows(m) {
@@ -53,7 +55,7 @@ func attention(m *Model) []attn {
 		if n <= 0 {
 			continue
 		}
-		reason, _ := dominant(h.refusals)
+		reason, _ := m.refusalReason(h, 60)
 		limit := limitName(reason)
 		if ki := m.keyInfo(k.id); ki != nil {
 			switch reason {

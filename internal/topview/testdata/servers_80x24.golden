@@ -1,9 +1,9 @@
-╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────┤ 1-6 4 Backends ├─╮
-│ req/s          24 ⣀⣠⣤⣤⣴⣤⣤⣶⣦⣄⣀⣀⣀⣀⣀ ↑80  tok/s out   11.4k ⢀⣤⣤⣤⣴⣶⣶⣿⣦⣄⣠⣤⣀⣠ ↑30k │
-│ net in 214.1 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
-│ refused 5/s mostly by concurrent_requests · inflight 35/256 · offered 29/s … │
+╭┤ mellomting 13:23:34 up 17h09m ├───────────────────────────┤ 1-6 4 Servers ├─╮
+│ completed/s    24 ⣀⣠⣤⣤⣴⣤⣤⣶⣦⣄⣀⣀⣀⣀⣀ ↑80  tok/s       55.7k ⢀⣤⣤⣤⣶⣶⣾⣷⣤⣀⣤⣀⣀ ↑150k │
+│ net    294.7 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
+│ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭┤Backends · 5 · sort load├────────────────────────────────────────────────────╮
+╭┤Servers · 5 · sort load├─────────────────────────────────────────────────────╮
 │  SERVER         SLOTS           QUEUE ENGINE                           REQ/S │
 │▶ agent-lab-6    ■■■■■ 24/24         – vLLM 6 run 20 wait KV 94%          6.1 │
 │  ollama1        ■■■·· 2/4        0/16 Ollama 2 loaded 19.6 GB            3.7 │
