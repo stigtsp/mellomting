@@ -145,3 +145,17 @@ func TestBodyBudgetRefusalNamed(t *testing.T) {
 		t.Fatalf("refusals %v", r)
 	}
 }
+
+// The live table names the server, as the statistics do: top ties a
+// request to its server by that name, and a generated backend name
+// (auto-<server>-<hash>) matches nothing it shows.
+func TestServerName(t *testing.T) {
+	p := &Proxy{cfg: &config.Config{Backends: map[string]config.Backend{
+		"auto-gpu1-6a1d0c3e9b27": {Server: "gpu1"}, "b1": {},
+	}}}
+	for in, want := range map[string]string{"auto-gpu1-6a1d0c3e9b27": "gpu1", "b1": "b1", "agent-lab-6": "agent-lab-6"} {
+		if got := p.serverName(in); got != want {
+			t.Errorf("serverName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

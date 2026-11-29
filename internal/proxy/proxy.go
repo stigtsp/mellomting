@@ -515,7 +515,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		out.backend = backendName
 		out.untrusted = client.Untrusted()
 
-		live.Target(publicModel, backendName)
+		live.Target(publicModel, p.serverName(backendName))
 		live.Phase(inflight.PhaseQueued)
 		attemptStart := time.Now()
 		var admittedAt time.Time
@@ -1601,10 +1601,7 @@ func (p *Proxy) record(q *Req, out result, dur, ttfb time.Duration) {
 		return
 	}
 	in, outTok := scaleTokens(out.usage.Input, out.usage.Output, charged(out))
-	server := out.backend
-	if b, ok := p.cfg.Backends[out.backend]; ok && b.Server != "" {
-		server = b.Server
-	}
+	server := p.serverName(out.backend)
 	// A model no route knows is the client's string; it gets no series.
 	model := out.model
 	if !p.router.Has(model) {
@@ -1633,4 +1630,15 @@ func scaleTokens(in, out, total int64) (int64, int64) {
 	f := float64(total) / (float64(in) + float64(out))
 	si := min(int64(float64(in)*f), total)
 	return si, min(int64(float64(out)*f), total-si)
+}
+
+// serverName is how an operator knows a backend: the server it was
+// generated for (auto-<server>-<hash>), else its own name. The live
+// table and the statistics must agree, or top cannot tie a request to
+// its server.
+func (p *Proxy) serverName(backend string) string {
+	if b, ok := p.cfg.Backends[backend]; ok && b.Server != "" {
+		return b.Server
+	}
+	return backend
 }
