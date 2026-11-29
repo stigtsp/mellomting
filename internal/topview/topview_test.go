@@ -231,6 +231,10 @@ func TestRedactStableLabels(t *testing.T) {
 func TestRedactKeyNames(t *testing.T) {
 	r := NewRedactor()
 	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Agent: "lab"}}, nil)
+	r.Key("ops-2")
+	if got := r.Apply("agent-ops-2 agent-ops-2-9"); got != "a██████████ a████████████" {
+		t.Fatalf("agent of a name ending in digits: %q", got)
+	}
 	if got := r.Apply("alice refused by k1; lab/llama on lab-key; alicex stays; agent-lab-key-3 and agent-lab-key gone"); got != "a████ refused by k█; l██/llama on l██████; alicex stays; a██████████████ and a████████████ gone" {
 		t.Fatalf("Apply = %q", got)
 	}
