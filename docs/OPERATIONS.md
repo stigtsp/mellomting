@@ -509,8 +509,8 @@ attention box listing what is holding traffic back (a key refused at its
 `concurrent_requests`, a server in cooldown, vLLM queueing behind the edge,
 accounting dropping records), the busiest keys, servers and models, and the
 live requests. A refusal is counted apart from errors: it never reaches a
-backend, so the gap between *offered* and *completed* requests is traffic a
-limit turned away.
+backend. *Offered* requests are those *completed*, those that *failed*,
+client errors (4xx), and those a limit *refused*.
 
 The other views are **Keys** (in flight against `concurrent_requests`, rate
 against `requests_per_second`, token quota), **Models**, **Servers** (edge
