@@ -136,6 +136,16 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 			ui.Filtering = false
 		case term.Esc:
 			ui.Filtering, ui.Filter = false, ""
+		// The selection moves while typing, so the match can be picked
+		// without first ending the filter.
+		case term.Up:
+			ui.move(m, -1)
+		case term.Down:
+			ui.move(m, 1)
+		case term.PgUp:
+			ui.move(m, -ui.page())
+		case term.PgDn:
+			ui.move(m, ui.page())
 		}
 		return
 	}
@@ -177,6 +187,10 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 			ui.move(m, -1)
 		case r == 'j':
 			ui.move(m, 1)
+		case r == 'h':
+			ui.setView((ui.View + numViews - 1) % numViews)
+		case r == 'l':
+			ui.setView((ui.View + 1) % numViews)
 		case r == 'q':
 			ui.Quit = true
 		case r == 's':

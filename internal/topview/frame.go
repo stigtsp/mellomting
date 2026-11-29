@@ -271,7 +271,7 @@ func (f *frame) hints() {
 		items = slices.Insert(items, 5, "d keys/models/servers")
 	}
 	if f.ui.Filtering {
-		items = []string{"filter: " + f.ui.Filter + "▏", "⏎ done", "esc clear", "^C quit"}
+		items = []string{"filter: " + f.ui.Filter + "▏", "↑↓ select", "⏎ done", "esc clear", "^C quit"}
 	}
 	// Quitting and help are never dropped: help lists what was.
 	keep := 1

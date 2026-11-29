@@ -657,3 +657,26 @@ func TestDetailStaysOnFinishedRequest(t *testing.T) {
 		t.Fatalf("detail after the request finished:\n%s", out)
 	}
 }
+
+// Arrows move the selection while a filter is typed; h and l turn pages
+// as ← and → do.
+func TestNavigationKeys(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.View = Keys
+	ui.handle(term.Key{Code: term.Rune, Rune: '/'}, m)
+	before := ui.Sel[Keys]
+	ui.handle(term.Key{Code: term.Down}, m)
+	if !ui.Filtering || ui.Sel[Keys] == before {
+		t.Fatalf("down while filtering: filtering %v sel %q", ui.Filtering, ui.Sel[Keys])
+	}
+	ui.handle(term.Key{Code: term.Esc}, m)
+	ui.handle(term.Key{Code: term.Rune, Rune: 'l'}, m)
+	if ui.View != Models {
+		t.Fatalf("l went to %v", ui.View)
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: 'h'}, m)
+	if ui.View != Keys {
+		t.Fatalf("h went to %v", ui.View)
+	}
+}
