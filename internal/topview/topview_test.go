@@ -877,3 +877,22 @@ func TestLogsFromOldDaemon(t *testing.T) {
 		t.Fatalf("old daemon:\n%s", out)
 	}
 }
+
+// A value the detail wraps is redacted whole: a name cut at the wrap no
+// longer matches what the redactor learned.
+func TestLogDetailRedactsBeforeWrapping(t *testing.T) {
+	m, st := simModel(t)
+	// 116 cells of detail text, less "note" and its gap: the wrap falls
+	// four characters into the key name.
+	v := strings.Repeat("a", 105) + " coding_agents"
+	st.Logs = []logging.Entry{{Seq: uint64(m.LogsAfter()) + 1, TimeMillis: st.NowMillis, Level: "WARN", Msg: "x",
+		Attrs: []logging.Attr{{Key: "note", Value: v}}}}
+	st.LogsFirst = 1
+	m.Apply(st)
+	ui := NewUI(Options{Redact: true})
+	ui.View = Logs
+	ui.handle(term.Key{Code: term.Enter}, m)
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "_agents") || !strings.Contains(out, "c███") {
+		t.Fatalf("a wrapped key name not redacted:\n%s", out)
+	}
+}

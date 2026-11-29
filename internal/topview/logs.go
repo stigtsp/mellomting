@@ -294,7 +294,10 @@ func (f *frame) logDetail(r row, w int) []line {
 		}
 		vw := max(cw-kw-2, 12)
 		for _, a := range as {
-			v := []rune(a.Value)
+			// Redacted before it is wrapped: a name cut at the wrap no
+			// longer matches what the redactor learned. Masking keeps
+			// the rune count, so the wrap is the same either way.
+			v := []rune(f.m.show(f.ui, a.Value))
 			for first := true; first || len(v) > 0; first = false {
 				n := min(len(v), vw)
 				k := ""
