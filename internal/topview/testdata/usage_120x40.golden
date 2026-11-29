@@ -5,7 +5,7 @@
 │ in 214.1k · out 80.5k     ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤        ← concurrent_requests  ⣿⣿⣿⣿⣿⣿⣶⣄⣴⣷⣠⣴⣴⣿⣾⣿⣿⣿⣷⣧⣿⣷⣤⣠⣀⣤⣾⣿⣿⣿     │
 │ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · failed 0.6/s       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭┤Usage · keys├────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭┤Usage · keys · sort tokens 7d├───────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │ accounting history is not available                                                                                  │
 │                                                                                                                      │
@@ -37,4 +37,4 @@
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s keys/models/servers  / filter  r redact  p pause  ? help  q quit ├───╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  d keys/models/servers  / filter  r redact  ? help  q quit ├────╯

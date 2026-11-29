@@ -58,6 +58,7 @@ var sortModes = [numViews][]string{
 	Models:   {"req/s", "tokens", "failed", "name"},
 	Servers:  {"load", "req/s", "failed", "name"},
 	Requests: {"age", "phase", "key", "bytes"},
+	Usage:    {"tokens 7d", "tokens 24h", "tokens 1h", "name"},
 }
 
 func sortIndex(v View, name string) int {
@@ -70,6 +71,9 @@ func sortIndex(v View, name string) int {
 }
 
 var usageDims = [...]string{"keys", "models", "servers"}
+
+// usageHeads name the first Usage column by dimension.
+var usageHeads = [...]string{"KEY", "MODEL", "SERVER"}
 
 // UIState is what the operator has chosen: view, selection, sort,
 // filter. It holds no data; Frame draws a Model through it.
@@ -169,11 +173,12 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 		case r == 'q':
 			ui.Quit = true
 		case r == 's':
-			if ui.View == Usage {
-				ui.UsageDim = (ui.UsageDim + 1) % len(usageDims)
-			} else if n := len(sortModes[ui.View]); n > 0 {
+			if n := len(sortModes[ui.View]); n > 0 {
 				ui.Sort[ui.View] = (ui.Sort[ui.View] + 1) % n
 			}
+		case r == 'd' && ui.View == Usage:
+			ui.UsageDim = (ui.UsageDim + 1) % len(usageDims)
+			ui.Detail = false
 		case r == '/':
 			ui.Filtering, ui.Filter = true, ""
 		case r == 'r':

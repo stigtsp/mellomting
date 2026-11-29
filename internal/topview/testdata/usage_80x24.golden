@@ -3,7 +3,7 @@
 │ net    294.7 KB/s ⣀⣤⣤⣤⣤⣶⣤⣀⣀⣀⣀ ↑1 MB    refused/s       5 ⣦⣷⣤⣀⣄⣀⣤⣷⣶⣄⣆⣀⣀⣦⣴ ↑8  │
 │ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭┤Usage · keys├────────────────────────────────────────────────────────────────╮
+╭┤Usage · keys · sort tokens 7d├───────────────────────────────────────────────╮
 │                                                                              │
 │ accounting history is not available                                          │
 │                                                                              │
@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  ? help  q quit ├───────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  ? help  q quit ├───────╯

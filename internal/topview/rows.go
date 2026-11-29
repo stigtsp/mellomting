@@ -77,7 +77,7 @@ func columns(v View) []col {
 		return []col{{title: "NAME", w: 14, flex: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true},
 			{title: "REQ 24H", w: 8, right: true, drop: 3}, {title: "TOK 24H", w: 8, right: true}, {title: "REQ 7D", w: 7, right: true, drop: 2},
 			{title: "TOK 7D", w: 7, right: true}, {title: "IN 7D", w: 7, right: true, drop: 5}, {title: "OUT 7D", w: 7, right: true, drop: 5},
-			{title: "CACHED", w: 7, right: true, drop: 6}, {title: "UNKNOWN", w: 8, right: true, drop: 1}}
+			{title: "CACHED 7D", w: 9, right: true, drop: 6}, {title: "NO USAGE 7D", w: 11, right: true, drop: 1}}
 	}
 	return nil
 }
@@ -509,6 +509,7 @@ func usageRows(m *Model, which int) []row {
 			unknown = styled(num(float64(u.d7.Unknown)), warn)
 		}
 		rows = append(rows, row{id: u.name, name: u.name, kind: "usage",
+			sortv: []float64{float64(u.d7.Charged), float64(u.h24.Charged), float64(u.h1.Charged), 0},
 			cells: []cell{txt(u.name), txt(num(float64(u.h1.Requests))), txt(num(float64(u.h1.Charged))),
 				txt(num(float64(u.h24.Requests))), txt(num(float64(u.h24.Charged))), txt(num(float64(u.d7.Requests))),
 				styled(num(float64(u.d7.Charged)), term.Style{Bold: true}), txt(num(float64(u.d7.In))), txt(num(float64(u.d7.Out))),

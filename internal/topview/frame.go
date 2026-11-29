@@ -2,6 +2,7 @@ package topview
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,7 +253,7 @@ func (f *frame) hints() {
 	case Overview:
 		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "r redact", "p pause", "? help", "q quit"}
 	case Usage:
-		items[4] = "s keys/models/servers"
+		items = slices.Insert(items, 5, "d keys/models/servers")
 	}
 	if f.ui.Filtering {
 		items = []string{"filter: " + f.ui.Filter + "▏", "⏎ done", "esc clear", "^C quit"}
@@ -436,7 +437,11 @@ func (f *frame) table(top int) {
 		}
 		f.put(2, top+2, f.w-4, why, warn, false)
 	} else {
-		f.grid(1, top+1, f.w-2, avail-dh-2, columns(f.ui.View), rows, sel)
+		cols := columns(f.ui.View)
+		if f.ui.View == Usage {
+			cols[0].title = usageHeads[f.ui.UsageDim]
+		}
+		f.grid(1, top+1, f.w-2, avail-dh-2, cols, rows, sel)
 	}
 	if dh > 0 {
 		f.detail(rows[sel], 0, f.h-dh, f.w, dh)
@@ -455,7 +460,10 @@ func (f *frame) tableTitle(n int) string {
 				t += fmt.Sprintf(" · %s – %s", from.In(f.m.Loc).Format("Jan 2 15:04"), to.In(f.m.Loc).Format("Jan 2 15:04"))
 			}
 			if f.m.usage.Truncated() {
-				t += " · oldest cut"
+				t += " · older records not read"
+			}
+			if f.m.usageErr != "" {
+				t += " · " + f.m.usageErr
 			}
 		}
 	}

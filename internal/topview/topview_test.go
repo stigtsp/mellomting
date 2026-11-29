@@ -551,3 +551,28 @@ func TestHelp(t *testing.T) {
 		t.Fatalf("a key on the help page should only close it: help %v quit %v", ui.Help, ui.Quit)
 	}
 }
+
+// Usage sorts by any window and switches dimension with d, and its first
+// column names the dimension.
+func TestUsageSortAndDimension(t *testing.T) {
+	m, _ := simModel(t)
+	m.SetUsage(writeUsage(t, []string{
+		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-a","model":"m1","backend":"b","charged_tokens":10}` + "\n",
+		`{"time":"` + simStart.Add(-48*time.Hour).Format(time.RFC3339) + `","key_id":"k-b","model":"m1","backend":"b","charged_tokens":100}` + "\n",
+	}), "", nil)
+	ui := NewUI(Options{})
+	ui.View = Usage
+	first := func() string { return viewRows(m, &ui)[0].id }
+	if first() != "k-b" {
+		t.Fatalf("by 7 days: first %q", first())
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: 's'}, m) // 24h
+	ui.handle(term.Key{Code: term.Rune, Rune: 's'}, m) // 1h
+	if first() != "k-a" {
+		t.Fatalf("by the last hour: first %q", first())
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: 'd'}, m)
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "MODEL") || !strings.Contains(out, "Usage · models") {
+		t.Fatalf("d did not switch to models:\n%s", out)
+	}
+}

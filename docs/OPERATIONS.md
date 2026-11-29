@@ -512,12 +512,13 @@ backend, so the gap between *offered* and *completed* requests is traffic a
 limit turned away.
 
 The other views are **Keys** (in flight against `concurrent_requests`, rate
-against `requests_per_second`, token quota), **Models**, **Backends** (edge
+against `requests_per_second`, token quota), **Models**, **Servers** (edge
 admission beside the server's own report: vLLM and SGLang running, waiting
 and KV cache use; Ollama's loaded models), **Requests**, and **Usage** (token
 use per key, model or server over 1 hour, 24 hours and 7 days, from the
-accounting log). Enter opens a detail box for the selected item. The keys are
-listed in the bottom border.
+accounting log; `s` sorts by any of the three, `d` switches between keys,
+models and servers). Enter opens a detail box for the selected item. `?`
+lists the keys and explains the windows and terms.
 
 Server reports come from `/metrics` (vLLM; SGLang started with
 `--enable-metrics`) or `/api/ps` (Ollama). A server that publishes neither

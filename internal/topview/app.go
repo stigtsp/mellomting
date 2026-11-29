@@ -156,9 +156,12 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				draw()
 			case <-usageTick.C:
 				if m.usage != nil && !ui.Paused {
+					// A failed read is tried again next tick: a rotation
+					// caught half-way should not end Usage for the session.
 					if err := m.usage.Refresh(time.Now()); err != nil {
-						m.usageErr = "cannot read the accounting log: " + describeFile(err)
-						m.usage = nil
+						m.usageErr = "cannot read the accounting log: " + describeFile(err) + "; retrying"
+					} else {
+						m.usageErr = ""
 					}
 					draw()
 				}
