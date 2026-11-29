@@ -409,7 +409,8 @@ Every completed request writes one `request` line, which is the access log:
 `unix` for a Unix-socket client. `user_agent` is client-controlled: it is
 truncated and stripped of control characters, but not otherwise trusted.
 `usage_status` says whether the backend reported the token counts or they are
-unknown. `queue_ms` is the time spent waiting for a backend admission slot,
+unknown; `none` is a request with no usage due (refused, failed, or a stored
+response read or cancelled). `queue_ms` is the time spent waiting for a backend admission slot,
 summed over attempts; the rest of `duration_ms` is the backend's. To read only
 the access log:
 

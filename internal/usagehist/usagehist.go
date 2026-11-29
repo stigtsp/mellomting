@@ -249,7 +249,10 @@ type record struct {
 	Out     int64     `json:"output_tokens"`
 	Cached  int64     `json:"cached_tokens"`
 	Charged int64     `json:"charged_tokens"`
-	Status  string    `json:"usage_status"`
+	// HTTPStatus is the reply's status; UsageStatus whether the
+	// backend reported usage.
+	HTTPStatus  int    `json:"status"`
+	UsageStatus string `json:"usage_status"`
 }
 
 // fold adds one record. It reports the record's time, also for one
@@ -263,7 +266,10 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		return rec.Time, true
 	}
 	row := Row{Requests: 1, In: max(rec.In, 0), Out: max(rec.Out, 0), Cached: max(rec.Cached, 0), Charged: max(rec.Charged, 0)}
-	if rec.Status == "unknown" {
+	// Unknown is a backend's success without a usage report. Logs from
+	// before usage_status "none" also mark refusals and failures
+	// unknown; their status tells them apart.
+	if rec.UsageStatus == "unknown" && rec.HTTPStatus >= 200 && rec.HTTPStatus < 300 {
 		row.Unknown = 1
 	}
 	hour := rec.Time.Unix() / 3600

@@ -284,7 +284,9 @@ type result struct {
 
 // dispatch runs the full pipeline for one allow-listed operation.
 func (p *Proxy) dispatch(q *Req, o operation) {
-	out := result{status: 500, class: "internal_error", bytesIn: -1, usageStatus: accounting.UsageUnknown}
+	// Only a backend's success sets the usage status; every other exit
+	// had none due.
+	out := result{status: 500, class: "internal_error", bytesIn: -1, usageStatus: accounting.UsageNone}
 	start := time.Now()
 	// The live view of this request, for `mellomting top`. Every exit
 	// path runs the deferred End, so the registry holds exactly the

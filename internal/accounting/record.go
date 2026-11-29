@@ -24,6 +24,12 @@ const (
 	// UsageUnknown means no usage was obtained (e.g. a stream ended
 	// before usage was emitted); never invent exact counts (PLAN §38).
 	UsageUnknown UsageStatus = "unknown"
+	// UsageNone means no usage was due: the request was refused or
+	// failed before a backend answered it successfully, or the
+	// operation (a stored response's retrieval or cancellation)
+	// carries none. Keeping it apart from unknown is what lets a
+	// reader count the requests whose usage a backend withheld.
+	UsageNone UsageStatus = "none"
 )
 
 // Record is one JSONL accounting line (PLAN §41). Field names follow the

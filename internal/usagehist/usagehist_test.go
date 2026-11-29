@@ -229,6 +229,26 @@ func TestLongLineSkipKeepsBudget(t *testing.T) {
 	}
 }
 
+// Unknown counts only a backend's success without usage: not a refusal,
+// a failure, or a request with none due, whatever an older log called
+// them.
+func TestUnknownOnlyForSuccessWithoutUsage(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	rec := func(status int, usage string) string {
+		return fmt.Sprintf(`{"time":%q,"key_id":"k1","model":"m","backend":"b","status":%d,"usage_status":%q,"charged_tokens":0}`+"\n",
+			now.Format(time.RFC3339Nano), status, usage)
+	}
+	write(t, p, rec(200, "unknown"), rec(400, "unknown"), rec(429, "unknown"), rec(502, "unknown"),
+		rec(200, "none"), rec(503, "none"), rec(200, "exact"))
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := total(h.Totals(ByKey, time.Hour, now), "k1"); r.Requests != 7 || r.Unknown != 1 {
+		t.Fatalf("row %+v, want 7 requests and 1 unknown", r)
+	}
+}
+
 // A window of N hours is the current clock hour and the N-1 before it,
 // at every point in the hour: never the hour before as well.
 func TestWindowsAreWholeClockHours(t *testing.T) {

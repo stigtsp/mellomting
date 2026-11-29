@@ -135,7 +135,7 @@ func TestResponsesReadsDoNotRepeatUsage(t *testing.T) {
 		t.Fatalf("got %d request log lines, want 4:\n%s", len(logged), logBuf.String())
 	}
 	for i, m := range logged {
-		wantTotal, wantStatus := float64(0), "unknown"
+		wantTotal, wantStatus := float64(0), "none"
 		if i == 0 {
 			wantTotal, wantStatus = 10, "exact"
 		}
@@ -650,7 +650,7 @@ func TestRejectedRequestRecordedInAccounting(t *testing.T) {
 		t.Fatalf("records = %d, want 1 (the rejected request)", len(recs))
 	}
 	if recs[0].Status != 400 || recs[0].ChargedTokens != 0 ||
-		recs[0].UsageStatus != accounting.UsageUnknown || recs[0].KeyID != "K1" {
+		recs[0].UsageStatus != accounting.UsageNone || recs[0].KeyID != "K1" {
 		t.Fatalf("record = %+v", recs[0])
 	}
 }
