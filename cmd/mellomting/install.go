@@ -43,10 +43,10 @@ func installCmd(args []string) int {
 	flags := commandFlags("install", "Install this binary. With --systemd, also prepare the service and configuration.\n"+
 		"With --launchd, also install a LaunchAgent that runs serve --config PATH at login.\n"+
 		"Existing configuration and auth files are preserved; the service is not started.")
-	prefix := flags.String("prefix", defaultInstallPrefix, "install the binary in `DIR`/bin (with --launchd, default ~/.local)")
+	prefix := flags.String("prefix", "", "install the binary in `DIR`/bin (default "+defaultInstallPrefix+" as root, otherwise ~/.local)")
 	systemdInstall := flags.Bool("systemd", false, "install as a systemd service (Linux, root)")
 	launchdInstall := flags.Bool("launchd", false, "install as a LaunchAgent of the current user (macOS, not root)")
-	configPath := flags.String("config", "", "with --launchd: the configuration `PATH` the agent serves")
+	configPath := flags.String("config", "", "with --launchd: the configuration `PATH` to serve (default: the one other commands find)")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return flagExitCode(err)
 	}
@@ -60,19 +60,27 @@ func installCmd(args []string) int {
 	case *launchdInstall && *systemdInstall:
 		fmt.Fprintln(os.Stderr, "mellomting: install: --launchd and --systemd exclude each other")
 		return 2
-	case *launchdInstall && *configPath == "":
-		fmt.Fprintln(os.Stderr, "mellomting: install: --launchd needs --config")
-		return 2
 	case !*launchdInstall && set["config"]:
 		fmt.Fprintln(os.Stderr, "mellomting: install: --config needs --launchd")
 		return 2
 	}
-	if *launchdInstall {
-		return installLaunchd(*prefix, set["prefix"], *configPath)
+	if !set["prefix"] {
+		p, err := defaultPrefix(os.Geteuid(), os.Getenv("HOME"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: install: %v\n", err)
+			return 1
+		}
+		*prefix = p
 	}
-	if *prefix == "" {
-		fmt.Fprintln(os.Stderr, "mellomting: install: --prefix must not be empty")
+	// Checked before anything is copied: a shell leaves ~ unexpanded in
+	// --prefix=~/.local, and a relative prefix would put the binary in
+	// the working directory.
+	if !filepath.IsAbs(*prefix) {
+		fmt.Fprintf(os.Stderr, "mellomting: install: --prefix %q must be an absolute path\n", *prefix)
 		return 2
+	}
+	if *launchdInstall {
+		return installLaunchd(*prefix, *configPath)
 	}
 	src, err := currentExecutable()
 	if err != nil {
@@ -110,7 +118,7 @@ func installCmd(args []string) int {
 // installLaunchd runs `install --launchd`: the binary under the user's
 // prefix and a LaunchAgent serving configPath. Everything that can be
 // checked is checked before anything is written.
-func installLaunchd(prefix string, prefixSet bool, configPath string) int {
+func installLaunchd(prefix, configPath string) int {
 	if err := checkLaunchdHost(runtime.GOOS, os.Geteuid()); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
@@ -120,17 +128,14 @@ func installLaunchd(prefix string, prefixSet bool, configPath string) int {
 		fmt.Fprintln(os.Stderr, "mellomting: install --launchd: HOME is not set to an absolute path")
 		return 1
 	}
-	if !prefixSet {
-		prefix = filepath.Join(home, ".local")
+	resolved, _, err := ResolveConfigPath(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
+		return 1
 	}
-	// Render refuses a relative binary path, but only after the copy;
-	// a shell that left ~ unexpanded in --prefix=~/.local would leave a
-	// stray binary in the working directory.
-	if !filepath.IsAbs(prefix) {
-		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: --prefix %q must be an absolute path\n", prefix)
-		return 2
-	}
-	abs, err := filepath.Abs(configPath)
+	// The plist names the file explicitly, so what the agent loads never
+	// depends on launchd's environment.
+	abs, err := filepath.Abs(resolved)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: --config: %v\n", err)
 		return 2
@@ -167,6 +172,29 @@ func installLaunchd(prefix string, prefixSet bool, configPath string) int {
 	}
 	fmt.Fprint(os.Stdout, launchdNextSteps(plist, agent.LogPath))
 	return 0
+}
+
+// defaultPrefix is where install puts the binary without --prefix: the
+// system prefix for root, ~/.local for anyone else, who could not write
+// the former and whose daemon runs as them.
+func defaultPrefix(euid int, home string) (string, error) {
+	if euid == 0 {
+		return defaultInstallPrefix, nil
+	}
+	if !filepath.IsAbs(home) {
+		return "", errors.New("HOME is not set to an absolute path; pass --prefix")
+	}
+	return filepath.Join(home, ".local"), nil
+}
+
+// onPath reports whether dir is one of the directories in path.
+func onPath(dir, path string) bool {
+	for _, d := range filepath.SplitList(path) {
+		if d != "" && filepath.Clean(d) == filepath.Clean(dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkStartupFiles reads the secrets serve reads before it does
@@ -234,11 +262,14 @@ func performInstall(src, prefix string) (dest string, code int) {
 		}
 		fmt.Fprintf(os.Stderr, "mellomting: install: %v\n", err)
 		if errors.Is(err, fs.ErrPermission) {
-			fmt.Fprintln(os.Stderr, "mellomting: permission denied; use sudo or choose another --prefix")
+			fmt.Fprintln(os.Stderr, "mellomting: permission denied; leave out --prefix to install in ~/.local, or use sudo")
 		}
 		return dest, 1
 	}
 	fmt.Fprintf(os.Stdout, "installed %s at %s\n", version.Version, dest)
+	if bin := filepath.Dir(dest); !onPath(bin, os.Getenv("PATH")) {
+		fmt.Fprintf(os.Stdout, "note: %s is not on your PATH; add it, or run %s by its full path\n", bin, dest)
+	}
 	return dest, 0
 }
 

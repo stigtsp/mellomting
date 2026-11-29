@@ -158,19 +158,29 @@ agents per model for restarts without a gap.
 ### Agent on macOS, without root
 
 A Mac that serves models to an edge needs no root and no service account:
-the agent runs as the logged-in user. With the `darwin-arm64` release
-binary:
+the agent runs as the logged-in user. Download `mellomting-darwin-arm64`
+and `SHA256SUMS` from the release, then:
 
 ```sh
-./mellomting-darwin-arm64 install --prefix ~/.local
-echo "$AGENT_KEY" | mellomting init --user --edge https://edge.example.org \
+shasum -a 256 -c --ignore-missing SHA256SUMS
+chmod +x mellomting-darwin-arm64
+./mellomting-darwin-arm64 install
+echo "$AGENT_KEY" | mellomting init --edge https://edge.example.org \
   --server http://127.0.0.1:11434
-mellomting install --launchd --config ~/.config/mellomting/config.yaml
+mellomting install --launchd
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mellomting.plist
 ```
 
-`--user` writes to the per-user directory, as for a proxy (see
-[Without root](#without-root)); an agent has no admin socket.
+A browser marks what it downloads as quarantined, and Gatekeeper refuses to
+run the binary; clear it with `xattr -d com.apple.quarantine
+mellomting-darwin-arm64` first (`curl` sets no such mark). The copy
+`install` makes in `~/.local/bin` carries none. If that directory is not on
+your `PATH`, `install` says so: add it, or use the full path.
+
+`init` writes the configuration and `agent.key` to `~/.config/mellomting`,
+as for a proxy (see [Without root](#without-root)); an agent has no admin
+socket. The log shows `agent attached` with the models the edge took, and
+`mellomting agent check` tests the key and servers without the daemon.
 
 `--server` defaults to vLLM's port. Local servers on a Mac usually listen
 elsewhere: Ollama on 11434, LM Studio on 1234, `llama-server` and
@@ -187,6 +197,13 @@ restart it:
 launchctl kickstart -k gui/$(id -u)/mellomting
 ```
 
+To upgrade, install the new binary over the old one and restart the job:
+
+```sh
+./mellomting-darwin-arm64 install
+launchctl kickstart -k gui/$(id -u)/mellomting
+```
+
 launchd reads the plist only when the job is loaded, so after rerunning
 `install --launchd` (a new binary path or grace period), reload it:
 
@@ -195,8 +212,10 @@ launchctl bootout gui/$(id -u)/mellomting
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mellomting.plist
 ```
 
-To remove it, run `launchctl bootout gui/$(id -u)/mellomting` and delete
-the plist. The log, `~/Library/Logs/mellomting/mellomting.log`, is not
+To remove the agent, run `launchctl bootout gui/$(id -u)/mellomting`, then
+delete `~/Library/LaunchAgents/mellomting.plist`, `~/.local/bin/mellomting`,
+`~/.config/mellomting` (which holds `agent.key`),
+`~/.local/state/mellomting` and `~/Library/Logs/mellomting`. The log is not
 rotated.
 
 The agent runs only while you are logged in and the Mac is awake. During
@@ -255,8 +274,9 @@ To install just the binary from a local build:
 sudo bin/mellomting install
 ```
 
-This installs `/usr/local/bin/mellomting`. Use `--prefix "$HOME/.local"` for a
-user-local installation; ensure its `bin` directory is on your `PATH`.
+This installs `/usr/local/bin/mellomting`. Run without `sudo`, it installs
+`~/.local/bin/mellomting` instead, and says so if that directory is not on
+your `PATH`.
 Binary installation creates no configuration or auth files. It uses atomic
 replacement, sets mode `0755`, and refuses symlink destinations.
 
@@ -278,33 +298,43 @@ configuration, a missing default auth file is created only when the
 configuration explicitly names that exact default path. Custom auth paths
 remain operator-managed.
 
-On macOS, `bin/mellomting install --launchd --config PATH` installs the
-binary in `~/.local/bin` and a LaunchAgent for the current user instead;
-see [Agent on macOS, without root](#agent-on-macos-without-root).
+On macOS, `bin/mellomting install --launchd` installs the binary in
+`~/.local/bin` and a LaunchAgent for the current user instead; see
+[Agent on macOS, without root](#agent-on-macos-without-root).
 
 ### Without root
 
-A proxy for your own use, on Linux or macOS, can run as you. `init --user`
-writes the configuration, users file and pepper to
-`$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`) and names an
-admin socket in `$XDG_STATE_HOME/mellomting` (default
-`~/.local/state/mellomting`), creating both at 0700:
+A proxy for your own use, on Linux or macOS, can run as you. Run as anyone
+but root, `install` puts the binary in `~/.local/bin`, and `init` writes the
+configuration, users file and pepper to `$XDG_CONFIG_HOME/mellomting`
+(default `~/.config/mellomting`) and names an admin socket in
+`$XDG_STATE_HOME/mellomting` (default `~/.local/state/mellomting`),
+creating both at 0700:
 
 ```sh
-mellomting install --prefix ~/.local
-mellomting init --user --server http://127.0.0.1:11434
-mellomting key create me --config ~/.config/mellomting/config.yaml
-mellomting serve --config ~/.config/mellomting/config.yaml
+bin/mellomting install
+mellomting init --server http://127.0.0.1:11434
+mellomting key create me
+mellomting serve
 ```
 
-The directories are resolved once, by `init`, and recorded as absolute
-paths; every other command takes `--config`, as `serve` does under a service
-manager, so what the daemon loads never depends on its environment. Without
-`--user` or `--config`, `init` run as a user refuses rather than failing at
-`/etc`. If you enable accounting, set `accounting.path` under the state
-directory too: its default under `/var/log` needs root. On macOS, `install --launchd` runs the
-proxy at login just as it runs an agent; see
-[Agent on macOS, without root](#agent-on-macos-without-root).
+Without `--config`, every command picks the configuration the same way.
+Root reads only `/etc/mellomting/config.yaml` and never looks at `HOME`.
+Anyone else gets whichever of that and their own exists; with both, a
+command refuses and names them, rather than guess which key store you
+meant, and `init` will not create the second. On a host with a system
+install, use `sudo` for it or `--config` for a separate one. A per-user
+configuration that is a symlink, or that someone else owns or can write,
+is refused. `serve` logs the path it loaded; the systemd unit and the
+LaunchAgent always pass `--config`, so what a managed daemon loads never
+depends on its environment.
+
+If you enable accounting, set `accounting.path` under the state directory
+too: its default under `/var/log` needs root. On macOS, `install
+--launchd` runs the proxy at login just as it runs an agent; see
+[Agent on macOS, without root](#agent-on-macos-without-root). On Linux,
+nothing starts a per-user daemon at login: `install --systemd` sets up only
+the system service.
 
 ### Debian package
 
@@ -468,8 +498,9 @@ the file does not redirect the running writer to a replacement.
 
 `mellomting top` shows what the daemon is doing and what is holding it back,
 through the admin socket: `/run/mellomting/admin.sock` by default, which the
-systemd unit's runtime directory holds, or the path `init --user` wrote.
-Run `mellomting top` with the daemon's `--config`. To try the view without a
+systemd unit's runtime directory holds, or the one `init` named in a
+per-user configuration. `top` finds the configuration as other commands do
+(see [Without root](#without-root)). To try the view without a
 daemon, run `mellomting top --simulate`.
 
 It opens on **Overview**: throughput graphs for the last five minutes, an

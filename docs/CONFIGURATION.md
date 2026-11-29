@@ -4,8 +4,9 @@ Start with `mellomting init --server http://127.0.0.1:8000 --config ./config.yam
 It discovers models once; changes at the inference server do not automatically
 change the proxy's public models. Edit the generated file to update them.
 Use `--dry-run` to print the configuration without creating files. Creating
-files with `init` requires Linux or macOS. Without `--config`, `init` writes
-`/etc/mellomting`; `--user` writes `~/.config/mellomting` instead
+files with `init` requires Linux or macOS. Without `--config`, `init` run as
+root writes `/etc/mellomting`, and run as anyone else writes
+`~/.config/mellomting`; other commands find either without `--config`
 ([Operations](OPERATIONS.md#without-root)).
 
 Examples here assume an installed binary. For a local build, use
@@ -280,10 +281,9 @@ may set only `logging`, `shutdown`, and the sandbox modes under `security`;
 any other section is refused. `shutdown.grace_period` is the longest a
 restart waits for in-flight streams.
 
-With `--user`, `init --edge` writes these files under
+Run as anyone but root, `init --edge` writes these files under
 `$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`) instead of
-`/etc/mellomting`, as `init --user` does; see
-[Operations](OPERATIONS.md#without-root).
+`/etc/mellomting`; see [Operations](OPERATIONS.md#without-root).
 
 ## Security and defaults
 

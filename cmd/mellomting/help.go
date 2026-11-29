@@ -17,7 +17,7 @@ func plural(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-const configFlagHelp = "configuration `PATH` (default /etc/mellomting/config.yaml)"
+const configFlagHelp = "configuration `PATH` (default: /etc/mellomting/config.yaml as root;\notherwise that or ~/.config/mellomting/config.yaml, whichever exists)"
 
 // commandFlags keeps command help consistent with the documented long flags.
 func commandFlags(name, summary string) *flag.FlagSet {

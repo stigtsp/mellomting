@@ -29,7 +29,6 @@ const (
 type initAttach struct {
 	configPath     string
 	user           bool // init --user: configPath is per-user, its directory created by init
-	needsRoot      bool // configPath is /etc by default and the caller is not root
 	edge           string
 	servers        []string
 	caFile         string
@@ -61,9 +60,6 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 		config.IsNonLoopbackHost(u.Hostname()) && !a.insecureEdge {
 		fmt.Fprintln(os.Stderr, "mellomting: init: --edge must be https unless it is a loopback address (the agent key would travel unencrypted); use --insecure-edge to override")
 		return 2
-	}
-	if a.needsRoot {
-		return refuseNeedsRoot()
 	}
 	if err := a.sandbox.preflight(a.sandboxMode, sandboxSet, initSandboxCheck); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
@@ -134,6 +130,24 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		return 0
 	}
 
+	// Before the key is read and shown to the edge, so a rerun over an
+	// existing agent fails without contacting it. commitFiles checks
+	// again; an unedited scaffold is replaced.
+	var existing []string
+	for _, p := range []string{abs, att.KeyFile, att.CAFile, att.BackendKeyFile} {
+		if p == "" || !present(p) {
+			continue
+		}
+		if data, err := os.ReadFile(p); p == abs && err == nil && systemd.IsScaffold(data) {
+			continue
+		}
+		existing = append(existing, p)
+	}
+	if len(existing) > 0 {
+		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", overwriteError(existing))
+		return 1
+	}
+
 	key, err := readKeyArg(stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: agent key: %v\n", err)
@@ -181,7 +195,7 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		return 1
 	}
 	restore(true)
-	fmt.Fprint(os.Stdout, attachNextSteps(abs, a.unitInstalled, os.Geteuid() == 0, runtime.GOOS))
+	fmt.Fprint(os.Stdout, attachNextSteps(abs, a.unitInstalled, a.user, os.Geteuid() == 0, runtime.GOOS))
 	return 0
 }
 
@@ -189,18 +203,20 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 // the systemd unit where root installed one, otherwise the serve command,
 // and on macOS the LaunchAgent that runs it at login, which install
 // --launchd only sets up for a user, never for root. The unit serves the
-// default path only, so another path is told to run serve.
-func attachNextSteps(configPath string, unitInstalled, root bool, goos string) string {
+// default path only, so another path is told to run serve. --config is
+// left out where commands find the file without it: the system path, or
+// the per-user one init chose (user).
+func attachNextSteps(configPath string, unitInstalled, user, root bool, goos string) string {
 	if unitInstalled && configPath == config.DefaultConfigPath {
 		return fmt.Sprintf("initialized %s\nnext:\n  sudo systemctl enable --now %s\n", configPath, systemd.UnitName)
 	}
 	configFlag := " --config " + configPath
-	if configPath == config.DefaultConfigPath {
+	if user || configPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
 	s := fmt.Sprintf("initialized %s\nnext:\n  mellomting serve%s\n", configPath, configFlag)
 	if !root && goos == "darwin" {
-		s += fmt.Sprintf("or, to run it at login:\n  mellomting install --launchd --config %s\n", configPath)
+		s += fmt.Sprintf("or, to run it at login:\n  mellomting install --launchd%s\n", configFlag)
 	}
 	return s
 }

@@ -81,7 +81,12 @@ func topCmd(args []string) int {
 			opt.BackendServer = sim.BackendServer
 		}
 	} else {
-		cfg, err := config.Load(ResolveConfigPath(configPath))
+		resolved, _, err := ResolveConfigPath(configPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
+			return 1
+		}
+		cfg, err := config.Load(resolved)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 			return 1

@@ -42,7 +42,12 @@ func agentCheckCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: agent check: unexpected arguments %q\n", fs.Args())
 		return 2
 	}
-	cfg, err := config.Load(ResolveConfigPath(configPath))
+	resolved, _, err := ResolveConfigPath(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: agent check: %v\n", err)
+		return 1
+	}
+	cfg, err := config.Load(resolved)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: agent check: invalid configuration: %v\n", err)
 		return 1

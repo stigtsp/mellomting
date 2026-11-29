@@ -345,8 +345,9 @@ mellomting sandbox check
 mellomting version
 ```
 
-`mellomting install [--systemd]` is the sole installation command shape; a
-top-level `--install` alias MUST NOT exist. `mellomting init` is the
+`mellomting install [--systemd | --launchd]` is the sole installation command
+shape; a top-level `--install` alias MUST NOT exist. Without `--prefix`, root
+installs under `/usr/local` and anyone else under `~/.local`. `mellomting init` is the
 initialization shortcut for a local deployment and requires at least one
 `--server`. Every command MUST support focused `--help`.
 
@@ -3090,8 +3091,19 @@ authoritative.
 
 Every config-dependent CLI command MUST use one resolver:
 
-1. an explicit `--config PATH`, when supplied;
-2. `/etc/mellomting/config.yaml` otherwise.
+1. an explicit `--config PATH`, when supplied, never falling back;
+2. for root, `/etc/mellomting/config.yaml`; root MUST NOT consult `HOME` or
+   `XDG_*`, which under `sudo` may be the invoking user's;
+3. for anyone else, whichever of `/etc/mellomting/config.yaml` and
+   `$XDG_CONFIG_HOME/mellomting/config.yaml` exists. With both, the command
+   MUST refuse and name them; with neither, it MUST say so. A per-user
+   configuration or its directory that is a symlink, is owned by someone
+   else, or is group- or world-writable MUST be refused.
+
+Only "does not exist" counts as absent: an unreadable system configuration is
+never a reason to use another. A service manager MUST pass `--config` (the
+systemd unit, the LaunchAgent), so what a managed daemon loads never depends
+on its environment; `serve` logs the path it loaded and where it came from.
 
 The working directory MUST NOT be consulted. These commands are routinely run
 as root, and an implicit `./config.yaml` would let anyone who can write to a
@@ -3103,9 +3115,10 @@ local file is used by naming it: `--config ./config.yaml`.
 files a privileged `key` command reads and rewrites never depend on the
 working directory.
 
-`mellomting init` differs because it creates a file: its default destination
-is an absolute path formed from the current working directory and
-`config.yaml`, and it never falls back to `/etc`.
+`mellomting init` differs because it creates a file. Without `--config`, root
+writes `/etc/mellomting` (on macOS, where nothing runs a root-owned
+configuration, it refuses) and anyone else writes the per-user directory.
+It refuses where that would leave both configurations.
 
 The generated config MUST contain absolute users-file and pepper-file paths.
 There is no root-level global flag: `mellomting --config X serve` is invalid.

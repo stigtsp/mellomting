@@ -255,9 +255,11 @@ dynamic routing table, and detaches on disconnect, keepalive failure or
 key change. The other end is `serve` with an `attach` section (written
 by `init --edge`) and nothing else to serve: it relays the edge's
 allow-listed routes to its local servers and recovers from backend,
-edge and network failures by itself. Neither side needs root: `init
---user` writes to the XDG config and state directories, and on macOS `install
---launchd` (`internal/launchd`) runs `serve` as a LaunchAgent. Attached backends are marked
+edge and network failures by itself. Neither side needs root: run as a
+user, `init` writes to the XDG config and state directories, every command
+finds that configuration without `--config` (PLAN §77a.1), and on macOS
+`install --launchd` (`internal/launchd`) runs `serve` as a LaunchAgent.
+Attached backends are marked
 untrusted: the proxy bounds their usage claims and response headers. `mellomting
 top` lists attachments from the admin socket.
 

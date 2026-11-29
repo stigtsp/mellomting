@@ -369,7 +369,6 @@ func TestSystemdNextSteps(t *testing.T) {
 
 func TestInstallLaunchdUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
-		{"--launchd"}, // no --config
 		{"--launchd", "--systemd", "--config", "/c"}, // both service managers
 		{"--config", "/c"},                           // --config without --launchd
 	} {

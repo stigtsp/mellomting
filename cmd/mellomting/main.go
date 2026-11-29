@@ -102,7 +102,11 @@ func configCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: config %s: unexpected arguments %q\n", sub, fs.Args())
 		return 2
 	}
-	resolved := ResolveConfigPath(configPath)
+	resolved, _, err := ResolveConfigPath(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: config %s failed: %v\n", sub, err)
+		return 1
+	}
 
 	if sub == "check" {
 		if _, err := config.Load(resolved); err != nil {
@@ -148,15 +152,19 @@ func sandboxCmd(args []string) int {
 		return 2
 	}
 
-	resolved := ResolveConfigPath(configPath)
+	resolved, _, resolveErr := ResolveConfigPath(configPath)
 
 	// Report the backend for this platform, and the mode that governs
 	// it, so the answer is about the sandbox this host would actually
-	// enforce rather than the one another host would. An unreadable
-	// system default is a capability-only report (no mode); an explicit
-	// --config that cannot be loaded is an error.
+	// enforce rather than the one another host would. No configuration,
+	// or an unreadable one found by default, is a capability-only report
+	// (no mode); an explicit --config that cannot be loaded is an error.
 	mode, minABI := "", landlock.DefaultMinimumABI
-	cfg, loadErr := config.Load(resolved)
+	loadErr := resolveErr
+	var cfg *config.Config
+	if loadErr == nil {
+		cfg, loadErr = config.Load(resolved)
+	}
 	if loadErr != nil {
 		if configPath != "" {
 			fmt.Fprintf(os.Stderr, "mellomting: sandbox check failed: %v\n", loadErr)
@@ -407,8 +415,12 @@ func parseExpiry(s string) (time.Time, error) {
 
 // keyState loads configuration and resolves the users-file and pepper paths.
 func keyState(c *keyFlags) (cfg *config.Config, usersPath, pepperPath string, exit int) {
-	resolved := ResolveConfigPath(c.configPath)
-	cfg, err := config.Load(resolved)
+	resolved, _, err := ResolveConfigPath(c.configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: key: %v\n", err)
+		return nil, "", "", 1
+	}
+	cfg, err = config.Load(resolved)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: key: load config: %v\n", err)
 		return nil, "", "", 1
@@ -723,7 +735,7 @@ func usage(w io.Writer) {
   top        Watch traffic, limits and backends (--simulate to try it)
   config     Check or inspect configuration
   sandbox    Check sandbox support
-  install    Install the binary or systemd service
+  install    Install the binary, or a systemd or launchd service
   version    Show version
   help       Show this help
 

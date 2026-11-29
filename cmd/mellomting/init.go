@@ -114,15 +114,17 @@ func initCmd(args []string) int {
 		"proxy instead; the agent key is read from standard input and checked\n"+
 		"with the proxy first:\n\n"+
 		"  echo \"$AGENT_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
-		"With --user, init writes to $XDG_CONFIG_HOME/mellomting (default\n"+
-		"~/.config/mellomting) for a daemon run as yourself, without sudo.\n\n"+
+		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
+		"$XDG_CONFIG_HOME/mellomting (default ~/.config/mellomting), for a daemon\n"+
+		"run as yourself; on macOS that is the only choice. Other commands find\n"+
+		"either without --config.\n\n"+
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
 	var dryRun, insecureEdge, user bool
 	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
-	fs.StringVar(&configPath, "config", "", "destination `PATH` (default "+config.DefaultConfigPath+")")
-	fs.BoolVar(&user, "user", false, "write to the per-user directories, for a daemon run as yourself")
+	fs.StringVar(&configPath, "config", "", "destination `PATH` (default: "+config.DefaultConfigPath+" as root, otherwise ~/.config/mellomting/config.yaml)")
+	fs.BoolVar(&user, "user", false, "insist on the per-user directories, the default when not root")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
@@ -140,36 +142,35 @@ func initCmd(args []string) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	sandboxSet := set["sandbox"]
+	target, err := initTarget(user, set["config"], os.Geteuid(), runtime.GOOS, present(systemConfigPath))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
+		return 2
+	}
 	var adminSocket string
-	switch {
-	case user && set["config"]:
-		fmt.Fprintln(os.Stderr, "mellomting: init: --user and --config exclude each other")
-		return 2
-	case user && os.Geteuid() == 0:
-		// Under sudo, HOME may still be the invoking user's: root-owned
-		// files would land in their home.
-		fmt.Fprintln(os.Stderr, "mellomting: init: --user writes your own configuration; run it without sudo")
-		return 2
-	case user:
-		var err error
+	switch target {
+	case originSystem:
+		configPath = config.DefaultConfigPath
+	case originUser:
+		user = true
 		if configPath, adminSocket, err = userInitPaths(os.Getenv); err != nil {
-			fmt.Fprintf(os.Stderr, "mellomting: init: --user: %v\n", err)
+			fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 			return 2
 		}
+		// Only a proxy has an admin socket.
+		if edge == "" {
+			if err := checkSocketPath(adminSocket); err != nil {
+				fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
+				return 2
+			}
+		}
 	}
-	// Checked once the arguments are, but before discovery or the edge,
-	// rather than left to the commit to refuse.
-	needsRoot := configPath == "" && os.Geteuid() != 0 && !dryRun
 	// A unit runs as the service account, which only root sets up;
-	// anyone else (--user included, which root may not use) runs the
-	// daemon themselves.
+	// anyone else runs the daemon themselves.
 	unitInstalled := os.Geteuid() == 0 && systemdUnitInstalled()
 	if edge != "" {
-		if configPath == "" {
-			configPath = config.DefaultConfigPath
-		}
 		return initAttachCmd(initAttach{
-			configPath: configPath, user: user, needsRoot: needsRoot, edge: edge, servers: servers,
+			configPath: configPath, user: user, edge: edge, servers: servers,
 			caFile: caFile, backendKeyFile: backendKeyFile, insecureEdge: insecureEdge,
 			sandbox: initSandboxFor(runtime.GOOS), sandboxMode: sandboxMode,
 			dryRun: dryRun, unitInstalled: unitInstalled,
@@ -187,9 +188,6 @@ func initCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 2
 	}
-	if needsRoot {
-		return refuseNeedsRoot()
-	}
 	parsed.UnitInstalled = unitInstalled
 	parsed.User = user
 	parsed.AdminSocket = adminSocket
@@ -204,11 +202,35 @@ func initCmd(args []string) int {
 	return runInit(parsed)
 }
 
-// refuseNeedsRoot explains why init will not write /etc/mellomting for a
-// user who is not root.
-func refuseNeedsRoot() int {
-	fmt.Fprintf(os.Stderr, "mellomting: init: writing %s needs root; use sudo, or --user to run the daemon as yourself\n", filepath.Dir(config.DefaultConfigPath))
-	return 2
+// overwriteError is init's refusal to replace files that exist.
+func overwriteError(existing []string) error {
+	return fmt.Errorf("refusing to overwrite existing %s; remove them to start over, or write elsewhere with --config", strings.Join(existing, ", "))
+}
+
+// initTarget decides where init writes: originFlag for an explicit
+// --config, originSystem for /etc/mellomting, originUser for the per-user
+// directories. Root writes the system configuration and never reads HOME,
+// which under sudo may be the invoking user's; anyone else writes their
+// own. Either refuses where the result would be a second configuration
+// beside one that exists, which every later command would then refuse.
+func initTarget(user, configSet bool, euid int, goos string, systemExists bool) (string, error) {
+	sysDir := filepath.Dir(config.DefaultConfigPath)
+	switch {
+	case user && configSet:
+		return "", errors.New("--user and --config exclude each other")
+	case configSet:
+		return originFlag, nil
+	case euid == 0 && user:
+		return "", errors.New("--user writes your own configuration; run it without sudo")
+	case euid == 0 && goos == "darwin":
+		return "", errors.New("on macOS mellomting runs as you: run init without sudo, or pass --config")
+	case euid == 0:
+		return originSystem, nil
+	case systemExists:
+		return "", fmt.Errorf("this host has a system configuration in %s; use sudo to change it, or --config PATH for a separate one", sysDir)
+	default:
+		return originUser, nil
+	}
 }
 
 // runInit performs discovery, aggregation, rendering, and commit (B9). It is
@@ -321,10 +343,10 @@ func printInitSummary(w io.Writer, aggregate discovery.Result) error {
 // `serve`.
 func printInitCompletion(w io.Writer, args initArguments) error {
 	configFlag := " --config " + args.ConfigPath
-	if args.ConfigPath == config.DefaultConfigPath {
+	if args.User || args.ConfigPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
-	if args.UnitInstalled && configFlag == "" {
+	if args.UnitInstalled && args.ConfigPath == config.DefaultConfigPath {
 		_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  sudo mellomting key create local%s\n  sudo systemctl enable --now %s\n",
 			args.ConfigPath, configFlag, systemd.UnitName)
 		return err
@@ -828,7 +850,7 @@ func commitFiles(files []commitFile, ops commitOps) error {
 		}
 	}
 	if len(existing) > 0 {
-		return fmt.Errorf("refusing to overwrite existing %s; choose another --config directory", strings.Join(existing, ", "))
+		return overwriteError(existing)
 	}
 
 	// Group and mode follow the destination directory by the rule

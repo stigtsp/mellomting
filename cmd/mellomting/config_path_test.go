@@ -22,47 +22,121 @@ func chdirIn(t *testing.T, dir string) {
 	t.Cleanup(func() { _ = os.Chdir(old) })
 }
 
-// TestResolveConfigPathExplicit pins D1: an explicit --config PATH wins and
-// an explicitly named missing path reports that path and never falls back.
-func TestResolveConfigPathExplicit(t *testing.T) {
-	dir := t.TempDir()
-	explicit := filepath.Join(dir, "custom.yaml")
-	if err := os.WriteFile(explicit, []byte("version: 1\n"), 0o600); err != nil {
+// withConfigs points the resolver at a system configuration and a
+// per-user configuration directory under a temporary root, creating each
+// that is asked for.
+func withConfigs(t *testing.T, system, user bool) (sysPath, userPath string, getenv func(string) string) {
+	t.Helper()
+	root := t.TempDir()
+	sysPath = filepath.Join(root, "etc", "config.yaml")
+	userPath = filepath.Join(root, "home", ".config", "mellomting", "config.yaml")
+	old := systemConfigPath
+	systemConfigPath = sysPath
+	t.Cleanup(func() { systemConfigPath = old })
+	for _, c := range []struct {
+		make bool
+		path string
+	}{{system, sysPath}, {user, userPath}} {
+		if !c.make {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(c.path, []byte("version: 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return sysPath, userPath, fakeEnv(map[string]string{"HOME": filepath.Join(root, "home")})
+}
+
+// TestResolveConfigPath pins D1: an explicit --config wins and never falls
+// back; root reads only the system configuration and never the
+// environment; anyone else gets whichever configuration exists, and is
+// refused when both or neither do.
+func TestResolveConfigPath(t *testing.T) {
+	const uid = 1000
+	cases := []struct {
+		name         string
+		system, user bool
+		uid, euid    int
+		explicit     string
+		want         string // "system", "user", the explicit path, or "" for an error
+		errHas       string
+	}{
+		{name: "explicit missing path", explicit: "/nowhere/c.yaml", uid: uid, euid: uid, want: "/nowhere/c.yaml"},
+		{name: "explicit wins over both", system: true, user: true, explicit: "/x.yaml", uid: uid, euid: uid, want: "/x.yaml"},
+		{name: "unexpanded tilde", explicit: "~/c.yaml", uid: uid, euid: uid, errHas: "did not expand ~"},
+		{name: "user only", user: true, uid: uid, euid: uid, want: "user"},
+		{name: "system only", system: true, uid: uid, euid: uid, want: "system"},
+		{name: "both", system: true, user: true, uid: uid, euid: uid, errHas: "two configurations"},
+		{name: "neither", uid: uid, euid: uid, errHas: "create one with mellomting init"},
+		{name: "root ignores the user config", system: true, user: true, want: "system"},
+		{name: "root without a system config", user: true, errHas: "without sudo"},
+		{name: "setuid reads only the system config", system: true, user: true, uid: uid, euid: 0, want: "system"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sysPath, userPath, getenv := withConfigs(t, tc.system, tc.user)
+			if tc.euid == 0 {
+				// Root must not read the environment at all.
+				getenv = func(k string) string { t.Fatalf("root read %s", k); return "" }
+			}
+			got, _, err := resolveConfigPath(tc.explicit, tc.uid, tc.euid, getenv)
+			want := map[string]string{"system": sysPath, "user": userPath}[tc.want]
+			if want == "" {
+				want = tc.want
+			}
+			if tc.errHas != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.errHas) {
+					t.Fatalf("got %q, %v; want an error containing %q", got, err, tc.errHas)
+				}
+				return
+			}
+			if err != nil || got != want {
+				t.Fatalf("got %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
+// A per-user configuration someone else could change is refused, not
+// loaded: group-writable here.
+func TestResolveConfigPathRefusesWritableUserConfig(t *testing.T) {
+	_, userPath, getenv := withConfigs(t, false, true)
+	if err := os.Chmod(userPath, 0o620); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveConfigPath(explicit); got != explicit {
-		t.Fatalf("ResolveConfigPath(%q) = %q, want %q", explicit, got, explicit)
+	if _, _, err := resolveConfigPath("", os.Getuid(), os.Geteuid(), getenv); err == nil || !strings.Contains(err.Error(), "writable") {
+		t.Fatalf("err = %v, want a refusal", err)
 	}
-
-	missing := filepath.Join(dir, "does-not-exist.yaml")
-	if got := ResolveConfigPath(missing); got != missing {
-		t.Fatalf("ResolveConfigPath(missing) = %q, want %q (no fallback)", got, missing)
+	if err := os.Chmod(userPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(filepath.Dir(userPath), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(link, filepath.Dir(userPath)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := resolveConfigPath("", os.Getuid(), os.Geteuid(), getenv); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("symlinked directory: err = %v, want a refusal", err)
 	}
 }
 
 // TestResolveConfigPathIgnoresCwd pins D1: the working directory is never
-// consulted. These commands run as root, so a ./config.yaml planted by
-// whoever can write the directory root happens to run from must not be
-// picked up — it would choose users_file, pepper_file, the backends, and
-// the sandbox mode. Resolution returns the system default even when a
-// perfectly valid local config.yaml is present.
+// consulted. A ./config.yaml planted by whoever can write the directory
+// would choose users_file, pepper_file, the backends and the sandbox mode.
 func TestResolveConfigPathIgnoresCwd(t *testing.T) {
+	_, _, getenv := withConfigs(t, false, false)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("version: 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	chdirIn(t, dir)
-	if got := ResolveConfigPath(""); got != "/etc/mellomting/config.yaml" {
-		t.Fatalf("ResolveConfigPath = %q, want /etc/mellomting/config.yaml; the cwd must never be consulted", got)
-	}
-}
-
-// TestResolveConfigPathDefault pins D1: with no --config the resolver
-// returns the system default path.
-func TestResolveConfigPathDefault(t *testing.T) {
-	chdirIn(t, t.TempDir())
-	if got := ResolveConfigPath(""); got != "/etc/mellomting/config.yaml" {
-		t.Fatalf("ResolveConfigPath = %q, want /etc/mellomting/config.yaml", got)
+	if got, _, err := resolveConfigPath("", 1000, 1000, getenv); err == nil {
+		t.Fatalf("resolved %q from nothing; the cwd must never be consulted", got)
 	}
 }
 
@@ -285,9 +359,26 @@ func TestUserInitPaths(t *testing.T) {
 	if _, _, err := userInitPaths(fakeEnv(nil)); err == nil {
 		t.Fatal("no HOME: want an error")
 	}
-	long := "/" + strings.Repeat("d", maxSocketPath)
-	if _, _, err := userInitPaths(fakeEnv(map[string]string{"HOME": "/h", "XDG_STATE_HOME": long})); err == nil {
+	if err := checkSocketPath("/" + strings.Repeat("d", maxSocketPath)); err == nil {
 		t.Fatal("admin socket path beyond sun_path accepted")
+	}
+	if err := checkSocketPath("/h/.local/state/mellomting/admin.sock"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An agent has no admin socket, so a state directory too long for one
+// does not stop init --edge.
+func TestInitEdgeIgnoresLongStateDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("per-user init is not for root")
+	}
+	t.Setenv("XDG_STATE_HOME", "/"+strings.Repeat("d", maxSocketPath))
+	code, _, errOut := captureOutput(t, func() int {
+		return initCmd([]string{"--edge", "https://edge.example.org", "--dry-run"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 }
 

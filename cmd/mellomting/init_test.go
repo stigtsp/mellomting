@@ -1719,30 +1719,41 @@ func TestInitUser(t *testing.T) {
 	}
 }
 
-// Every refusal below happens before discovery, so no server is needed.
-func TestInitUserFlagRules(t *testing.T) {
-	code, _, stderr := captureOutput(t, func() int {
-		return initCmd([]string{"--server", "http://127.0.0.1:8000", "--user", "--config", "/tmp/c.yaml"})
-	})
-	if code != 2 || !strings.Contains(stderr, "exclude") {
-		t.Errorf("--user --config: exit %d, stderr %q", code, stderr)
+// initTarget: root writes /etc and never the per-user directories (and
+// on macOS nothing without --config); anyone else writes their own,
+// unless that would put a second configuration beside a system one.
+func TestInitTarget(t *testing.T) {
+	cases := []struct {
+		name            string
+		user, configSet bool
+		euid            int
+		goos            string
+		systemExists    bool
+		want, errHas    string
+	}{
+		{"explicit", false, true, 1000, "linux", true, originFlag, ""},
+		{"--user with --config", true, true, 1000, "linux", false, "", "exclude"},
+		{"root linux", false, false, 0, "linux", false, originSystem, ""},
+		{"root --user", true, false, 0, "linux", false, "", "without sudo"},
+		{"root macOS", false, false, 0, "darwin", false, "", "without sudo"},
+		{"root macOS explicit", false, true, 0, "darwin", false, originFlag, ""},
+		{"user", false, false, 1000, "linux", false, originUser, ""},
+		{"user macOS", false, false, 1000, "darwin", false, originUser, ""},
+		{"user --user", true, false, 1000, "darwin", false, originUser, ""},
+		{"user beside a system install", false, false, 1000, "linux", true, "", "use sudo"},
 	}
-	if os.Geteuid() == 0 {
-		code, _, stderr = captureOutput(t, func() int {
-			return initCmd([]string{"--server", "http://127.0.0.1:8000", "--user"})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := initTarget(tc.user, tc.configSet, tc.euid, tc.goos, tc.systemExists)
+			if tc.errHas != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.errHas) {
+					t.Fatalf("got %q, %v; want an error containing %q", got, err, tc.errHas)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
 		})
-		if code != 2 || !strings.Contains(stderr, "without sudo") {
-			t.Errorf("root --user: exit %d, stderr %q", code, stderr)
-		}
-		return
-	}
-	for _, args := range [][]string{
-		{"--server", "http://127.0.0.1:8000"},
-		{"--edge", "https://edge.example.org"},
-	} {
-		code, _, stderr = captureOutput(t, func() int { return initCmd(args) })
-		if code != 2 || !strings.Contains(stderr, "--user") {
-			t.Errorf("%q as a user without --user or --config: exit %d, stderr %q", args, code, stderr)
-		}
 	}
 }

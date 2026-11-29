@@ -332,29 +332,31 @@ func TestAttachNextSteps(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		path          string
-		unit, root    bool
+		unit, user    bool
+		root          bool
 		goos          string
 		want, without []string
 	}{
-		{"per-user macOS", user, false, false, "darwin",
-			[]string{"mellomting serve --config " + user, "mellomting install --launchd --config " + user},
-			[]string{"sudo", "systemctl"}},
-		{"per-user linux", user, false, false, "linux",
-			[]string{"mellomting serve --config " + user},
+		// The per-user path is found without --config.
+		{"per-user macOS", user, false, true, false, "darwin",
+			[]string{"mellomting serve\n", "mellomting install --launchd\n"},
+			[]string{"sudo", "systemctl", "--config"}},
+		{"per-user linux", user, false, true, false, "linux",
+			[]string{"mellomting serve\n"},
 			[]string{"sudo", "systemctl", "launchd"}},
-		{"root with unit", config.DefaultConfigPath, true, true, "linux",
+		{"root with unit", config.DefaultConfigPath, true, false, true, "linux",
 			[]string{"sudo systemctl enable --now mellomting"}, []string{"launchd"}},
 		// install --launchd refuses root and needs --config.
-		{"root on macOS", config.DefaultConfigPath, false, true, "darwin",
+		{"root on macOS", config.DefaultConfigPath, false, false, true, "darwin",
 			[]string{"mellomting serve\n"}, []string{"launchd"}},
-		{"user with --config on macOS", "/u/agent.yaml", false, false, "darwin",
+		{"user with --config on macOS", "/u/agent.yaml", false, false, false, "darwin",
 			[]string{"install --launchd --config /u/agent.yaml"}, nil},
 		// The unit serves only the default path.
-		{"root with unit, other path", "/srv/agent.yaml", true, true, "linux",
+		{"root with unit, other path", "/srv/agent.yaml", true, false, true, "linux",
 			[]string{"mellomting serve --config /srv/agent.yaml"}, []string{"systemctl"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := attachNextSteps(tc.path, tc.unit, tc.root, tc.goos)
+			got := attachNextSteps(tc.path, tc.unit, tc.user, tc.root, tc.goos)
 			for _, w := range tc.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("missing %q in:\n%s", w, got)

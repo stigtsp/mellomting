@@ -95,8 +95,11 @@ func serveCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: unexpected arguments %q\n", fs.Args())
 		return 2
 	}
-	resolved := ResolveConfigPath(configPath)
-
+	resolved, origin, err := ResolveConfigPath(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
+		return 1
+	}
 	cfg, err := config.Load(resolved)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: invalid configuration: %v\n", err)
@@ -107,6 +110,7 @@ func serveCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: invalid logging configuration: %v\n", err)
 		return 1
 	}
+	log.Info("configuration loaded", "path", resolved, "origin", origin)
 
 	if cfg.Attach != nil {
 		return serveAttach(cfg, log)
