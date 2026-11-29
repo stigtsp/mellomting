@@ -191,30 +191,38 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 	if gh >= 2 {
 		f.put(x+1, y+1, lw-2, sub, dim, false)
 	}
-	// The label names the graph's top, the largest bin drawn; it has its
-	// own cells, since drawn over the graph it hid the newest seconds.
-	// Its width is fixed at that of the window's per-second peak, so the
-	// graph does not change width as the label does.
-	var peak float64
-	for _, v := range vals {
-		peak = max(peak, v)
+	// The label is the scale, the top of the graph; it has its own
+	// cells, since drawn over the graph it hid the newest seconds. The
+	// scale is taken from the bins drawn, which depend on the width the
+	// label leaves, so a label that comes out wider is fitted once more.
+	scaleLabel := func(top float64) string {
+		if top > 0 {
+			return "↑" + peakFmt(top)
+		}
+		return ""
 	}
-	gw := w - lw - 1
-	if peak > 0 {
-		gw -= term.Width("↑"+peakFmt(peak)) + 1
+	width := func(l string) int {
+		if l == "" {
+			return w - lw - 1
+		}
+		return w - lw - 2 - term.Width(l)
 	}
+	p := scaleLabel(niceCeil(maxOf(vals)))
+	gw := width(p)
 	if gw < 4 {
 		return
 	}
 	binned := bin(vals, f.m.seq, 2*gw)
-	top := 0.0
-	for _, v := range binned {
-		top = max(top, v)
+	top := niceCeil(maxOf(binned))
+	if l := scaleLabel(top); term.Width(l) > term.Width(p) {
+		gw = width(l)
+		if gw < 4 {
+			return
+		}
+		binned = bin(vals, f.m.seq, 2*gw)
+		top = niceCeil(maxOf(binned))
 	}
-	p := ""
-	if top > 0 {
-		p = "↑" + peakFmt(top)
-	}
+	p = scaleLabel(top)
 	lines := term.Braille(binned, gw, gh, top)
 	for r, line := range lines {
 		c := color
@@ -224,7 +232,7 @@ func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64,
 		f.s.Text(x+lw, y+r, line, term.Style{FG: c})
 	}
 	if p != "" {
-		f.s.Text(x+w-1-term.Width(p), y, p, dim)
+		f.s.Text(x+lw+gw+1, y, p, dim)
 	}
 }
 

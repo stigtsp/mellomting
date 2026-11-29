@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -488,5 +489,13 @@ func TestBinAligned(t *testing.T) {
 	}
 	if got := bin([]float64{1, 2, 3}, 2, 9); len(got) != 3 {
 		t.Fatalf("short input rebinned: %v", got)
+	}
+}
+
+func TestNiceCeil(t *testing.T) {
+	for in, want := range map[float64]float64{0: 0, 0.07: 0.08, 1: 1, 1.01: 1.5, 68: 80, 51: 60, 101: 150, 2400: 2500, 9000: 10000} {
+		if got := niceCeil(in); math.Abs(got-want) > 1e-9*want {
+			t.Errorf("niceCeil(%v) = %v, want %v", in, got, want)
+		}
 	}
 }

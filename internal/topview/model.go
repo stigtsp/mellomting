@@ -8,6 +8,7 @@ package topview
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -269,9 +270,9 @@ func (m *Model) spark(h *hist, f func(*stats.BucketExport) float64) []float64 {
 // graph scrolls by one column every step seconds and only the newest
 // column changes in between, as btop's graphs do; re-dividing the window
 // on every poll moved every boundary and made the whole graph shimmer.
-// The step rounds down, so the graph fills its width and the oldest
-// seconds that do not fit are left out; the oldest bin is dropped when
-// it would be partial.
+// The step rounds up, so the graph always covers the whole window and
+// may leave a few columns at its left empty; the oldest bin is dropped
+// when it would be partial.
 func bin(v []float64, end int64, n int) []float64 {
 	if n <= 0 {
 		return nil
@@ -279,10 +280,7 @@ func bin(v []float64, end int64, n int) []float64 {
 	if len(v) <= n {
 		return v
 	}
-	step := len(v) / n
-	if step == 1 {
-		return v[len(v)-n:]
-	}
+	step := (len(v) + n - 1) / n
 	first := end - int64(len(v)) + 1
 	var out []float64
 	var sum float64
@@ -303,6 +301,33 @@ func bin(v []float64, end int64, n int) []float64 {
 	// mean of the seconds it has.
 	out = append(out, sum/float64(cnt))
 	return out[max(0, len(out)-n):]
+}
+
+// niceCeil is the scale a graph is drawn to: the smallest round number
+// (1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten) at or above x.
+// A scale on round numbers moves only when the data crosses one, where
+// the raw peak would move, and the label's width with it, every few
+// seconds; the steps are fine enough that a two-row graph loses at most
+// a quarter of its height to the rounding.
+func niceCeil(x float64) float64 {
+	if !(x > 0) {
+		return 0
+	}
+	e := math.Pow(10, math.Floor(math.Log10(x)))
+	for _, m := range []float64{1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10} {
+		if m*e >= x*(1-1e-9) {
+			return m * e
+		}
+	}
+	return 10 * e
+}
+
+func maxOf(v []float64) float64 {
+	var top float64
+	for _, x := range v {
+		top = max(top, x)
+	}
+	return top
 }
 
 func floorDiv(a int64, b int) int64 {
