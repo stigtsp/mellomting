@@ -16,6 +16,7 @@ import (
 	"mellomting/internal/config"
 	"mellomting/internal/httpapi"
 	"mellomting/internal/inflight"
+	"mellomting/internal/logging"
 	"mellomting/internal/routing"
 	"mellomting/internal/stats"
 )
@@ -38,6 +39,7 @@ type statsSource struct {
 	// when nothing is polled.
 	metrics func() map[string]backendmetrics.Reading
 	poller  *backendmetrics.Poller
+	logs    *logging.Ring // nil before serve sets it, in tests
 }
 
 // newMetricsPoller reads each configured server's own load report
@@ -56,7 +58,7 @@ func newMetricsPoller(cfg *config.Config, clients map[string]*backend.Client, lo
 	return backendmetrics.NewPoller(fetch, log)
 }
 
-func (s *statsSource) Stats(since int64) adminapi.Stats {
+func (s *statsSource) Stats(since int64, logsAfter uint64) adminapi.Stats {
 	now := time.Now()
 	out := adminapi.Stats{
 		NowMillis:     now.UnixMilli(),
@@ -74,6 +76,7 @@ func (s *statsSource) Stats(since int64) adminapi.Stats {
 		Requests: s.live.Snapshot(),
 		Recent:   s.live.Recent(),
 	}
+	out.Logs, out.LogsFirst = s.logs.Since(logsAfter, adminapi.MaxLogBytes)
 	if s.acc != nil {
 		out.Global.Accounting.Dropped = s.acc.Dropped()
 	}

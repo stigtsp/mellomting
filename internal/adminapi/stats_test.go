@@ -10,10 +10,13 @@ import (
 	"mellomting/internal/stats"
 )
 
-type fakeStats struct{ since int64 }
+type fakeStats struct {
+	since     int64
+	logsAfter uint64
+}
 
-func (f *fakeStats) Stats(since int64) Stats {
-	f.since = since
+func (f *fakeStats) Stats(since int64, logsAfter uint64) Stats {
+	f.since, f.logsAfter = since, logsAfter
 	return Stats{
 		NowMillis: 1, Global: GlobalInfo{MaxInflight: 64, Inflight: 3},
 		Stats:   stats.Export{Seq: 42},
@@ -31,12 +34,12 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 
 func TestStatsShape(t *testing.T) {
 	src := &fakeStats{}
-	w := get(t, Handler(inflight.New(), nil, src), "/stats?since=17")
+	w := get(t, Handler(inflight.New(), nil, src), "/stats?since=17&logs_after=9")
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("status %d type %q", w.Code, w.Header().Get("Content-Type"))
 	}
-	if src.since != 17 {
-		t.Fatalf("since passed as %d", src.since)
+	if src.since != 17 || src.logsAfter != 9 {
+		t.Fatalf("since passed as %d, logs_after as %d", src.since, src.logsAfter)
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
@@ -50,8 +53,10 @@ func TestStatsShape(t *testing.T) {
 }
 
 func TestStatsBadSince(t *testing.T) {
-	if w := get(t, Handler(inflight.New(), nil, &fakeStats{}), "/stats?since=-1"); w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d", w.Code)
+	for _, q := range []string{"since=-1", "logs_after=-1", "logs_after=x"} {
+		if w := get(t, Handler(inflight.New(), nil, &fakeStats{}), "/stats?"+q); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status %d", q, w.Code)
+		}
 	}
 }
 

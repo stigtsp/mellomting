@@ -33,7 +33,7 @@ import (
 const maxTopUserAgent = 28
 
 // maxStatsReply bounds a /stats reply; the daemon caps it lower.
-const maxStatsReply = 4 << 20
+const maxStatsReply = 9 << 19 // 4.5 MiB; see adminapi.MaxStatsBytes
 
 // topCmd runs `mellomting top`: the interactive viewer of the daemon's
 // admin socket (PLAN §43.2), plain text on a pipe or with --once.

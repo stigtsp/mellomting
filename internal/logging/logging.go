@@ -51,6 +51,12 @@ func ParseFormat(s string) (string, error) {
 
 // New builds a slog.Logger writing to w at the given level and format.
 func New(w io.Writer, level, format string) (*slog.Logger, error) {
+	return NewWithRing(w, level, format, nil)
+}
+
+// NewWithRing is New that also copies every record it writes into ring;
+// a nil ring is New.
+func NewWithRing(w io.Writer, level, format string, ring *Ring) (*slog.Logger, error) {
 	lvl, err := ParseLevel(level)
 	if err != nil {
 		return nil, err
@@ -60,10 +66,15 @@ func New(w io.Writer, level, format string) (*slog.Logger, error) {
 		return nil, err
 	}
 	opts := &slog.HandlerOptions{Level: lvl}
+	var h slog.Handler
 	switch normalized {
 	case FormatJSON:
-		return slog.New(slog.NewJSONHandler(w, opts)), nil
+		h = slog.NewJSONHandler(w, opts)
 	default:
-		return slog.New(slog.NewTextHandler(w, opts)), nil
+		h = slog.NewTextHandler(w, opts)
 	}
+	if ring != nil {
+		h = &tee{next: h, ring: ring}
+	}
+	return slog.New(h), nil
 }

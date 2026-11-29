@@ -64,7 +64,16 @@ func Handler(live *inflight.Registry, agents Agents, st StatsSource) http.Handle
 				}
 				since = n
 			}
-			body, err := json.Marshal(st.Stats(since))
+			var logsAfter uint64
+			if v := r.URL.Query().Get("logs_after"); v != "" {
+				n, err := strconv.ParseUint(v, 10, 64)
+				if err != nil {
+					http.Error(w, "logs_after must be a non-negative integer", http.StatusBadRequest)
+					return
+				}
+				logsAfter = n
+			}
+			body, err := json.Marshal(st.Stats(since, logsAfter))
 			if err != nil {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return

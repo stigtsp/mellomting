@@ -105,7 +105,11 @@ func serveCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: invalid configuration: %v\n", err)
 		return 1
 	}
-	log, err := newDaemonLogger(cfg)
+	// The ring copies the log for top from the first line, before it is
+	// known whether an admin socket will serve it; it is dropped below if
+	// none does.
+	logs := logging.NewRing()
+	log, err := newDaemonLogger(cfg, logs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: invalid logging configuration: %v\n", err)
 		return 1
@@ -113,6 +117,7 @@ func serveCmd(args []string) int {
 	log.Info("configuration loaded", "path", resolved, "origin", origin)
 
 	if cfg.Attach != nil {
+		logs.Disable() // an attach-only daemon has no admin socket
 		return serveAttach(cfg, log)
 	}
 
@@ -132,7 +137,13 @@ func serveCmd(args []string) int {
 		}
 	}
 
+	if adminLn == nil {
+		logs.Disable()
+	}
 	d, err := buildDaemon(cfg, log)
+	if err == nil && d.stats != nil {
+		d.stats.logs = logs
+	}
 	if err != nil {
 		closeAdmin()
 		log.Error("startup failed", "error_class", "startup")
@@ -379,9 +390,10 @@ func serveAttach(cfg *config.Config, log *slog.Logger) int {
 	return 0
 }
 
-// newDaemonLogger builds the structured logger per PLAN §43.
-func newDaemonLogger(cfg *config.Config) (*slog.Logger, error) {
-	return logging.New(os.Stdout, cfg.Logging.Level, cfg.Logging.Format)
+// newDaemonLogger builds the structured logger per PLAN §43, copying
+// what it writes into logs for top.
+func newDaemonLogger(cfg *config.Config, logs *logging.Ring) (*slog.Logger, error) {
+	return logging.NewWithRing(os.Stdout, cfg.Logging.Level, cfg.Logging.Format, logs)
 }
 
 // applySandbox builds the post-startup policy from the validated

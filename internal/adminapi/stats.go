@@ -4,11 +4,16 @@ import (
 	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/inflight"
+	"mellomting/internal/logging"
 	"mellomting/internal/stats"
 )
 
-// MaxStatsBytes bounds a /stats reply; top reads at most 4 MiB.
-const MaxStatsBytes = 3 << 20
+// MaxStatsBytes bounds the history in a /stats reply and MaxLogBytes its
+// log records; top reads at most 4.5 MiB, which leaves room for the rest.
+const (
+	MaxStatsBytes = 3 << 20
+	MaxLogBytes   = 256 << 10
+)
 
 // Stats is the response of GET /stats: the throughput history and
 // everything `mellomting top` sets beside it — limits, live load,
@@ -27,6 +32,13 @@ type Stats struct {
 	// Recent is the last requests to finish, newest first, at most
 	// inflight.RecentCap; empty from a daemon without the ring.
 	Recent []inflight.Finished `json:"recent,omitempty"`
+	// Logs is the daemon's log records after the logs_after the request
+	// gave, oldest first, at most MaxLogBytes of them; LogsFirst is the
+	// oldest record the daemon still holds, so a reader further behind
+	// knows it missed some. Both are empty from a daemon without the
+	// log ring.
+	Logs      []logging.Entry `json:"logs,omitempty"`
+	LogsFirst uint64          `json:"logs_first,omitempty"`
 }
 
 // GlobalInfo is the daemon-wide limits and their live use.
@@ -88,5 +100,5 @@ type HealthInfo struct {
 // StatsSource assembles a Stats reply. The daemon implements it; the
 // handler only parses the request and encodes the result.
 type StatsSource interface {
-	Stats(since int64) Stats
+	Stats(since int64, logsAfter uint64) Stats
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"mellomting/internal/config"
 	"mellomting/internal/httpapi"
 	"mellomting/internal/inflight"
+	"mellomting/internal/logging"
 	"mellomting/internal/proxy"
 	"mellomting/internal/routing"
 	"mellomting/internal/stats"
@@ -77,7 +79,7 @@ func TestStatsSourceAssembles(t *testing.T) {
 	}
 	src.router.RecordFailure("auto-gpu1-a")
 
-	st := src.Stats(0)
+	st := src.Stats(0, 0)
 	if len(st.Keys) != 1 || st.Keys[0].Inflight != 2 || st.Keys[0].ConcurrentRequests != 2 ||
 		st.Keys[0].HourUsed != 100 || st.Keys[0].TokensPerHour != 1000 || st.Keys[0].HourResetsMillis == 0 {
 		t.Fatalf("keys %+v", st.Keys)
@@ -98,8 +100,20 @@ func TestStatsSourceAssembles(t *testing.T) {
 	q := src.live.Begin("req_1", key.ID, key.Name, "", "", "POST /v1/chat/completions")
 	q.Finish(inflight.Finished{Status: 502, ErrorClass: "backend_connect"})
 	q.End()
-	if r := src.Stats(0).Recent; len(r) != 1 || r[0].RequestID != "req_1" || r[0].ErrorClass != "backend_connect" {
+	if r := src.Stats(0, 0).Recent; len(r) != 1 || r[0].RequestID != "req_1" || r[0].ErrorClass != "backend_connect" {
 		t.Fatalf("recent %+v", r)
+	}
+
+	// The log ring rides on the same reply, after the seq top last saw.
+	src.logs = logging.NewRing()
+	l, _ := logging.NewWithRing(io.Discard, "info", "json", src.logs)
+	l.Info("one")
+	l.Warn("two", "server", "gpu1")
+	if st := src.Stats(0, 0); len(st.Logs) != 2 || st.LogsFirst != 1 {
+		t.Fatalf("logs %+v first %d", st.Logs, st.LogsFirst)
+	}
+	if st := src.Stats(0, 1); len(st.Logs) != 1 || st.Logs[0].Msg != "two" || st.Logs[0].Attrs[0].Value != "gpu1" {
+		t.Fatalf("logs after 1: %+v", st.Logs)
 	}
 
 	g := src.gauges()
