@@ -25,6 +25,13 @@ func TestBucketFigures(t *testing.T) {
 	}
 }
 
+func TestRetryFigures(t *testing.T) {
+	b := &stats.BucketExport{Retries: 3, Fallbacks: 2, Rescued: 1}
+	if retries(b) != 3 || fallbacks(b) != 2 || rescued(b) != 1 {
+		t.Fatalf("%v %v %v", retries(b), fallbacks(b), rescued(b))
+	}
+}
+
 // storeModel is a model fed by a real store whose clock the caller
 // moves.
 func storeModel(t *testing.T, record func(st *stats.Store)) *Model {

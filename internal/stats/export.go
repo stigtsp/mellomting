@@ -15,6 +15,10 @@ import (
 // series' Errors. A request finished without error is OK - Broken, and
 // one that failed on the server side is C5xx + Broken. TTFBHist counts
 // the TTFBN first bytes on HistEdgesMs as Hist counts durations.
+// Retries counts attempts after a request's first, Fallbacks those of
+// them on a different backend than the attempt before, and Rescued the
+// requests that succeeded only after a retry; all three are counted on
+// the request's final server.
 type BucketExport struct {
 	Seq       int64                  `json:"seq"`
 	OK        uint32                 `json:"ok,omitempty"`
@@ -22,6 +26,9 @@ type BucketExport struct {
 	C4xx      uint32                 `json:"c4xx,omitempty"`
 	C5xx      uint32                 `json:"c5xx,omitempty"`
 	Refused   uint32                 `json:"refused,omitempty"`
+	Retries   uint32                 `json:"retries,omitempty"`
+	Fallbacks uint32                 `json:"fallbacks,omitempty"`
+	Rescued   uint32                 `json:"rescued,omitempty"`
 	BytesIn   int64                  `json:"bin,omitempty"`
 	BytesOut  int64                  `json:"bout,omitempty"`
 	TokensIn  int64                  `json:"tin,omitempty"`
@@ -163,6 +170,7 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 		}
 		be := BucketExport{
 			Seq: b.sec, OK: b.ok, Broken: b.broken, C4xx: b.c4xx, C5xx: b.c5xx, Refused: b.refused,
+			Retries: b.retries, Fallbacks: b.fallbacks, Rescued: b.rescued,
 			BytesIn: b.bytesIn, BytesOut: b.bytesOut, TokensIn: b.tokIn, TokensOut: b.tokOut,
 			TTFBSumMs: b.ttfbSum, TTFBN: b.ttfbN, DurSumMs: b.durSum,
 			Gauged: b.gauged, Inflight: b.inflight, AtLimit: b.atLimit,

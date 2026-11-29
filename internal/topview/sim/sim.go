@@ -111,6 +111,9 @@ func load(t time.Time) float64 {
 
 func (s *Sim) second() {
 	r := s.rng(1)
+	// Retries draw from their own generator, so adding them moved none
+	// of the draws the frames were made from.
+	rr := s.rng(3)
 	l := load(s.now)
 	for _, k := range keys {
 		if k.share == 0 {
@@ -135,6 +138,7 @@ func (s *Sim) second() {
 			case model == "embed-small":
 				smp.TokensOut, smp.BytesOut = 0, 4096
 			}
+			s.retry(rr, &smp, servers)
 			s.store.Record(smp)
 			s.quota += smp.TokensIn + smp.TokensOut
 		}
@@ -156,6 +160,24 @@ func (s *Sim) second() {
 			Server: "agent-lab-6", Status: 503, ErrorClass: "queue_timeout", Duration: 30 * time.Second})
 	}
 	s.store.Sample(s.gauges(r))
+}
+
+// retry scripts the retry loop: gpu2's refused connections are retried
+// in vain, edge2 rescues embed-small requests that failed on gpu2 first,
+// the agent rescues some of chat-large's from gpu1, and gpu1 now and
+// then answers a repeat after a 503.
+func (s *Sim) retry(r *rand.Rand, smp *stats.Sample, servers []string) {
+	x := r.Float64()
+	switch {
+	case smp.Status >= 500:
+		if smp.Server == "gpu2" && x < 0.5 {
+			smp.Retries = 1
+		}
+	case len(servers) > 1 && smp.Server == servers[1] && x < 0.12:
+		smp.Retries, smp.Fallbacks, smp.Rescued = 1, 1, true
+	case smp.Server == "gpu1" && x < 0.03:
+		smp.Retries, smp.Rescued = 1, true
+	}
 }
 
 func (s *Sim) gauges(r *rand.Rand) stats.Gauges {

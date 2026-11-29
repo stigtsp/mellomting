@@ -59,6 +59,30 @@ func TestSimScriptedIncidents(t *testing.T) {
 	}
 }
 
+// The window holds retries in vain, fallbacks and rescues, on the
+// servers the script names.
+func TestSimRetries(t *testing.T) {
+	st := New(3, start, nil).Snapshot(0)
+	var retries, fallbacks, rescued uint32
+	for _, b := range st.Stats.Global.Buckets {
+		retries, fallbacks, rescued = retries+b.Retries, fallbacks+b.Fallbacks, rescued+b.Rescued
+	}
+	if fallbacks == 0 || rescued <= fallbacks || retries <= rescued {
+		t.Fatalf("retries %d fallbacks %d rescued %d", retries, fallbacks, rescued)
+	}
+	for _, se := range st.Stats.Series {
+		if se.Dim == "server" && se.ID == "edge2" {
+			var f uint32
+			for _, b := range se.Buckets {
+				f += b.Fallbacks
+			}
+			if f == 0 {
+				t.Fatal("edge2 rescued nothing from gpu2")
+			}
+		}
+	}
+}
+
 func TestSimUsageHistory(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "usage.jsonl")
 	f, _ := os.Create(p)

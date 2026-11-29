@@ -102,6 +102,87 @@ func TestScaleTokensNoOverflow(t *testing.T) {
 	}
 }
 
+// flakyAgent is an attached agent whose first answer is 503 while
+// *fail is set, and a chat completion after.
+func flakyAgent(t *testing.T, cfg *config.Config, name string, fail *bool) *backend.Client {
+	t.Helper()
+	c, err := backend.New(backend.Options{
+		Name: name, Cfg: config.AgentBackend(cfg.Agents), Network: backend.Policy{Mode: "loopback-only"},
+		MaxResponseBytes: cfg.Server.MaxResponseBytes, Log: testsupport.DiscardLogger(), Untrusted: true,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			status, body := 200, `{"id":"x","object":"chat.completion","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+			if *fail {
+				*fail = false
+				status, body = 503, `{"error":{"message":"busy"}}`
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A retry is counted, and a fallback when it moves to another backend;
+// a success after either is rescued.
+func TestRetriesAndFallbacksRecorded(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		agents             []string
+		retries, fallbacks uint32
+	}{
+		{"same backend", []string{"agent-a-1"}, 1, 0},
+		{"other backend", []string{"agent-a-1", "agent-a-2"}, 1, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fail := true
+			p, _ := agentProxy(t, c.agents, func(cfg *config.Config) fakeAgents {
+				table := fakeAgents{}
+				for _, name := range c.agents {
+					table[name] = flakyAgent(t, cfg, name, &fail)
+				}
+				return table
+			})
+			p.cfg.Retry.MaxAttempts = 3
+			st, later := steppedStore()
+			p.SetStats(st)
+			if w := run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[]}`, labKey()); w.Code != 200 {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			// A request served first time is neither.
+			run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[]}`, labKey())
+			later()
+			e := st.Since(0, 1<<20)
+			b := e.Global.Buckets[0]
+			if b.OK != 2 || b.Retries != c.retries || b.Fallbacks != c.fallbacks || b.Rescued != 1 {
+				t.Fatalf("global bucket %+v", b)
+			}
+			if m := series(e, "model", "lab/m"); m == nil || m.Buckets[0].Retries != c.retries || m.Buckets[0].Rescued != 1 {
+				t.Fatalf("model series %+v", m)
+			}
+		})
+	}
+}
+
+// A pick of a detached replica reached no backend: skipping it is not
+// a fallback.
+func TestDetachedPickNotAFallback(t *testing.T) {
+	p, _ := agentProxy(t, []string{"agent-a-1", "agent-a-2"}, func(cfg *config.Config) fakeAgents {
+		return fakeAgents{"agent-a-2": agentClient(t, cfg, "agent-a-2")}
+	})
+	st, later := steppedStore()
+	p.SetStats(st)
+	if w := run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[]}`, labKey()); w.Code != 200 {
+		t.Fatalf("status %d", w.Code)
+	}
+	later()
+	if b := st.Since(0, 1<<20).Global.Buckets[0]; b.Retries != 0 || b.Fallbacks != 0 || b.Rescued != 0 {
+		t.Fatalf("global bucket %+v", b)
+	}
+}
+
 // steppedStore is a stats store whose clock moves only when later is
 // called: Since exports complete seconds only.
 func steppedStore() (*stats.Store, func()) {

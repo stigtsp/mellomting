@@ -310,6 +310,25 @@ func TestTTFBHistogram(t *testing.T) {
 	}
 }
 
+// Retries count whatever the outcome, a refusal included.
+func TestRetryCounters(t *testing.T) {
+	s, c := newTestStore()
+	r := ok("k1", "m", "srv")
+	r.Retries, r.Fallbacks, r.Rescued = 2, 1, true
+	s.Record(r)
+	q := Sample{KeyID: "k1", Model: "m", Server: "srv", Status: 503, ErrorClass: "queue_timeout", Retries: 1}
+	s.Record(q)
+	s.Record(ok("k1", "m", "srv"))
+	c.add(time.Second)
+	e := s.Since(0, 1<<20)
+	for _, se := range []*SeriesExport{&e.Global, find(e, "key", "k1"), find(e, "model", "m"), find(e, "server", "srv")} {
+		b := se.Buckets[0]
+		if b.Retries != 3 || b.Fallbacks != 1 || b.Rescued != 1 || b.Refused != 1 || b.OK != 2 {
+			t.Fatalf("%s %s: %+v", se.Dim, se.ID, b)
+		}
+	}
+}
+
 // A stream that broke after its headers keeps the 200 the client got
 // but is told apart from a success, and its class is counted.
 func TestBrokenStreamCountsAsFailure(t *testing.T) {

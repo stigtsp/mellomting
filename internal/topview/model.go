@@ -244,6 +244,13 @@ func succeeded(b *stats.BucketExport) float64 { return float64(b.OK - min(b.Brok
 func offered(b *stats.BucketExport) float64   { return float64(b.OK + b.C4xx + b.C5xx + b.Refused) }
 func refused(b *stats.BucketExport) float64   { return float64(b.Refused) }
 func failed(b *stats.BucketExport) float64    { return float64(b.C5xx + min(b.Broken, b.OK)) }
+
+// Retry figures, counted on the request's final server: attempts after
+// a request's first, those of them on another backend than the attempt
+// before, and requests that succeeded only after a retry.
+func retries(b *stats.BucketExport) float64   { return float64(b.Retries) }
+func fallbacks(b *stats.BucketExport) float64 { return float64(b.Fallbacks) }
+func rescued(b *stats.BucketExport) float64   { return float64(b.Rescued) }
 func tokOut(b *stats.BucketExport) float64    { return float64(b.TokensOut) }
 func tokIn(b *stats.BucketExport) float64     { return float64(b.TokensIn) }
 func tokAll(b *stats.BucketExport) float64    { return float64(b.TokensIn + b.TokensOut) }

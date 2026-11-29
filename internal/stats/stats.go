@@ -97,6 +97,11 @@ type Sample struct {
 	BytesIn, BytesOut             int64
 	TokensIn, TokensOut           int64
 	TTFB, Duration                time.Duration
+	// Retries is the attempts after the first that reached a backend;
+	// Fallbacks is those of them made on a different backend than the
+	// attempt before. Rescued is a success that needed a retry.
+	Retries, Fallbacks int
+	Rescued            bool
 }
 
 // Gauges is one second's view of live load, taken off the request path.
@@ -139,17 +144,20 @@ func histIndex(ms int64) int {
 }
 
 type bucket struct {
-	sec               int64 // unix second this slot holds; stale otherwise
-	ok, c4xx, c5xx    uint32
-	broken            uint32 // of ok: a stream that failed after its headers
-	refused           uint32
-	refusals          [len(refusals)]uint32
-	bytesIn, bytesOut int64
-	tokIn, tokOut     int64
-	ttfbSum           int64 // ms
-	ttfbN             uint32
-	durSum            int64 // ms
-	hist              [histBuckets]uint32
+	sec            int64 // unix second this slot holds; stale otherwise
+	ok, c4xx, c5xx uint32
+	broken         uint32 // of ok: a stream that failed after its headers
+	refused        uint32
+	refusals       [len(refusals)]uint32
+	// Retry counters land on the series of the request's final server
+	// (and its key and model), which is where the request is counted.
+	retries, fallbacks, rescued uint32
+	bytesIn, bytesOut           int64
+	tokIn, tokOut               int64
+	ttfbSum                     int64 // ms
+	ttfbN                       uint32
+	durSum                      int64 // ms
+	hist                        [histBuckets]uint32
 	// ttfbHist is time to first byte on the duration histogram's
 	// edges. It costs 48 bytes a bucket: 14 KB a series, about 2.8 MB
 	// with every dimension at MaxSeries.
@@ -294,6 +302,17 @@ func (s *Store) Record(smp Sample) {
 		s.lookup(dimKey, smp.KeyID, smp.KeyName),
 		s.lookup(dimModel, smp.Model, smp.Model),
 		s.lookup(dimServer, smp.Server, smp.Server)}
+	// A request that retried and was then refused still retried.
+	for _, se := range targets {
+		if se != nil && (smp.Retries > 0 || smp.Fallbacks > 0) {
+			b := se.slot(sec)
+			b.retries += clampU32(smp.Retries)
+			b.fallbacks += clampU32(smp.Fallbacks)
+			if smp.Rescued {
+				b.rescued++
+			}
+		}
+	}
 	if r, ok := terminalRefusal(smp.ErrorClass); ok && smp.Status >= 400 {
 		i := refusalIndex(r)
 		for _, se := range targets {

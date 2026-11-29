@@ -264,6 +264,11 @@ type result struct {
 	bytesIn  int
 	bytesOut int
 	retries  int
+	// attempts counts the attempts that reached a backend's client, and
+	// fallbacks those of them made on a different backend than the one
+	// before. retries counts only same-backend repeats, as the access
+	// log and accounting always have.
+	attempts, fallbacks int
 	// queued is the time spent waiting for backend admission, summed
 	// over attempts. Without it a slow request reads the same whether
 	// the server was saturated or the model was slow to answer.
@@ -419,6 +424,14 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	// Picks of an attached backend that detached after selection. Nothing
 	// reached it, so they cost no attempt; each one is excluded from
 	// further selection, and the count is bounded regardless.
+	var prevAttempt string
+	countAttempt := func(name string) {
+		if out.attempts > 0 && name != prevAttempt {
+			out.fallbacks++
+		}
+		out.attempts++
+		prevAttempt = name
+	}
 	gone := 0
 	skipGone := func(name string) bool {
 		if gone++; gone > maxGonePicks {
@@ -562,6 +575,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 				attempt--
 				continue
 			}
+			countAttempt(backendName)
 			lastErr = err
 			lastFailed = backendName
 			p.logBackendFailure(q.RequestID, backendName, err, queued, time.Since(attemptStart))
@@ -592,6 +606,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		}
 		// A response was received: the backend is up again.
 		p.router.RecordSuccess(backendName)
+		countAttempt(backendName)
 
 		// 5/6. Success (PLAN §18: only allow-listed headers pass through).
 		// Branch on whether a LIVE stream body exists, not on the
@@ -1614,6 +1629,8 @@ func (p *Proxy) record(q *Req, out result, dur, ttfb time.Duration) {
 		Status: out.status, ErrorClass: out.class,
 		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: int64(max(out.bytesOut, 0)),
 		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur,
+		Retries: max(out.attempts-1, 0), Fallbacks: out.fallbacks,
+		Rescued: out.attempts > 1 && out.status < 300 && out.class == "ok",
 	})
 }
 
