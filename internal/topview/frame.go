@@ -269,6 +269,8 @@ func (f *frame) hints() {
 	switch f.ui.View {
 	case Overview:
 		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "a attention", "r redact", "p pause", "? help", "q quit"}
+	case Requests:
+		items = slices.Insert(items, 4, "f in flight/finished")
 	case Usage:
 		items = slices.Insert(items, 4, "w names/days", "d keys/models/servers")
 	}
@@ -473,6 +475,8 @@ func (f *frame) table(top int) {
 		switch {
 		case f.ui.View == Usage && f.ui.UsageDays:
 			cols = dayColumns()
+		case f.ui.View == Requests && f.ui.Finished:
+			cols = finishedColumns()
 		case f.ui.View == Usage:
 			cols[0].title = usageHeads[f.ui.UsageDim]
 		}
@@ -481,6 +485,13 @@ func (f *frame) table(top int) {
 			shown = -1
 		}
 		f.grid(1, top+1, f.w-2, avail-dh-2, cols, rows, shown)
+	}
+	// A request that finished while its detail was open: show how it
+	// ended, from the daemon's list of the last to finish.
+	if gone && f.ui.View == Requests && !f.ui.Finished && f.m.finished(id) != nil {
+		f.detail(row{id: id, kind: "done"}, 0, f.h-dh, f.w, dh)
+		f.hints()
+		return
 	}
 	switch {
 	case dh > 0 && gone:
@@ -517,7 +528,10 @@ func (f *frame) tableTitle(n int) string {
 			}
 		}
 	}
-	if modes := sortModes[v]; len(modes) > 0 && !(v == Usage && f.ui.UsageDays) {
+	if v == Requests && f.ui.Finished {
+		t = fmt.Sprintf("Requests · last %d to finish, newest first", n)
+	}
+	if modes := sortModes[v]; len(modes) > 0 && !unsorted(f.ui) {
 		t += " · sort " + modes[f.ui.Sort[v]%len(modes)]
 	}
 	if f.ui.Filter != "" || f.ui.Filtering {

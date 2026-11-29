@@ -515,7 +515,9 @@ limit turned away.
 The other views are **Keys** (in flight against `concurrent_requests`, rate
 against `requests_per_second`, token quota), **Models**, **Servers** (edge
 admission beside the server's own report: vLLM and SGLang running, waiting
-and KV cache use; Ollama's loaded models), **Requests**, and **Usage** (token
+and KV cache use; Ollama's loaded models), **Requests** (those in flight;
+`f` switches to the last 64 to finish, with status, result and timings, and
+a request's detail shows how it ended once it does), and **Usage** (token
 use per key, model or server over 1 hour, 24 hours and 7 days, from the
 accounting log, split into input, cached input, output and reasoning output;
 `s` sorts by any of the three, `d` switches between keys, models and

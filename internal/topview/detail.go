@@ -46,6 +46,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = "attention"
 	case "request":
 		title = "request " + id // its key is the first line
+	case "done":
+		title = "request " + id + " · finished"
 	case "day":
 		title = id
 	}
@@ -61,6 +63,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		lines, graphs = f.modelDetail(id)
 	case "request":
 		lines = f.requestDetail(id)
+	case "done":
+		lines = f.finishedDetail(id)
 	case "usage":
 		lines, graphs = f.usageDetail(id)
 	case "day":
@@ -419,6 +423,37 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
 	return out, []graph{{"req/s", m.spark(h, attempted), term.Ansi256(141), m.seq, "last 5m", [2]string{}, false}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}, false}}
+}
+
+// finishedDetail is how a request ended.
+func (f *frame) finishedDetail(id string) []line {
+	r := f.m.finished(id)
+	if r == nil {
+		return []line{plain("no longer among the last to finish")}
+	}
+	st, res := resultStyle(r.Status, r.ErrorClass)
+	ttfb := "none"
+	if r.TTFBMillis > 0 {
+		ttfb = dur(ms(r.TTFBMillis))
+	}
+	model := r.Model
+	if model == "" {
+		model = "(no such model)"
+	}
+	server := r.Server
+	if server == "" {
+		server = "no server"
+	}
+	return []line{
+		{{"key ", dim}, {r.KeyName, term.Style{Bold: true}}},
+		{{"user agent ", dim}, {r.UserAgent, term.Style{}}},
+		plain("%s %s → %s", r.Endpoint, model, server),
+		{{"ended ", dim}, {fmt.Sprintf("%d %s", r.Status, res), st},
+			{fmt.Sprintf(" · took %s · first byte %s · at %s", dur(ms(r.DurationMillis)), ttfb,
+				time.UnixMilli(r.FinishedMillis).In(f.m.Loc).Format("15:04:05")), term.Style{}}},
+		plain("out %s · tokens in %s, out %s", size(float64(r.BytesOut)), num(float64(r.TokensIn)), num(float64(r.TokensOut))),
+		{{"id ", dim}, {r.RequestID, dim}},
+	}
 }
 
 func (f *frame) requestDetail(id string) []line {

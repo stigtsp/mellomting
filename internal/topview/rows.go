@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,7 +109,11 @@ func viewRows(m *Model, ui *UIState) []row {
 	case Servers:
 		rows = serverRows(m)
 	case Requests:
-		rows = requestRows(m)
+		if ui.Finished {
+			rows = finishedRows(m)
+		} else {
+			rows = requestRows(m)
+		}
 	case Usage:
 		if ui.UsageDays {
 			rows = dayRows(m)
@@ -122,7 +127,7 @@ func viewRows(m *Model, ui *UIState) []row {
 			return !strings.Contains(strings.ToLower(m.show(ui, r.name)), f)
 		})
 	}
-	if modes := sortModes[ui.View]; len(modes) > 0 && !(ui.View == Usage && ui.UsageDays) {
+	if modes := sortModes[ui.View]; len(modes) > 0 && !unsorted(ui) {
 		i := ui.Sort[ui.View] % len(modes)
 		slices.SortStableFunc(rows, func(a, b row) int {
 			if modes[i] == "name" || modes[i] == "key" {
@@ -550,6 +555,57 @@ func usageTable(m *Model, which int) []usageRow {
 		return cmp.Compare(a.name, b.name)
 	})
 	return out
+}
+
+// unsorted is a list kept in time order, newest first: Usage by day,
+// finished requests.
+func unsorted(ui *UIState) bool {
+	return (ui.View == Usage && ui.UsageDays) || (ui.View == Requests && ui.Finished)
+}
+
+// finishedRows are the last requests to finish, newest first, as the
+// daemon sends them.
+func finishedRows(m *Model) []row {
+	rows := make([]row, 0, len(m.St.Recent))
+	for _, r := range m.St.Recent {
+		ttfb := styled("–", dim)
+		if r.TTFBMillis > 0 {
+			ttfb = txt(dur(ms(r.TTFBMillis)))
+		}
+		tokens := styled("–", dim)
+		if r.TokensIn > 0 || r.TokensOut > 0 {
+			tokens = txt(num(float64(r.TokensIn)) + " → " + num(float64(r.TokensOut)))
+		}
+		st, res := resultStyle(r.Status, r.ErrorClass)
+		rows = append(rows, row{id: r.RequestID, name: r.KeyName, kind: "done",
+			cells: []cell{txt(r.KeyName), txt(r.Model), txt(r.Server), styled(strconv.Itoa(r.Status), st), styled(res, st),
+				txt(dur(ms(r.DurationMillis))), ttfb, tokens, txt(size(float64(r.BytesOut))),
+				txt(time.UnixMilli(r.FinishedMillis).In(m.Loc).Format("15:04:05")), styled(r.UserAgent, dim)}})
+	}
+	return rows
+}
+
+// resultStyle is how a finished request's outcome reads: "ok", or its
+// error class, red for a server's failure.
+func resultStyle(status int, class string) (term.Style, string) {
+	switch {
+	case class == "" || class == "ok":
+		return term.Style{}, "ok"
+	case status >= 500 || class == "backend_stream_error":
+		return bad, class
+	case strings.HasPrefix(class, "client_"):
+		return dim, class
+	default:
+		return warn, class
+	}
+}
+
+// finishedColumns are the Requests page's columns for finished requests.
+func finishedColumns() []col {
+	return []col{{title: "KEY", w: 16}, {title: "MODEL", w: 18}, {title: "SERVER", w: 12, drop: 5}, {title: "STATUS", w: 6, right: true},
+		{title: "RESULT", w: 18}, {title: "TOOK", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 4},
+		{title: "TOKENS IN → OUT", w: 15, right: true, drop: 3}, {title: "BYTES OUT", w: 9, right: true, drop: 2},
+		{title: "ENDED", w: 8, right: true}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 }
 
 // dayRows is the Usage page by day: the last usagehist.Days days over

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mellomting/internal/adminapi"
+	"mellomting/internal/inflight"
 	"mellomting/internal/stats"
 	"mellomting/internal/usagehist"
 )
@@ -507,4 +508,14 @@ func dominant(m map[string]int64) (string, int64) {
 		}
 	}
 	return best, n
+}
+
+// finished is the request id among the last to finish, or nil.
+func (m *Model) finished(id string) *inflight.Finished {
+	for i := range m.St.Recent {
+		if m.St.Recent[i].RequestID == id {
+			return &m.St.Recent[i]
+		}
+	}
+	return nil
 }

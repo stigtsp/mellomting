@@ -37,4 +37,4 @@
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  s sort  / filter  r redact  p pause  ? help  q quit ├──────────────────╯
+╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-6 view  f in flight/finished  s sort  / filter  r redact  ? help  q quit ├─────╯

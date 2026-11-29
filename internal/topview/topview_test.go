@@ -662,6 +662,43 @@ func TestDetailStaysOnFinishedRequest(t *testing.T) {
 	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, id+" finished") {
 		t.Fatalf("detail after the request finished:\n%s", out)
 	}
+	// Once the daemon lists it among the last to finish, the detail
+	// says how it ended.
+	st.Recent = append([]inflight.Finished{{RequestID: id, KeyName: "coding_agents", Model: "chat-large", Server: "gpu1",
+		Endpoint: "POST /v1/chat/completions", Status: 502, ErrorClass: "backend_connect", DurationMillis: 40,
+		FinishedMillis: st.NowMillis}}, st.Recent...)
+	st.Stats.Seq++
+	m.Apply(st)
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "request "+id+" · finished") || !strings.Contains(out, "502 backend_connect") {
+		t.Fatalf("detail does not say how it ended:\n%s", out)
+	}
+}
+
+// f lists the last requests to finish, newest first whatever the sort,
+// redacted like the live ones.
+func TestFinishedRequests(t *testing.T) {
+	m, st := simModel(t)
+	if len(st.Recent) == 0 {
+		t.Fatal("the simulator sends no finished requests")
+	}
+	ui := NewUI(Options{})
+	ui.View = Requests
+	ui.handle(term.Key{Code: term.Rune, Rune: 's'}, m)
+	ui.handle(term.Key{Code: term.Rune, Rune: 'f'}, m)
+	rows := viewRows(m, &ui)
+	if len(rows) != len(st.Recent) || rows[0].id != st.Recent[0].RequestID || rows[len(rows)-1].id != st.Recent[len(st.Recent)-1].RequestID {
+		t.Fatalf("rows not in the daemon's order: %d of %d", len(rows), len(st.Recent))
+	}
+	out := Frame(m, ui, 120, 40).String()
+	for _, want := range []string{"last 64 to finish", "RESULT", "backend_connect", "f in flight/finished"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	ui.Redact = true
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "coding_agents") || strings.Contains(out, "agent-lab-6") {
+		t.Fatalf("a name in the redacted finished list:\n%s", out)
+	}
 }
 
 // Arrows move the selection while a filter is typed; h and l turn pages

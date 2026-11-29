@@ -16,6 +16,7 @@ var helpText = []struct{ key, text string }{
 	{"a", "on Overview, show more Attention lines; ⏎ on one opens what it names"},
 	{"s", "next sort order"},
 	{"d", "on Usage, next of keys, models and servers"},
+	{"f", "on Requests, those in flight or the last to finish"},
 	{"w", "on Usage, totals by name or a row per day; a day's detail splits it by d"},
 	{"/", "filter rows by name"},
 	{"r", "redact: black out addresses, key and agent names"},
