@@ -79,7 +79,10 @@ func TestStatsSourceAssembles(t *testing.T) {
 	}
 	src.router.RecordFailure("auto-gpu1-a")
 
-	st := src.Stats(0, 0)
+	st := src.Stats(0, -1)
+	if st.Logs != nil {
+		t.Fatal("logs sent unasked")
+	}
 	if len(st.Keys) != 1 || st.Keys[0].Inflight != 2 || st.Keys[0].ConcurrentRequests != 2 ||
 		st.Keys[0].HourUsed != 100 || st.Keys[0].TokensPerHour != 1000 || st.Keys[0].HourResetsMillis == 0 {
 		t.Fatalf("keys %+v", st.Keys)
@@ -100,7 +103,7 @@ func TestStatsSourceAssembles(t *testing.T) {
 	q := src.live.Begin("req_1", key.ID, key.Name, "", "", "POST /v1/chat/completions")
 	q.Finish(inflight.Finished{Status: 502, ErrorClass: "backend_connect"})
 	q.End()
-	if r := src.Stats(0, 0).Recent; len(r) != 1 || r[0].RequestID != "req_1" || r[0].ErrorClass != "backend_connect" {
+	if r := src.Stats(0, -1).Recent; len(r) != 1 || r[0].RequestID != "req_1" || r[0].ErrorClass != "backend_connect" {
 		t.Fatalf("recent %+v", r)
 	}
 

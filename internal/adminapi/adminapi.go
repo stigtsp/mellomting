@@ -64,10 +64,11 @@ func Handler(live *inflight.Registry, agents Agents, st StatsSource) http.Handle
 				}
 				since = n
 			}
-			var logsAfter uint64
+			// Logs only for a caller that asks: -1 is none.
+			logsAfter := int64(-1)
 			if v := r.URL.Query().Get("logs_after"); v != "" {
-				n, err := strconv.ParseUint(v, 10, 64)
-				if err != nil {
+				n, err := strconv.ParseInt(v, 10, 64)
+				if err != nil || n < 0 {
 					http.Error(w, "logs_after must be a non-negative integer", http.StatusBadRequest)
 					return
 				}

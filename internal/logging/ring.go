@@ -1,9 +1,11 @@
 package logging
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,8 @@ const (
 	// entryOverhead is a record's cost beyond its strings, for the byte
 	// bound.
 	entryOverhead = 64
+	// AccessMsg is the message of the per-request access line.
+	AccessMsg = "request"
 )
 
 // Entry is one log record as top shows it.
@@ -37,6 +41,12 @@ type Entry struct {
 	Msg        string `json:"msg"`
 	Attrs      []Attr `json:"attrs,omitempty"`
 }
+
+// minor is a record evicted before the rest: the access line, of which
+// a busy daemon writes many a second, and debug records. Without the
+// preference they would push the startup lines and warnings out of the
+// ring within a minute.
+func (e *Entry) minor() bool { return e.Msg == AccessMsg || e.Level == slog.LevelDebug.String() }
 
 // Attr is one field, its value as text. Groups flatten into dotted
 // keys.
@@ -90,15 +100,16 @@ func (r *Ring) add(e Entry) {
 	r.next++
 	r.entries = append(r.entries, e)
 	r.bytes += e.size()
-	drop := 0
-	for len(r.entries)-drop > RingEntries || (r.bytes > RingBytes && len(r.entries)-drop > 1) {
-		r.bytes -= r.entries[drop].size()
-		drop++
-	}
-	if drop > 0 {
-		// Copy down rather than reslice, so the backing array does not
-		// grow without bound.
-		r.entries = append(r.entries[:0], r.entries[drop:]...)
+	for len(r.entries) > RingEntries || (r.bytes > RingBytes && len(r.entries) > 1) {
+		// The oldest minor record goes, else the oldest. Removing from
+		// the middle copies down, so the backing array stays bounded;
+		// at RingEntries a scan and copy cost microseconds.
+		i := slices.IndexFunc(r.entries[:len(r.entries)-1], func(e Entry) bool { return e.minor() })
+		if i < 0 {
+			i = 0
+		}
+		r.bytes -= r.entries[i].size()
+		r.entries = slices.Delete(r.entries, i, i+1)
 	}
 }
 
@@ -116,8 +127,10 @@ func (r *Ring) Since(seq uint64, maxBytes int) (out []Entry, first uint64) {
 	}
 	first = r.entries[0].Seq
 	i := 0
+	// Seqs are increasing but, with minor records evicted from the
+	// middle, not contiguous.
 	if seq >= first {
-		i = int(seq - first + 1)
+		i, _ = slices.BinarySearchFunc(r.entries, seq+1, func(e Entry, s uint64) int { return cmp.Compare(e.Seq, s) })
 	}
 	used := 0
 	for ; i < len(r.entries); i++ {

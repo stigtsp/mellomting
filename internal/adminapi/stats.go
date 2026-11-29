@@ -33,7 +33,7 @@ type Stats struct {
 	// inflight.RecentCap; empty from a daemon without the ring.
 	Recent []inflight.Finished `json:"recent,omitempty"`
 	// Logs is the daemon's log records after the logs_after the request
-	// gave, oldest first, at most MaxLogBytes of them; LogsFirst is the
+	// gave (none without it), oldest first, at most MaxLogBytes of them; LogsFirst is the
 	// oldest record the daemon still holds, so a reader further behind
 	// knows it missed some. Both are empty from a daemon without the
 	// log ring.
@@ -100,5 +100,6 @@ type HealthInfo struct {
 // StatsSource assembles a Stats reply. The daemon implements it; the
 // handler only parses the request and encodes the result.
 type StatsSource interface {
-	Stats(since int64, logsAfter uint64) Stats
+	// logsAfter < 0 asks for no log records.
+	Stats(since, logsAfter int64) Stats
 }

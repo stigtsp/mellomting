@@ -58,7 +58,7 @@ func newMetricsPoller(cfg *config.Config, clients map[string]*backend.Client, lo
 	return backendmetrics.NewPoller(fetch, log)
 }
 
-func (s *statsSource) Stats(since int64, logsAfter uint64) adminapi.Stats {
+func (s *statsSource) Stats(since, logsAfter int64) adminapi.Stats {
 	now := time.Now()
 	out := adminapi.Stats{
 		NowMillis:     now.UnixMilli(),
@@ -76,7 +76,9 @@ func (s *statsSource) Stats(since int64, logsAfter uint64) adminapi.Stats {
 		Requests: s.live.Snapshot(),
 		Recent:   s.live.Recent(),
 	}
-	out.Logs, out.LogsFirst = s.logs.Since(logsAfter, adminapi.MaxLogBytes)
+	if logsAfter >= 0 {
+		out.Logs, out.LogsFirst = s.logs.Since(uint64(logsAfter), adminapi.MaxLogBytes)
+	}
 	if s.acc != nil {
 		out.Global.Accounting.Dropped = s.acc.Dropped()
 	}

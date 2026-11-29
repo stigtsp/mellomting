@@ -12,10 +12,10 @@ import (
 
 type fakeStats struct {
 	since     int64
-	logsAfter uint64
+	logsAfter int64
 }
 
-func (f *fakeStats) Stats(since int64, logsAfter uint64) Stats {
+func (f *fakeStats) Stats(since, logsAfter int64) Stats {
 	f.since, f.logsAfter = since, logsAfter
 	return Stats{
 		NowMillis: 1, Global: GlobalInfo{MaxInflight: 64, Inflight: 3},

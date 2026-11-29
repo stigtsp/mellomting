@@ -70,3 +70,23 @@ func TestRingBounds(t *testing.T) {
 		t.Fatalf("a disabled ring holds %d", len(got))
 	}
 }
+
+// A flood of access lines does not push out the startup lines and
+// warnings, and a reader still pages across the gaps it leaves.
+func TestRingKeepsWarningsOverAccessLines(t *testing.T) {
+	r := NewRing()
+	log, _ := NewWithRing(&bytes.Buffer{}, "info", "json", r)
+	log.Info("mellomting ready")
+	log.Warn("agent attach refused", "reason", "cap")
+	for range 3 * RingEntries {
+		log.Info(AccessMsg, "status", 200)
+	}
+	all, first := r.Since(0, 1<<30)
+	if first != 1 || all[0].Msg != "mellomting ready" || all[1].Msg != "agent attach refused" || len(all) != RingEntries {
+		t.Fatalf("first %d, %d entries, starting %q %q", first, len(all), all[0].Msg, all[1].Msg)
+	}
+	after, _ := r.Since(2, 1<<30)
+	if len(after) != RingEntries-2 || after[0].Seq <= 2 {
+		t.Fatalf("after 2: %d entries from %d", len(after), after[0].Seq)
+	}
+}
