@@ -15,6 +15,7 @@
 package stats
 
 import (
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -326,8 +327,11 @@ func (s *Store) Record(smp Sample) {
 	}
 	// A 2xx with an error class is a stream that broke after its
 	// headers: it counts under ok, which is the status the client got,
-	// and under broken, so a reader can tell it from a success.
-	broken := smp.Status < 400 && smp.ErrorClass != "" && smp.ErrorClass != "ok"
+	// and under broken, so a reader can tell it from a success. A client
+	// that hung up or stopped reading is not a failure of the server:
+	// pressing stop mid-answer would otherwise read as an error rate.
+	broken := smp.Status < 400 && smp.ErrorClass != "" && smp.ErrorClass != "ok" &&
+		!strings.HasPrefix(smp.ErrorClass, "client_")
 	ttfb, dur := smp.TTFB.Milliseconds(), smp.Duration.Milliseconds()
 	for _, se := range targets {
 		if se == nil {

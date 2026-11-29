@@ -31,7 +31,7 @@ var helpText = []struct{ key, text string }{
 	{"", ""},
 	{"", "Words"},
 	{"completed", "finished without an error"},
-	{"failed", "ended in an error from or on the way to the server, or broke mid-stream"},
+	{"failed", "ended in an error from or on the way to the server, or the server broke its stream; a client hanging up is not counted"},
 	{"refused", "turned away by a limit before reaching a server"},
 	{"tok/s", "prompt and output tokens together"},
 	{"TOKENS", "on Usage, tokens charged: input and output, or the reservation"},

@@ -11,9 +11,10 @@ import (
 //
 // OK, C4xx and C5xx count requests by the status the client got, and
 // partition every request that was not refused. Broken is the part of
-// OK whose stream failed after its headers; its class is in the
-// series' Errors: backend_stream_error, or client_canceled and
-// client_write_error when the client stopped reading. A request
+// OK whose stream the server broke after its headers, its class
+// (backend_stream_error) in the series' Errors; a client that stopped
+// reading mid-stream (client_canceled, client_write_error) is neither
+// broken nor an error. A request
 // finished without error is OK - Broken, and one that failed after it
 // was attempted is C5xx + Broken. TTFBHist counts
 // the TTFBN first bytes on HistEdgesMs as Hist counts durations.

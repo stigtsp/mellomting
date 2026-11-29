@@ -340,13 +340,16 @@ func TestBrokenStreamCountsAsFailure(t *testing.T) {
 	br := ok("k1", "m", "srv")
 	br.ErrorClass = "backend_stream_error"
 	s.Record(br)
+	stop := ok("k1", "m", "srv")
+	stop.ErrorClass = "client_canceled" // the user pressed stop
+	s.Record(stop)
 	c.add(time.Second)
 	e := s.Since(0, 1<<20)
-	if b := e.Global.Buckets[0]; b.OK != 3 || b.Broken != 1 || b.C5xx != 0 || b.Hist == nil {
+	if b := e.Global.Buckets[0]; b.OK != 4 || b.Broken != 1 || b.C5xx != 0 || b.Hist == nil {
 		t.Fatalf("bucket %+v", b)
 	}
 	for _, se := range []*SeriesExport{&e.Global, find(e, "key", "k1"), find(e, "server", "srv")} {
-		if se.Errors["backend_stream_error"] != 1 || len(se.Errors) != 1 || se.Requests != 3 {
+		if se.Errors["backend_stream_error"] != 1 || len(se.Errors) != 1 || se.Requests != 4 {
 			t.Fatalf("%s %s: requests %d errors %v", se.Dim, se.ID, se.Requests, se.Errors)
 		}
 	}
