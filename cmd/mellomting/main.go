@@ -425,6 +425,10 @@ func keyState(c *keyFlags) (cfg *config.Config, usersPath, pepperPath string, ex
 		fmt.Fprintf(os.Stderr, "mellomting: key: load config: %v\n", err)
 		return nil, "", "", 1
 	}
+	if cfg.Attach != nil {
+		fmt.Fprintf(os.Stderr, "mellomting: key: %s attaches to an edge and has no keys; manage keys on the edge\n", resolved)
+		return nil, "", "", 1
+	}
 	usersPath = cfg.Auth.UsersFile
 	pepperPath = cfg.Auth.PepperFile
 	if usersPath == "" {

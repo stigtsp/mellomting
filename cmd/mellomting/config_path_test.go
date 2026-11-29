@@ -439,3 +439,16 @@ func statGid(t *testing.T, path string) int {
 	}
 	return int(st.Sys().(*syscall.Stat_t).Gid)
 }
+
+// key commands on an agent's configuration say keys live on the edge,
+// instead of failing on the default users file an agent never has.
+func TestKeyOnAttachConfig(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(cfg, []byte("version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/agent.key\n  servers: [\"http://127.0.0.1:11434\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := captureOutput(t, func() int { return keyCmd([]string{"list", "--config", cfg}) })
+	if code != 1 || !strings.Contains(errOut, "on the edge") {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+}
