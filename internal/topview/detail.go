@@ -148,6 +148,44 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 	}
 }
 
+// breakdown is the 7-day split of a Usage row (its ids, one or more
+// under one shown name) by another dimension: the largest three and
+// the share of the rest.
+func (f *frame) breakdown(ids []string, by usagehist.Dim, total int64) line {
+	now := f.m.now()
+	sums := map[string]int64{}
+	for _, id := range ids {
+		for _, r := range f.m.usage.Breakdown(usagehist.Dim(f.ui.UsageDim), id, by, usagehist.Span, now) {
+			sums[f.m.usageName(int(by), r.ID)] += r.Charged
+		}
+	}
+	names := slices.SortedFunc(maps.Keys(sums), func(a, b string) int {
+		if c := cmp.Compare(sums[b], sums[a]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	l := line{{fmt.Sprintf("%-14s", usageDims[by]+" 7d"), dim}}
+	if len(names) == 0 || total <= 0 {
+		return append(l, seg{"none", dim})
+	}
+	var rest int64
+	for i, n := range names {
+		if i >= 3 {
+			rest += sums[n]
+			continue
+		}
+		if i > 0 {
+			l = append(l, seg{" · ", dim})
+		}
+		l = append(l, seg{n, term.Style{}}, seg{fmt.Sprintf(" %.0f%%", 100*float64(sums[n])/float64(total)), dim})
+	}
+	if rest > 0 {
+		l = append(l, seg{fmt.Sprintf(" · %d more %.0f%%", len(names)-3, 100*float64(rest)/float64(total)), dim})
+	}
+	return l
+}
+
 // widen repeats each value k times.
 func widen(v []float64, k int) []float64 {
 	if k <= 1 {
@@ -499,6 +537,11 @@ func (f *frame) usageDetail(name string) ([]line, []graph) {
 		}
 		if f.ui.UsageDim == int(usagehist.ByServer) && strings.HasPrefix(name, "agent-") {
 			lines = append(lines, plain("every attachment of this agent key, reconnects included"))
+		}
+		for by := range usagehist.Dim(len(usageDims)) {
+			if by != usagehist.Dim(f.ui.UsageDim) {
+				lines = append(lines, f.breakdown(u.ids, by, u.d7.Charged))
+			}
 		}
 		days := make([]float64, usagehist.Days)
 		for i, d := range u.daily {

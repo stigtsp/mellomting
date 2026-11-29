@@ -477,6 +477,7 @@ func requestRows(m *Model) []row {
 // one server) over three windows.
 type usageRow struct {
 	name             string
+	ids              []string // the history's names shown as name
 	h1, h24, d7, d31 usagehist.Row
 	hourly           [usagehist.Hours]usagehist.Row
 	daily            [usagehist.Days]usagehist.Row
@@ -506,6 +507,9 @@ func usageTable(m *Model, which int) []usageRow {
 			u = &usageRow{name: name}
 			byName[name] = u
 			order = append(order, name)
+		}
+		if !slices.Contains(u.ids, id) {
+			u.ids = append(u.ids, id)
 		}
 		return u
 	}

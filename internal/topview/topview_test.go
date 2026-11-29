@@ -400,6 +400,19 @@ func TestUsageMapsBackendsToServers(t *testing.T) {
 	if rows[0].name != "coding_agents" {
 		t.Fatalf("key id not resolved to its name: %v", rowNames(rows))
 	}
+	// The key's detail splits its 150 tokens by model (100 and 50) and
+	// by server, the generated backends folded into one.
+	ui.Sel[Usage], ui.Detail = rows[0].id, true
+	out := Frame(m, ui, 120, 40).String()
+	for _, want := range []string{"models 7d     chat-fast 67% · chat-large 33%", "servers 7d    gpu1 100%"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	ui.UsageDim, ui.Sel[Usage], ui.Redact = 2, "agent-lab", true
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "keys 7d") || strings.Contains(out, "doc_indexer") {
+		t.Fatalf("server detail's key split missing or not redacted:\n%s", out)
+	}
 }
 
 // hangingSource never answers until ctx ends, like a stuck daemon.
