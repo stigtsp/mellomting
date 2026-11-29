@@ -418,6 +418,12 @@ func TestDaily(t *testing.T) {
 	if all != 4 { // the 40-day-old record is out; the keyless one is in
 		t.Fatalf("total requests %d, want 4", all)
 	}
+	if on := h.OnDay(ByKey, "2026-11-28"); len(on) != 1 || on[0].ID != "k1" || on[0].Requests != 1 {
+		t.Fatalf("on the 28th: %+v", on)
+	}
+	if on := h.OnDay(ByModel, "2026-11-29"); len(on) != 1 || on[0].Requests != 2 {
+		t.Fatalf("models today: %+v", on)
+	}
 	if names := h.DayNames(ByKey); len(names) != 2 || names[0].ID != "k2" {
 		t.Fatalf("names %+v", names)
 	}

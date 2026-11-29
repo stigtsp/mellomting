@@ -92,6 +92,7 @@ type UIState struct {
 	Simulated bool
 	NoColor   bool
 	UsageDim  int
+	UsageDays bool // Usage lists days rather than names
 	AttnAll   bool // Overview shows every Attention line that fits
 	// Height is the terminal height of the last frame; it sets page
 	// size and how many items Overview lists.
@@ -197,6 +198,11 @@ func (ui *UIState) handle(k term.Key, m *Model) {
 			}
 		case r == 'd' && ui.View == Usage:
 			ui.UsageDim = (ui.UsageDim + 1) % len(usageDims)
+			if !ui.UsageDays {
+				ui.Detail = false // the rows are other names; a day stays the day
+			}
+		case r == 'w' && ui.View == Usage:
+			ui.UsageDays = !ui.UsageDays
 			ui.Detail = false
 		case r == '/':
 			ui.Filtering, ui.Filter = true, ""

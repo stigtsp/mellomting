@@ -517,9 +517,11 @@ against `requests_per_second`, token quota), **Models**, **Servers** (edge
 admission beside the server's own report: vLLM and SGLang running, waiting
 and KV cache use; Ollama's loaded models), **Requests**, and **Usage** (token
 use per key, model or server over 1 hour, 24 hours and 7 days, from the
-accounting log; `s` sorts by any of the three, `d` switches between keys,
-models and servers). Enter opens a detail box for the selected item. `?`
-lists the keys and explains the windows and terms.
+accounting log, split into input, cached input, output and reasoning output;
+`s` sorts by any of the three, `d` switches between keys, models and
+servers, and `w` lists the last 31 days one row each, a day's detail split
+by what `d` picks). Days are local dates. Enter opens a detail box for the
+selected item. `?` lists the keys and explains the windows and terms.
 
 Server reports come from `/metrics` (vLLM; SGLang started with
 `--enable-metrics`) or `/api/ps` (Ollama). A server that publishes neither

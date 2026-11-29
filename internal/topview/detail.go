@@ -32,6 +32,7 @@ type graph struct {
 	end   int64     // the newest value's index on its clock (seconds or hours), to align bins
 	span  string    // what the graph covers, named in its label unless the label does
 	axis  [2]string // when set, a line under the graph naming its oldest and newest ends
+	fill  bool      // widen each value to fill the width, for a few values each worth reading
 }
 
 // detail draws the selected item's box: what limits it, what it is
@@ -44,6 +45,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = "attention"
 	case "request":
 		title = "request " + id // its key is the first line
+	case "day":
+		title = id
 	}
 	f.box(x, y, w, h, title)
 	var lines []line
@@ -59,6 +62,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		lines = f.requestDetail(id)
 	case "usage":
 		lines, graphs = f.usageDetail(id)
+	case "day":
+		lines, graphs = f.dayDetail(id)
 	case "attn":
 		lines = attnDetail(r)
 	}
@@ -68,7 +73,7 @@ func (f *frame) detail(r row, x, y, w, h int) {
 	if len(graphs) > 0 && w >= 100 {
 		gw = w * 2 / 5
 		tw = w - 4 - gw - 2
-	} else if len(graphs) > 0 && kind == "usage" {
+	} else if len(graphs) > 0 && kind == "usage" && len(lines) <= 1 {
 		gw, tw = w-4, 0 // narrow: the hourly chart is the detail
 	}
 	if tw > 0 {
@@ -110,6 +115,9 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 		g := gs[i]
 		gy := y + i*each
 		binned := bin(g.vals, g.end, 2*w)
+		if g.fill && len(binned) > 0 {
+			binned = widen(binned, 2*w/len(binned))
+		}
 		top := niceCeil(maxOf(binned))
 		head := g.label
 		if g.span != "" {
@@ -133,6 +141,85 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 			f.s.Text(x, gy+1+r, l, term.Style{FG: g.color})
 		}
 	}
+}
+
+// widen repeats each value k times.
+func widen(v []float64, k int) []float64 {
+	if k <= 1 {
+		return v
+	}
+	out := make([]float64, 0, len(v)*k)
+	for _, x := range v {
+		for range k {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// tokenKinds splits a total into its kinds of tokens: input with the
+// part from the prefix cache, output with the part spent reasoning.
+func tokenKinds(label string, r usagehist.Row) []line {
+	share := func(part, of int64) string {
+		if part == 0 || of == 0 {
+			return ""
+		}
+		return fmt.Sprintf(" (%.0f%%)", 100*float64(part)/float64(of))
+	}
+	return []line{
+		{{fmt.Sprintf("%-14s", label), dim}, {"input " + num(float64(r.In)), term.Style{}},
+			{" · cached " + num(float64(r.Cached)) + share(r.Cached, r.In), term.Style{}}},
+		{{fmt.Sprintf("%-14s", ""), dim}, {"output " + num(float64(r.Out)), term.Style{}},
+			{" · reasoning " + num(float64(r.Reasoning)) + share(r.Reasoning, r.Out), term.Style{}}},
+	}
+}
+
+// dayIndex numbers the local day of t, for a graph's bins.
+func dayIndex(t time.Time) int64 {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+}
+
+// dayDetail is one day's totals, its kinds of tokens and the names that
+// used it in the dimension d selects.
+func (f *frame) dayDetail(date string) ([]line, []graph) {
+	if f.m.usage == nil {
+		return []line{plain("no history")}, nil
+	}
+	var day usagehist.Row
+	for _, d := range f.m.usage.Daily(0, "", f.m.now()) {
+		if d.ID == date {
+			day = d
+		}
+	}
+	lines := []line{{{fmt.Sprintf("%-14s", "charged"), dim}, {num(float64(day.Charged)) + " tokens", term.Style{Bold: true}},
+		{fmt.Sprintf(" · %s requests", num(float64(day.Requests))), term.Style{}}}}
+	lines = append(lines, tokenKinds("", day)...)
+	if day.Unknown > 0 {
+		lines = append(lines, line{{fmt.Sprintf("no usage reported for %s requests; each was charged the reservation", num(float64(day.Unknown))), warn}})
+	}
+	if date <= partialBefore(f.m) {
+		from, _ := f.m.usage.Covers()
+		lines = append(lines, line{{fmt.Sprintf("incomplete: the log is larger than top reads, and nothing before %s was read",
+			from.In(f.m.Loc).Format("Jan 2 15:04")), warn}})
+	}
+	by := usagehist.Dim(f.ui.UsageDim)
+	on := f.m.usage.OnDay(by, date)
+	if len(on) == 0 {
+		return lines, nil
+	}
+	lines = append(lines, line{{fmt.Sprintf("by %s (d)", strings.TrimSuffix(usageDims[by], "s")), dim}})
+	for _, r := range on {
+		share := ""
+		if day.Charged > 0 {
+			share = fmt.Sprintf("%3.0f%%", 100*float64(r.Charged)/float64(day.Charged))
+		}
+		lines = append(lines, line{{fmt.Sprintf("  %-16s", term.Truncate(f.m.usageName(int(by), r.ID), 16)), term.Style{}},
+			{fmt.Sprintf("%7s %s", num(float64(r.Charged)), share), term.Style{Bold: true}},
+			{fmt.Sprintf(" · in %s · cached %s · out %s · reasoning %s", num(float64(r.In)), num(float64(r.Cached)),
+				num(float64(r.Out)), num(float64(r.Reasoning))), dim}})
+	}
+	return lines, nil
 }
 
 func refusalsLine(label string, m map[string]int64, name func(string) string) line {
@@ -197,7 +284,7 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 		}
 	}
 	out = append(out, line{{"live models ", dim}, {counted(models), term.Style{}}}, line{{"live servers ", dim}, {counted(servers), term.Style{}}})
-	return out, []graph{{"offered/s", m.spark(h, offered), term.Ansi256(75), m.seq, "last 5m", [2]string{}}, {"refused/s", m.spark(h, refused), term.Ansi256(203), m.seq, "last 5m", [2]string{}}}
+	return out, []graph{{"offered/s", m.spark(h, offered), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false}, {"refused/s", m.spark(h, refused), term.Ansi256(203), m.seq, "last 5m", [2]string{}, false}}
 }
 
 func counted(m map[string]int) string {
@@ -267,11 +354,11 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 		}
 	}
 	out = append(out, line{{"live keys ", dim}, {counted(keys), term.Style{}}})
-	gs := []graph{{"admitted", m.spark(h, gAdmitted), term.Ansi256(114), m.seq, "last 5m", [2]string{}}}
+	gs := []graph{{"admitted", m.spark(h, gAdmitted), term.Ansi256(114), m.seq, "last 5m", [2]string{}, false}}
 	if s.metrics != nil && s.metrics.HasQueue {
-		gs = append(gs, graph{engineName(s.metrics.Engine) + " waiting", m.spark(h, gWaiting), term.Ansi256(214), m.seq, "last 5m", [2]string{}})
+		gs = append(gs, graph{engineName(s.metrics.Engine) + " waiting", m.spark(h, gWaiting), term.Ansi256(214), m.seq, "last 5m", [2]string{}, false})
 	} else {
-		gs = append(gs, graph{"req/s", m.spark(h, completed), term.Ansi256(75), m.seq, "last 5m", [2]string{}})
+		gs = append(gs, graph{"req/s", m.spark(h, completed), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false})
 	}
 	return out, gs
 }
@@ -297,7 +384,7 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 	if h != nil {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
-	return out, []graph{{"req/s", m.spark(h, completed), term.Ansi256(141), m.seq, "last 5m", [2]string{}}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}}}
+	return out, []graph{{"req/s", m.spark(h, completed), term.Ansi256(141), m.seq, "last 5m", [2]string{}, false}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}, false}}
 }
 
 func (f *frame) requestDetail(id string) []line {
@@ -332,23 +419,26 @@ func (f *frame) usageDetail(name string) ([]line, []graph) {
 			vals[i] = float64(h.Charged)
 		}
 		window := func(label string, r usagehist.Row) line {
-			return line{{fmt.Sprintf("%-12s", label), dim}, {fmt.Sprintf("%s tokens", num(float64(r.Charged))), term.Style{Bold: true}},
+			return line{{fmt.Sprintf("%-14s", label), dim}, {fmt.Sprintf("%s tokens", num(float64(r.Charged))), term.Style{Bold: true}},
 				{fmt.Sprintf(" · %s requests", num(float64(r.Requests))), term.Style{}}}
 		}
-		lines := []line{window("last hour", u.h1), window("last 24h", u.h24), window("last 7 days", u.d7)}
-		d7 := u.d7
-		split := fmt.Sprintf("7 days: in %s · out %s · cached %s", num(float64(d7.In)), num(float64(d7.Out)), num(float64(d7.Cached)))
-		if d7.In > 0 {
-			split += fmt.Sprintf(" (%.0f%% of input)", 100*float64(d7.Cached)/float64(d7.In))
-		}
-		lines = append(lines, plain("%s", split))
-		if d7.Unknown > 0 {
-			lines = append(lines, line{{fmt.Sprintf("no usage reported for %s requests; each was charged the reservation", num(float64(d7.Unknown))), warn}})
+		lines := []line{window("last hour", u.h1), window("last 24h", u.h24), window("last 7 days", u.d7),
+			window(fmt.Sprintf("last %d days", usagehist.Days), u.d31)}
+		lines = append(lines, tokenKinds("7 days", u.d7)...)
+		if u.d7.Unknown > 0 {
+			lines = append(lines, line{{fmt.Sprintf("no usage reported for %s requests in 7 days; each was charged the reservation", num(float64(u.d7.Unknown))), warn}})
 		}
 		if f.ui.UsageDim == int(usagehist.ByServer) && strings.HasPrefix(name, "agent-") {
 			lines = append(lines, plain("every attachment of this agent key, reconnects included"))
 		}
-		return lines, []graph{{"tokens charged per hour", vals, term.Ansi256(141), f.m.now().Unix() / 3600, "", [2]string{"7 days ago", "now"}}}
+		days := make([]float64, usagehist.Days)
+		for i, d := range u.daily {
+			days[i] = float64(d.Charged)
+		}
+		return lines, []graph{
+			{"tokens charged per hour", vals, term.Ansi256(141), f.m.now().Unix() / 3600, "", [2]string{"7 days ago", "now"}, false},
+			{"tokens charged per day", days, term.Ansi256(141), dayIndex(f.m.now()), "", [2]string{fmt.Sprintf("%d days ago", usagehist.Days-1), "today"}, true},
+		}
 	}
 	return []line{plain("no history")}, nil
 }

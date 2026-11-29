@@ -32,6 +32,7 @@ type cell struct {
 	st    term.Style
 	meter float64   // fraction 0..1 drawn as a bar before text; <0 none
 	graph []float64 // drawn as one row of braille when set
+	hbar  float64   // fraction 0..1 drawn as a bar across the cell; 0 none
 	gtop  float64   // the graph's scale; 0 scales to its own peak
 	color term.Color
 }
@@ -76,12 +77,22 @@ func columns(v View) []col {
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
-		return []col{{title: "NAME", w: 14, flex: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true},
+		// The kinds of tokens outlast the request counts and the hour.
+		return []col{{title: "NAME", w: 14, flex: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true, drop: 5},
 			{title: "REQ 24H", w: 8, right: true, drop: 3}, {title: "TOK 24H", w: 8, right: true}, {title: "REQ 7D", w: 7, right: true, drop: 2},
-			{title: "TOK 7D", w: 7, right: true}, {title: "IN 7D", w: 7, right: true, drop: 5}, {title: "OUT 7D", w: 7, right: true, drop: 5},
-			{title: "CACHED 7D", w: 9, right: true, drop: 6}, {title: "NO USAGE 7D", w: 11, right: true, drop: 1}}
+			{title: "TOK 7D", w: 7, right: true}, {title: "IN 7D", w: 7, right: true, drop: 8}, {title: "OUT 7D", w: 7, right: true, drop: 9},
+			{title: "CACHED 7D", w: 9, right: true, drop: 6}, {title: "REASONING 7D", w: 12, right: true, drop: 7},
+			{title: "NO USAGE 7D", w: 11, right: true, drop: 1}}
 	}
 	return nil
+}
+
+// dayColumns are the Usage page's columns by day.
+func dayColumns() []col {
+	return []col{{title: "DAY", w: 10}, {title: "REQUESTS", w: 8, right: true}, {title: "TOKENS", w: 7, right: true},
+		{title: "INPUT", w: 7, right: true, drop: 6}, {title: "CACHED", w: 7, right: true, drop: 5}, {title: "CACHED %", w: 8, right: true, drop: 3},
+		{title: "OUTPUT", w: 7, right: true, drop: 7}, {title: "REASONING", w: 9, right: true, drop: 4},
+		{title: "NO USAGE", w: 8, right: true, drop: 2}, {title: "", w: 10, flex: true, drop: 1}}
 }
 
 // viewRows lists the current view's items, filtered and sorted.
@@ -99,7 +110,11 @@ func viewRows(m *Model, ui *UIState) []row {
 	case Requests:
 		rows = requestRows(m)
 	case Usage:
-		rows = usageRows(m, ui.UsageDim)
+		if ui.UsageDays {
+			rows = dayRows(m)
+		} else {
+			rows = usageRows(m, ui.UsageDim)
+		}
 	}
 	if ui.Filter != "" {
 		f := strings.ToLower(ui.Filter)
@@ -107,7 +122,7 @@ func viewRows(m *Model, ui *UIState) []row {
 			return !strings.Contains(strings.ToLower(m.show(ui, r.name)), f)
 		})
 	}
-	if modes := sortModes[ui.View]; len(modes) > 0 {
+	if modes := sortModes[ui.View]; len(modes) > 0 && !(ui.View == Usage && ui.UsageDays) {
 		i := ui.Sort[ui.View] % len(modes)
 		slices.SortStableFunc(rows, func(a, b row) int {
 			if modes[i] == "name" || modes[i] == "key" {
@@ -454,9 +469,10 @@ func requestRows(m *Model) []row {
 // usageRow sums one name's history rows (several backends may map to
 // one server) over three windows.
 type usageRow struct {
-	name        string
-	h1, h24, d7 usagehist.Row
-	hourly      [usagehist.Hours]usagehist.Row
+	name             string
+	h1, h24, d7, d31 usagehist.Row
+	hourly           [usagehist.Hours]usagehist.Row
+	daily            [usagehist.Days]usagehist.Row
 }
 
 // usageName is how a Usage row is shown: a key by its name, a model or
@@ -491,8 +507,18 @@ func usageTable(m *Model, which int) []usageRow {
 		dst.In += r.In
 		dst.Out += r.Out
 		dst.Cached += r.Cached
+		dst.Reasoning += r.Reasoning
 		dst.Charged += r.Charged
 		dst.Unknown += r.Unknown
+	}
+	// Every name of the month gets a row, the ones idle all week too.
+	for _, r := range m.usage.DayNames(d) {
+		u := get(r.ID)
+		add(&u.d31, r)
+		days := m.usage.Daily(d, r.ID, now)
+		for i := range days {
+			add(&u.daily[i], days[i])
+		}
 	}
 	for _, r := range m.usage.Totals(d, usagehist.Span, now) {
 		u := get(r.ID)
@@ -516,9 +542,85 @@ func usageTable(m *Model, which int) []usageRow {
 		if c := cmp.Compare(b.d7.Charged, a.d7.Charged); c != 0 {
 			return c
 		}
+		if c := cmp.Compare(b.d31.Charged, a.d31.Charged); c != 0 {
+			return c
+		}
 		return cmp.Compare(a.name, b.name)
 	})
 	return out
+}
+
+// dayRows is the Usage page by day: the last usagehist.Days days over
+// every record, newest first, idle days included, so a gap shows.
+func dayRows(m *Model) []row {
+	if m.usage == nil {
+		return nil
+	}
+	days := m.usage.Daily(0, "", m.now())
+	cut := partialBefore(m)
+	var peak int64
+	for _, d := range days {
+		peak = max(peak, d.Charged)
+	}
+	rows := make([]row, 0, len(days))
+	for i := len(days) - 1; i >= 0; i-- {
+		d := days[i]
+		t, _ := time.ParseInLocation("2006-01-02", d.ID, m.Loc)
+		name := t.Format("Mon Jan 2")
+		var nameSt term.Style
+		if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			nameSt = dim
+		}
+		if i == len(days)-1 {
+			name, nameSt = "today", term.Style{Bold: true}
+		}
+		partial := d.ID <= cut
+		if partial {
+			name, nameSt = name+" …", dim
+		}
+		n := func(v int64) cell {
+			if v == 0 || partial {
+				return styled(num(float64(v)), dim)
+			}
+			return txt(num(float64(v)))
+		}
+		unknown := styled("0", dim)
+		if d.Unknown > 0 {
+			unknown = styled(num(float64(d.Unknown)), warn)
+		}
+		var bar float64
+		if peak > 0 {
+			bar = float64(d.Charged) / float64(peak)
+		}
+		tok := n(d.Charged)
+		tok.st.Bold = true
+		rows = append(rows, row{id: d.ID, name: name, kind: "day",
+			cells: []cell{styled(name, nameSt), n(d.Requests), tok, n(d.In), n(d.Cached), cachedShare(d),
+				n(d.Out), n(d.Reasoning), unknown, {hbar: bar, color: term.Ansi256(141), meter: -1}}})
+	}
+	return rows
+}
+
+// partialBefore is the last date the read budget cut short, as Daily
+// names it, or "" when the whole span was read: that day and those
+// before it are missing records.
+func partialBefore(m *Model) string {
+	if m.usage == nil || !m.usage.Truncated() {
+		return ""
+	}
+	from, _ := m.usage.Covers()
+	if from.IsZero() {
+		return ""
+	}
+	return from.In(m.Loc).Format("2006-01-02")
+}
+
+// cachedShare is the part of input served from the prefix cache.
+func cachedShare(r usagehist.Row) cell {
+	if r.In == 0 {
+		return styled("–", dim)
+	}
+	return txt(fmt.Sprintf("%.0f%%", 100*float64(r.Cached)/float64(r.In)))
 }
 
 func usageRows(m *Model, which int) []row {
@@ -533,7 +635,7 @@ func usageRows(m *Model, which int) []row {
 			cells: []cell{txt(u.name), txt(num(float64(u.h1.Requests))), txt(num(float64(u.h1.Charged))),
 				txt(num(float64(u.h24.Requests))), txt(num(float64(u.h24.Charged))), txt(num(float64(u.d7.Requests))),
 				styled(num(float64(u.d7.Charged)), term.Style{Bold: true}), txt(num(float64(u.d7.In))), txt(num(float64(u.d7.Out))),
-				txt(num(float64(u.d7.Cached))), unknown}})
+				txt(num(float64(u.d7.Cached))), txt(num(float64(u.d7.Reasoning))), unknown}})
 	}
 	return rows
 }

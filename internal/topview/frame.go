@@ -2,6 +2,7 @@ package topview
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"mellomting/internal/inflight"
 	"mellomting/internal/stats"
 	"mellomting/internal/topview/term"
+	"mellomting/internal/usagehist"
 )
 
 // The smallest terminal top lays out in; below it, it says so.
@@ -268,7 +270,7 @@ func (f *frame) hints() {
 	case Overview:
 		items = []string{"↑↓ select", "⏎ detail", "esc close", "←→ 1-6 view", "a attention", "r redact", "p pause", "? help", "q quit"}
 	case Usage:
-		items = slices.Insert(items, 5, "d keys/models/servers")
+		items = slices.Insert(items, 4, "w names/days", "d keys/models/servers")
 	}
 	if f.ui.Filtering {
 		items = []string{"filter: " + f.ui.Filter + "▏", "↑↓ select", "⏎ done", "esc clear", "^C quit"}
@@ -468,7 +470,10 @@ func (f *frame) table(top int) {
 		f.put(2, top+2, f.w-4, why, warn, false)
 	} else {
 		cols := columns(f.ui.View)
-		if f.ui.View == Usage {
+		switch {
+		case f.ui.View == Usage && f.ui.UsageDays:
+			cols = dayColumns()
+		case f.ui.View == Usage:
 			cols[0].title = usageHeads[f.ui.UsageDim]
 		}
 		shown := sel
@@ -496,6 +501,9 @@ func (f *frame) tableTitle(n int) string {
 	t := fmt.Sprintf("%s · %d", v, n)
 	if v == Usage {
 		t = fmt.Sprintf("Usage · %s", usageDims[f.ui.UsageDim])
+		if f.ui.UsageDays {
+			t = fmt.Sprintf("Usage · by day · last %d days · detail by %s", usagehist.Days, strings.TrimSuffix(usageDims[f.ui.UsageDim], "s"))
+		}
 		if f.m.usage != nil {
 			from, to := f.m.usage.Covers()
 			if !from.IsZero() {
@@ -509,7 +517,7 @@ func (f *frame) tableTitle(n int) string {
 			}
 		}
 	}
-	if modes := sortModes[v]; len(modes) > 0 {
+	if modes := sortModes[v]; len(modes) > 0 && !(v == Usage && f.ui.UsageDays) {
 		t += " · sort " + modes[f.ui.Sort[v]%len(modes)]
 	}
 	if f.ui.Filter != "" || f.ui.Filtering {
@@ -627,6 +635,10 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		f.s.Text(x, y, line, term.Style{FG: c.color, BG: row.BG})
 		return
 	}
+	if c.hbar > 0 {
+		f.s.Text(x, y, hbar(c.hbar, w), term.Style{FG: c.color, BG: row.BG})
+		return
+	}
 	if c.meter >= 0 && w >= 8 {
 		mw := min(5, w-term.Width(c.text)-1)
 		if mw >= 2 {
@@ -638,6 +650,17 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 		}
 	}
 	f.put(x, y, w, c.text, base, right)
+}
+
+// hbar is frac of w cells as a bar in eighths of a cell, at least one
+// eighth for any part above zero.
+func hbar(frac float64, w int) string {
+	n := max(1, int(math.Round(min(frac, 1)*float64(8*w))))
+	s := strings.Repeat("█", n/8)
+	if r := n % 8; r > 0 {
+		s += string([]rune(" ▏▎▍▌▋▊▉")[r])
+	}
+	return s
 }
 
 // emptyText says why a page has no rows.

@@ -377,16 +377,19 @@ var usageBackend = map[string][]string{
 	"embed-small": {"auto-gpu2-1f2e3d4c5b6a", "auto-edge2-9a8b7c6d5e4f"},
 }
 
-// WriteUsage writes seven days of accounting records ending at the
-// current simulated second, busier in working hours, in the daemon's
-// usage.jsonl format.
+// WriteUsage writes a month of accounting records ending at the
+// current simulated second, busier in working hours and on weekdays, in
+// the daemon's usage.jsonl format.
 func (s *Sim) WriteUsage(w io.Writer) error {
 	bw := bufio.NewWriter(w)
 	enc := json.NewEncoder(bw)
 	r := rand.New(rand.NewPCG(s.seed, 99))
 	end := s.now
-	for t := end.Add(-7 * 24 * time.Hour).Truncate(time.Hour); t.Before(end); t = t.Add(time.Hour) {
+	for t := end.Add(-31 * 24 * time.Hour).Truncate(time.Hour); t.Before(end); t = t.Add(time.Hour) {
 		busy := 0.3 + 0.7*math.Max(0, math.Sin(float64(t.Hour()-6)/24*2*math.Pi))
+		if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			busy *= 0.35
+		}
 		for _, k := range keys {
 			if k.share == 0 {
 				continue
@@ -404,6 +407,9 @@ func (s *Sim) WriteUsage(w io.Writer) error {
 					"key_id": k.id, "model": model, "backend": bs[r.IntN(len(bs))], "endpoint": "/v1/chat/completions",
 					"status": 200, "input_tokens": in, "output_tokens": out, "total_tokens": in + out,
 					"cached_tokens": in / 4, "usage_status": status, "charged_tokens": in + out,
+				}
+				if model == "chat-large" { // the reasoning model
+					rec["reasoning_tokens"] = out / 3
 				}
 				if err := enc.Encode(rec); err != nil {
 					return err

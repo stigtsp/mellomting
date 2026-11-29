@@ -81,7 +81,7 @@ func writeUsage(t *testing.T, lines []string) *usagehist.History {
 	if err := os.WriteFile(p, []byte(strings.Join(lines, "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := usagehist.Open(p, simStart)
+	h, err := usagehist.OpenIn(p, simStart, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,5 +678,44 @@ func TestNavigationKeys(t *testing.T) {
 	ui.handle(term.Key{Code: term.Rune, Rune: 'h'}, m)
 	if ui.View != Keys {
 		t.Fatalf("h went to %v", ui.View)
+	}
+}
+
+// w lists the month by day, newest first whatever the sort; a day's
+// detail splits it by the dimension d picks, every kind of token shown.
+func TestUsageByDay(t *testing.T) {
+	m, _ := simModel(t)
+	m.SetUsage(writeUsage(t, []string{
+		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-agents","model":"m1","backend":"auto-gpu1-aaaaaaaaaaaa","input_tokens":80,"cached_tokens":20,"output_tokens":20,"reasoning_tokens":5,"charged_tokens":100,"status":200,"usage_status":"exact"}` + "\n",
+		`{"time":"` + simStart.AddDate(0, 0, -20).Format(time.RFC3339) + `","key_id":"k-index","model":"m2","backend":"b","charged_tokens":7,"status":200,"usage_status":"exact"}` + "\n",
+	}), "")
+	ui := NewUI(Options{})
+	ui.View = Usage
+	ui.handle(term.Key{Code: term.Rune, Rune: 's'}, m)
+	ui.handle(term.Key{Code: term.Rune, Rune: 'w'}, m)
+	rows := viewRows(m, &ui)
+	if len(rows) != usagehist.Days || rows[0].name != "today" || rows[20].id != simStart.AddDate(0, 0, -20).Format("2006-01-02") {
+		t.Fatalf("day rows: %d, first %q, 20th %q", len(rows), rows[0].name, rows[20].id)
+	}
+	ui.Sel[Usage] = rows[0].id
+	ui.handle(term.Key{Code: term.Enter}, m)
+	out := Frame(m, ui, 120, 40).String()
+	for _, want := range []string{"Usage · by day", "REASONING", "cached 20 (25%)", "reasoning 5 (25%)", "by key (d)", "coding_agents"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	ui.handle(term.Key{Code: term.Rune, Rune: 'd'}, m)
+	ui.handle(term.Key{Code: term.Rune, Rune: 'd'}, m)
+	if !ui.Detail {
+		t.Fatal("d closed the day's detail")
+	}
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "by server (d)") || !strings.Contains(out, "gpu1") {
+		t.Fatalf("not split by server:\n%s", out)
+	}
+	ui.Redact = true
+	ui.handle(term.Key{Code: term.Rune, Rune: 'd'}, m) // back to keys
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "coding_agents") {
+		t.Fatalf("a key name in a redacted day:\n%s", out)
 	}
 }

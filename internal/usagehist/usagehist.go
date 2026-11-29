@@ -644,6 +644,26 @@ func (h *History) Daily(dim Dim, id string, now time.Time) [Days]Row {
 	return out
 }
 
+// OnDay is each name's totals on date (2006-01-02, as Daily names its
+// rows) in dim, largest charge first; nil for a date not kept.
+func (h *History) OnDay(dim Dim, date string) []Row {
+	t, err := time.ParseInLocation("2006-01-02", date, h.loc)
+	if err != nil {
+		return nil
+	}
+	day := h.dayKey(t)
+	var out []Row
+	for id, days := range h.days[dim] {
+		if b := days[day]; b != nil {
+			r := *b
+			r.ID = id
+			out = append(out, r)
+		}
+	}
+	sortRows(out)
+	return out
+}
+
 // DayNames lists every name with a record in the last Days days in dim,
 // largest charge first.
 func (h *History) DayNames(dim Dim) []Row {
