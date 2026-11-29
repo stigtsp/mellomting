@@ -42,7 +42,7 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 		fmt.Fprint(w, " "+paint("1;38;5;214", "REDACTED"))
 	}
 	fmt.Fprintf(w, "\nin flight %d of %d  offered %s/s  completed %s/s  failed %s/s  refused %s/s",
-		st.Global.Inflight, st.Global.MaxInflight, num(m.rate(g, offered)), num(m.rate(g, completed)), num(m.rate(g, failed)), num(m.rate(g, refused)))
+		st.Global.Inflight, st.Global.MaxInflight, num(m.rate(g, offered)), num(m.rate(g, succeeded)), num(m.rate(g, failed)), num(m.rate(g, refused)))
 	if reason != "" {
 		fmt.Fprintf(w, " (mostly %s)", limitName(reason))
 	}

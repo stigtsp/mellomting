@@ -535,8 +535,14 @@ func TestHelp(t *testing.T) {
 		t.Fatal("no ? help hint at 80 columns")
 	}
 	ui.handle(term.Key{Code: term.Rune, Rune: '?'}, m)
-	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"Help", "mean of the last 10 seconds", "AT LIMIT", "cooldown"} {
+	ui.Height = 40
+	var out string
+	for range helpPages(40) {
+		out += Frame(m, ui, 120, 40).String()
+		ui.handle(term.Key{Code: term.Enter}, m)
+	}
+	ui.Help = 1
+	for _, want := range []string{"Help", "mean of the last 10 seconds", "AT LIMIT", "cooldown", "rescued"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help lacks %q", want)
 		}

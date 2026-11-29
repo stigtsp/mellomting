@@ -172,11 +172,11 @@ func (f *frame) header() int {
 	g := &m.global
 	pw := (f.w - 2) / 2
 	reason, _ := m.refusalReason(g, 10)
-	compRate, offRate := m.rate(g, completed), m.rate(g, offered)
+	compRate, offRate := m.rate(g, succeeded), m.rate(g, offered)
 	full5 := func(fn func(b *stats.BucketExport) float64) []float64 { return g.values(m.seq, window, fn) }
 	// Failures are on the summary line below; the subtitle has room for
 	// one figure.
-	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", full5(completed), 0, num)
+	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", full5(succeeded), 0, num)
 	// Tokens are prompt and output together, as in every table; a
 	// surge of long prompts loads a server as much as long answers do.
 	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), full5(tokAll), term.Ansi256(141), num)

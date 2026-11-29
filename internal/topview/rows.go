@@ -177,7 +177,7 @@ func keyRows(m *Model) []row {
 	add := func(id, name string, k *adminapi.KeyInfo) {
 		seen[id] = true
 		h := m.get("key", id)
-		rps := m.rate(h, completed)
+		rps := m.rate(h, attempted)
 		refMin := m.perMin(h, refused)
 		tok := m.rate(h, tokAll)
 		r := row{id: id, name: name, kind: "key"}
@@ -264,13 +264,15 @@ func modelRows(m *Model) []row {
 	var rows []row
 	for _, name := range slices.Sorted(mapsKeys(names)) {
 		h := m.get("model", name)
-		rps, tok := m.rate(h, completed), m.rate(h, tokAll)
+		rps, tok := m.rate(h, attempted), m.rate(h, tokAll)
 		errMin, refMin := m.perMin(h, failed), m.perMin(h, refused)
 		p50, ttfb := styled("–", dim), styled("–", dim)
 		if v, ok := m.percentile(h, 0.5); ok {
 			p50 = txt(dur(ms(v)))
 		}
-		if d, ok := m.ttfb(h); ok {
+		if p, ok := m.ttfbPercentile(h, 0.5); ok {
+			ttfb = txt(dur(ms(p)))
+		} else if d, ok := m.ttfb(h); ok {
 			ttfb = txt(dur(d))
 		}
 		errCell := styled("0", dim)
@@ -285,7 +287,7 @@ func modelRows(m *Model) []row {
 		slices.Sort(srv)
 		rows = append(rows, row{id: name, name: name, kind: "model",
 			cells: []cell{txt(name), txt(num(rps)), txt(num(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
-				{graph: m.spark(h, completed), color: term.Ansi256(141), meter: -1}},
+				{graph: m.spark(h, attempted), color: term.Ansi256(141), meter: -1}},
 			sortv: []float64{rps, tok, errMin, 0}})
 	}
 	return rows
@@ -402,7 +404,7 @@ func serverRows(m *Model) []row {
 	now := m.now()
 	for _, s := range servers(m) {
 		h := m.get("server", s.name)
-		rps, errMin := m.rate(h, completed), m.perMin(h, failed)
+		rps, errMin := m.rate(h, attempted), m.perMin(h, failed)
 		slots := txt(fmt.Sprintf("%d", s.admitted))
 		load := 0.0
 		if s.max > 0 {
@@ -430,7 +432,7 @@ func serverRows(m *Model) []row {
 		kind := s.kind
 		rows = append(rows, row{id: s.name, name: s.name, kind: "server",
 			cells: []cell{txt(s.name), styled(kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
-				{graph: m.spark(h, completed), color: term.Ansi256(114), meter: -1}},
+				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}
 	return rows

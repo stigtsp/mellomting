@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"mellomting/internal/stats"
 	"mellomting/internal/topview/term"
 	"mellomting/internal/usagehist"
 )
@@ -225,6 +226,41 @@ func (f *frame) dayDetail(date string) ([]line, []graph) {
 	return lines, nil
 }
 
+// latencyLines are the 5m duration and first-byte percentiles, and the
+// retries behind them when there were any.
+func latencyLines(m *Model, h *hist) []line {
+	var out []line
+	pct := func(label string, f func(*hist, float64) (int64, bool)) {
+		p50, ok := f(h, 0.5)
+		if !ok {
+			return
+		}
+		p95, _ := f(h, 0.95)
+		p99, _ := f(h, 0.99)
+		out = append(out, line{{fmt.Sprintf("%-11s", label), dim},
+			{fmt.Sprintf("p50 %s · p95 %s · p99 %s", dur(ms(p50)), dur(ms(p95)), dur(ms(p99))), term.Style{}}})
+	}
+	pct("duration", m.percentile)
+	pct("first byte", m.ttfbPercentile)
+	if _, ok := m.ttfbPercentile(h, 0.5); !ok {
+		if t, ok := m.ttfb(h); ok { // a daemon without the histogram
+			out = append(out, line{{fmt.Sprintf("%-11s", "first byte"), dim}, {"mean " + dur(t), term.Style{}}})
+		}
+	}
+	sum := func(f func(*stats.BucketExport) float64) (n float64) {
+		for _, v := range m.spark(h, f) {
+			n += v
+		}
+		return n
+	}
+	if r := sum(retries); r > 0 {
+		out = append(out, line{{fmt.Sprintf("%-11s", "retries 5m"), dim},
+			{fmt.Sprintf("%s · %s on another server · %s rescued",
+				num(r), num(sum(fallbacks)), num(sum(rescued))), term.Style{}}})
+	}
+	return out
+}
+
 func refusalsLine(label string, m map[string]int64, name func(string) string) line {
 	if len(m) == 0 {
 		return line{{label + " none", dim}}
@@ -275,7 +311,8 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 			out = append(out, q)
 		}
 	}
-	out = append(out, plain("req/s %s · tok/s %s · refused %s/min", num(m.rate(h, completed)), num(m.rate(h, tokAll)), num(m.perMin(h, refused))))
+	out = append(out, plain("req/s %s · tok/s %s · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)), num(m.perMin(h, refused))))
+	out = append(out, latencyLines(m, h)...)
 	if h != nil {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
@@ -319,7 +356,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	if s.queueMax > 0 || s.queued > 0 {
 		slots = append(slots, seg{" · queue ", dim}, seg{fmt.Sprintf("%d/%d", s.queued, s.queueMax), term.Style{}})
 	}
-	slots = append(slots, seg{fmt.Sprintf(" · req/s %s · failed %s/min", num(m.rate(h, completed)), num(m.perMin(h, failed))), dim})
+	slots = append(slots, seg{fmt.Sprintf(" · req/s %s · failed %s/min", num(m.rate(h, attempted)), num(m.perMin(h, failed))), dim})
 	out = append(out, slots)
 	eng, est := engine(s.metrics)
 	out = append(out, line{{"engine ", dim}, {eng, est}})
@@ -347,6 +384,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 		models = "none yet" // an agent still discovering its server's models
 	}
 	out = append(out, line{{"models ", dim}, {models, term.Style{}}})
+	out = append(out, latencyLines(m, h)...)
 	if h != nil {
 		out = append(out, refusalsLine("failed 5m:", h.errors, nil))
 	}
@@ -361,7 +399,7 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	if s.metrics != nil && s.metrics.HasQueue {
 		gs = append(gs, graph{engineName(s.metrics.Engine) + " waiting", m.spark(h, gWaiting), term.Ansi256(214), m.seq, "last 5m", [2]string{}, false})
 	} else {
-		gs = append(gs, graph{"req/s", m.spark(h, completed), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false})
+		gs = append(gs, graph{"req/s", m.spark(h, attempted), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false})
 	}
 	return out, gs
 }
@@ -373,21 +411,14 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 	slices.Sort(srv)
 	out := []line{
 		{{"served by ", dim}, {strings.Join(srv, ", "), term.Style{}}},
-		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, completed)), num(m.rate(h, tokAll)),
+		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)),
 			num(m.perMin(h, failed)), num(m.perMin(h, refused))),
 	}
-	if p50, ok := m.percentile(h, 0.5); ok {
-		p95, _ := m.percentile(h, 0.95)
-		l := plain("duration p50 %s · p95 %s", dur(ms(p50)), dur(ms(p95)))
-		if t, ok := m.ttfb(h); ok {
-			l = append(l, seg{fmt.Sprintf(" · first byte %s", dur(t)), term.Style{}})
-		}
-		out = append(out, l)
-	}
+	out = append(out, latencyLines(m, h)...)
 	if h != nil {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
-	return out, []graph{{"req/s", m.spark(h, completed), term.Ansi256(141), m.seq, "last 5m", [2]string{}, false}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}, false}}
+	return out, []graph{{"req/s", m.spark(h, attempted), term.Ansi256(141), m.seq, "last 5m", [2]string{}, false}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}, false}}
 }
 
 func (f *frame) requestDetail(id string) []line {
