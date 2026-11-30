@@ -55,13 +55,18 @@ export function toModels(body) {
     const outputs = card.architecture?.output_modalities
     if (card.type === "embedding" || (Array.isArray(outputs) && outputs.includes("embeddings") && !outputs.includes("text")))
       continue
-    const params = Array.isArray(card.supported_parameters) ? card.supported_parameters : []
+    // The edge leaves supported_parameters out when no server reported
+    // capabilities, as vLLM does not; [] means it reported none. Unknown
+    // tools are assumed, opencode's own default, since a coding model
+    // without them is of little use and a refusal is visible. Unknown
+    // image input is not: an image sent to a text model is lost silently.
+    const params = Array.isArray(card.supported_parameters) ? card.supported_parameters : undefined
     const inputs = Array.isArray(card.architecture?.input_modalities) ? card.architecture.input_modalities : []
     const context = Number.isSafeInteger(card.context_length) && card.context_length > 0 ? card.context_length : undefined
     out.push({
       id: card.id,
       type: card.type === "decision" ? "decision" : "chat",
-      tools: params.includes("tools"),
+      tools: params ? params.includes("tools") : true,
       vision: inputs.includes("image"),
       context,
     })

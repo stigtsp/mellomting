@@ -39,10 +39,10 @@ test("edgeURL refuses addresses the key must not go to", () => {
 
 test("toModels keeps chat and decision models with what the edge reports", () => {
   assert.deepEqual(toModels(edgeList), [
-    { id: "bad-window", type: "chat", tools: false, vision: false, context: undefined },
-    { id: "clef-flash", type: "decision", tools: false, vision: false, context: undefined },
+    { id: "bad-window", type: "chat", tools: true, vision: false, context: undefined },
+    { id: "clef-flash", type: "decision", tools: true, vision: false, context: undefined },
     { id: "d3-9b-16k:latest", type: "chat", tools: false, vision: true, context: 16384 },
-    { id: "glm-5.3-flash", type: "chat", tools: false, vision: false, context: 262144 },
+    { id: "glm-5.3-flash", type: "chat", tools: true, vision: false, context: 262144 },
     { id: "qwen3.8-flash-next", type: "chat", tools: true, vision: true, context: 262144 },
   ])
   for (const junk of [null, {}, { data: "x" }, { data: [null, 1, "s"] }]) assert.deepEqual(toModels(junk), [])
