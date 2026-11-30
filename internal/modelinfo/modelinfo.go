@@ -40,7 +40,13 @@ import (
 
 // Request makes one request to the server's own API, with body as JSON
 // when not nil, and returns the status and at most limit bytes of body.
+// It may return ErrNotJSON instead of reading a reply of another type.
 type Request func(ctx context.Context, method, path string, body []byte, limit int64) (status int, data []byte, err error)
+
+// ErrNotJSON is a reply that is not JSON: not the API asked for, such
+// as a server that answers every path with its own page or a stream.
+// A Request returns it rather than read such a body to the end.
+var ErrNotJSON = errors.New("reply is not JSON")
 
 // Bounds on the lookups.
 const (
@@ -301,6 +307,9 @@ func setString(raw json.RawMessage) bool {
 // call makes one request and decodes its JSON answer into v.
 func (l lookup) call(ctx context.Context, method, path string, body []byte, limit int64, v any) error {
 	status, data, err := l.do(ctx, method, path, body, limit+1)
+	if errors.Is(err, ErrNotJSON) {
+		return errAbsent
+	}
 	if err != nil {
 		return err
 	}

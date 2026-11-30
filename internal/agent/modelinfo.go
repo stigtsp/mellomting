@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"path"
 	"time"
@@ -57,6 +58,13 @@ func localRequest(o Options) modelinfo.Request {
 			return 0, nil, err
 		}
 		defer resp.Body.Close()
+		// Lookups run before the edge is answered, so a server that
+		// answers an unknown path with a stream must not hold them up.
+		if ct := resp.Header.Get("Content-Type"); ct != "" {
+			if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+				return resp.StatusCode, nil, modelinfo.ErrNotJSON
+			}
+		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 		return resp.StatusCode, data, err
 	}

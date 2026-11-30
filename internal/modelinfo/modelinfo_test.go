@@ -186,3 +186,20 @@ func TestEnrichBounds(t *testing.T) {
 		t.Fatalf("read past the bound: %+v", got[0])
 	}
 }
+
+// A reply that is not JSON means the route is not there: the Ollama
+// lookups stop and SGLang's are tried, as on a 404.
+func TestEnrichNotJSON(t *testing.T) {
+	var calls []string
+	do := func(_ context.Context, method, path string, _ []byte, _ int64) (int, []byte, error) {
+		calls = append(calls, path)
+		return 200, nil, ErrNotJSON
+	}
+	in := []discovery.Model{{ID: "m"}}
+	if got := Enrich(context.Background(), do, in, nil); !slices.Equal(got, in) {
+		t.Fatalf("got %v", got)
+	}
+	if !slices.Equal(calls, []string{"/api/ps", "/get_model_info"}) {
+		t.Fatalf("calls %v", calls)
+	}
+}
