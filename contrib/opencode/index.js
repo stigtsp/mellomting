@@ -27,7 +27,7 @@ export default {
 // serve registers one edge as a provider and keeps its model list current;
 // it returns the function that stops it.
 async function serve(ctx, edge) {
-  const providerID = edge.id
+  const providerID = edge.providerID
   const name = edge.name
   const state = { models: [], key: undefined, hash: "[]", failing: false }
   const stop = new AbortController()

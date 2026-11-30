@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, realp
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { edges } from "./models.js"
+import { defaultID, edges } from "./models.js"
 
 export function configPath(env = process.env) {
   const base = env.XDG_CONFIG_HOME || path.join(homedir(), ".config")
@@ -37,8 +37,15 @@ export function repo(p) {
 
 // withPlugin returns config with the edge added to the plugin's entry,
 // replacing an edge with the same id; the entry is created if missing.
-// One edge is written as { baseURL }, several as { edges: [...] }.
-export function withPlugin(config, source, edge) {
+// One edge is written as { baseURL }, several as { edges: [...] }, with an
+// id written only where it differs from the one the hostname gives.
+//
+// Without an explicit id, an edge on a host already listed keeps that
+// entry's id, so a second run updates the edge rather than adding a
+// second provider for it. An edge on another host with the same id, which
+// only an id given by hand can bring about, is refused rather than
+// replaced unless explicit says the id was asked for.
+export function withPlugin(config, source, edge, explicit = false) {
   const plugins = Array.isArray(config.plugins) ? config.plugins : []
   const same = (p) => {
     const pkg = typeof p === "string" ? p : p?.package
@@ -46,13 +53,16 @@ export function withPlugin(config, source, edge) {
   }
   const earlier = plugins.find(same)
   const old = earlier && typeof earlier === "object" ? earlier.options ?? {} : {}
-  const known = Array.isArray(old.edges) ? old.edges : old.baseURL ? [{ id: old.id ?? "mellomting", ...old }] : []
-  const id = edge.id ?? "mellomting"
-  const list = [...known.filter((e) => (e.id ?? "mellomting") !== id), { ...edge, id }]
-  const options =
-    list.length === 1 && id === "mellomting"
-      ? { baseURL: edge.baseURL, ...(edge.name ? { name: edge.name } : {}) }
-      : { edges: list }
+  const idOf = (e) => e.id ?? defaultID(e.baseURL)
+  const known = Array.isArray(old.edges) ? old.edges : old.baseURL ? [old] : []
+  const host = (e) => new URL(e.baseURL).host
+  const listed = explicit ? undefined : known.find((e) => host(e) === host(edge) && e.id !== undefined)
+  if (listed) edge = { ...edge, id: listed.id }
+  const clash = known.find((e) => idOf(e) === idOf(edge) && host(e) !== host(edge))
+  if (clash && !explicit)
+    throw new Error(`id "${idOf(edge)}" is already ${clash.baseURL}; pass --id to name this edge, or --id ${idOf(edge)} to replace that one`)
+  const list = [...known.filter((e) => idOf(e) !== idOf(edge)), edge]
+  const options = list.length === 1 ? { ...edge } : { edges: list }
   const pkg = typeof earlier === "string" ? earlier : (earlier?.package ?? source)
   return { ...config, plugins: [...plugins.filter((p) => !same(p)), { package: pkg, options }] }
 }
@@ -70,11 +80,11 @@ function main(argv) {
   const name = flag(args, "--name")
   const raw = args[0]
   if (!raw || raw.startsWith("-")) {
-    console.error("usage: npx github:stigtsp/mellomting https://edge.example [--id home --name Home] [--source <plugin spec>]")
+    console.error("usage: npx github:stigtsp/mellomting https://edge.example [--id edge] [--name Edge] [--source <plugin spec>]")
     return 2
   }
   const baseURL = raw.replace(/\/+$/, "")
-  const edge = { baseURL, ...(id ? { id } : {}), ...(name ? { name } : {}) }
+  const edge = { baseURL, ...(id && id !== defaultID(baseURL) ? { id } : {}), ...(name ? { name } : {}) }
   const from = source ?? spec
   const file = configPath()
   let config = {}
@@ -89,12 +99,13 @@ function main(argv) {
   } else {
     mkdirSync(path.dirname(file), { recursive: true })
   }
-  const next = withPlugin(config, from, edge)
+  const next = withPlugin(config, from, edge, id !== undefined)
   edges(next.plugins.at(-1).options) // refuse an entry the plugin would refuse, before writing it
   if (existsSync(file)) copyFileSync(file, file + ".bak")
   writeFileSync(file, JSON.stringify(next, null, 2) + "\n")
   console.log(`added ${baseURL} to the Mellomting plugin in ${file}`)
-  console.log(`start opencode, run /connect, choose ${name ?? id ?? "Mellomting"} and paste your API key`)
+  const added = edges(next.plugins.at(-1).options).find((e) => new URL(e.root).host === new URL(baseURL).host)
+  console.log(`start opencode, run /connect, choose ${added.name} and paste your API key`)
   return 0
 }
 

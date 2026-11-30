@@ -25,21 +25,57 @@ export function edgeURL(raw) {
   return { root: url.origin + prefix, api: url.origin + prefix + "/v1" }
 }
 
+// An id is letters, digits, - and _: opencode would take any string, but
+// the id is also a config key and the first half of a provider/model
+// reference, where a dot or colon gains nothing and risks a misreading.
+const idPattern = /^[a-z0-9_-]{1,255}$/
+
+// defaultID is an edge's id when none is given: its host and any port
+// other than the default, with . and : spelled _, so edge.example.org is
+// "edge_example_org" and 127.0.0.1:8080 is "127_0_0_1_8080". A host name
+// holds no _, so two hosts never share an id.
+export function defaultID(baseURL) {
+  let url
+  try {
+    url = new URL(baseURL)
+  } catch {
+    return "edge"
+  }
+  const id = url.host.toLowerCase().replace(/[[\]]/g, "").replace(/[.:]/g, "_")
+  return idPattern.test(id) ? id : "edge"
+}
+
+// defaultName is what opencode calls an edge when no name is given: its
+// host as written, which a name may spell and an id may not; or the id
+// when one was given.
+function defaultName(baseURL, id) {
+  return id === defaultID(baseURL) ? new URL(baseURL).host : id
+}
+
 // edges reads the plugin's options: one edge as { baseURL, name, id }, or
 // several as { edges: [...] }. Each becomes its own opencode provider with
-// its own /connect key, so ids must differ.
+// its own /connect key, stored under its id, so ids must differ and should
+// not change.
+//
+// The provider and integration are named mellomting-<id>, never the bare
+// id. A bare id could name a provider opencode already has (together,
+// say, from together.example), and the plugin would then send the key
+// connected for that provider to the edge. No list of opencode's providers
+// is complete enough to refuse those; the prefix keeps clear of all of
+// them.
 export function edges(options) {
   const list = Array.isArray(options?.edges) ? options.edges : [options ?? {}]
   if (list.length === 0) throw new Error("options.edges is empty")
   const seen = new Set()
   return list.map((edge, i) => {
-    const id = edge?.id ?? (list.length === 1 ? "mellomting" : undefined)
-    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(id))
-      throw new Error(`edge ${i + 1}: id must be lower-case letters, digits and -, e.g. "home"`)
-    if (seen.has(id)) throw new Error(`edge ${i + 1}: id "${id}" is used twice`)
+    const url = edgeURL(edge?.baseURL)
+    const id = edge.id ?? defaultID(edge.baseURL)
+    if (typeof id !== "string" || !idPattern.test(id))
+      throw new Error(`edge ${i + 1}: id must be lower-case letters, digits, - and _, e.g. "home_lab"`)
+    if (seen.has(id)) throw new Error(`edge ${i + 1}: id "${id}" is used twice; give one edge another id`)
     seen.add(id)
-    const name = typeof edge.name === "string" && edge.name !== "" ? edge.name : id === "mellomting" ? "Mellomting" : id
-    return { id, name, ...edgeURL(edge.baseURL) }
+    const name = typeof edge.name === "string" && edge.name !== "" ? edge.name : defaultName(edge.baseURL, id)
+    return { id, providerID: `mellomting-${id}`, name, ...url }
   })
 }
 

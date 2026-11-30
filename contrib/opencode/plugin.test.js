@@ -1,7 +1,7 @@
 // node --test contrib/opencode/
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { edgeURL, edges, toModels } from "./models.js"
+import { defaultID, edgeURL, edges, toModels } from "./models.js"
 import { withPlugin, configPath, repo } from "./setup.js"
 import plugin, { readBounded } from "./index.js"
 
@@ -48,30 +48,56 @@ test("toModels keeps chat and decision models with what the edge reports", () =>
   for (const junk of [null, {}, { data: "x" }, { data: [null, 1, "s"] }]) assert.deepEqual(toModels(junk), [])
 })
 
+test("an edge's id defaults to its host and port", () => {
+  assert.equal(defaultID("https://edge.example.org"), "edge_example_org")
+  assert.equal(defaultID("https://GPU_Box.example/v1"), "gpu_box_example")
+  assert.equal(defaultID("https://edge.example:443"), "edge_example")
+  assert.equal(defaultID("https://edge.example:8443"), "edge_example_8443")
+  assert.equal(defaultID("http://localhost:8080"), "localhost_8080")
+  assert.equal(defaultID("http://127.0.0.1:8080/v1"), "127_0_0_1_8080")
+  assert.equal(defaultID("http://[::1]:8080"), "__1_8080")
+})
+
 test("edges reads one edge or several, each with its own id", () => {
-  assert.deepEqual(edges({ baseURL: "https://a.example" }).map((e) => [e.id, e.name, e.api]),
-    [["mellomting", "Mellomting", "https://a.example/v1"]])
-  assert.deepEqual(edges({ edges: [{ id: "home", baseURL: "https://a.example" }, { id: "work", name: "Work", baseURL: "https://b.example" }] })
-    .map((e) => [e.id, e.name]), [["home", "home"], ["work", "Work"]])
-  for (const bad of [{ edges: [] }, { edges: [{ baseURL: "https://a.example" }, { id: "b", baseURL: "https://b.example" }] },
+  assert.deepEqual(edges({ baseURL: "https://home.example" }).map((e) => [e.id, e.providerID, e.name, e.api]),
+    [["home_example", "mellomting-home_example", "home.example", "https://home.example/v1"]])
+  assert.deepEqual(edges({ baseURL: "http://127.0.0.1:8080" }).map((e) => [e.id, e.name]), [["127_0_0_1_8080", "127.0.0.1:8080"]])
+  assert.deepEqual(edges({ id: "lab", baseURL: "http://127.0.0.1:8080" }).map((e) => [e.id, e.name]), [["lab", "lab"]])
+  assert.deepEqual(edges({ edges: [{ baseURL: "https://llm.a.example" }, { baseURL: "https://llm.b.example" }] })
+    .map((e) => e.id), ["llm_a_example", "llm_b_example"])
+  // The provider is never the bare id, which could be one of opencode's
+  // own and would be handed that provider's key.
+  assert.deepEqual(edges({ id: "together", baseURL: "https://t.example" }).map((e) => e.providerID), ["mellomting-together"])
+  for (const bad of [{ edges: [] },
+    { edges: [{ baseURL: "https://a.example" }, { baseURL: "https://a.example/v1" }] },
     { edges: [{ id: "a", baseURL: "https://a.example" }, { id: "a", baseURL: "https://b.example" }] },
-    { id: "Bad Id", baseURL: "https://a.example" }])
+    { id: "Bad Id", baseURL: "https://a.example" }, { id: "a.b", baseURL: "https://a.example" },
+    { id: "x".repeat(256), baseURL: "https://a.example" }])
     assert.throws(() => edges(bad), undefined, JSON.stringify(bad))
+  assert.deepEqual(edges({ edges: [{ baseURL: "https://a-b.example" }, { baseURL: "https://a.b.example" }] })
+    .map((e) => e.id), ["a-b_example", "a_b_example"])
 })
 
 test("withPlugin writes one edge plainly and grows into an edge list", () => {
   const spec = "github:stigtsp/mellomting"
-  const first = withPlugin({ model: "x", plugins: ["other"] }, spec, { baseURL: "https://a.example" })
-  assert.deepEqual(first, { model: "x", plugins: ["other", { package: spec, options: { baseURL: "https://a.example" } }] })
-  // The same edge again replaces it; a pinned spec already in place is kept.
-  const again = withPlugin({ plugins: [{ package: spec + "#v0.1.0", options: { baseURL: "https://a.example" } }] }, spec, { baseURL: "https://c.example" })
-  assert.deepEqual(again.plugins, [{ package: spec + "#v0.1.0", options: { baseURL: "https://c.example" } }])
-  const two = withPlugin(first, spec, { id: "work", name: "Work", baseURL: "https://b.example" })
-  assert.equal(two.plugins.length, 2)
-  assert.deepEqual(two.plugins[1].options, { edges: [
-    { id: "mellomting", baseURL: "https://a.example" },
-    { id: "work", name: "Work", baseURL: "https://b.example" }] })
-  assert.doesNotThrow(() => edges(two.plugins[1].options))
+  const first = withPlugin({ model: "x", plugins: ["other"] }, spec, { baseURL: "https://home.example" })
+  assert.deepEqual(first, { model: "x", plugins: ["other", { package: spec, options: { baseURL: "https://home.example" } }] })
+  // The same host again replaces the edge; a pinned spec already in place is kept.
+  const again = withPlugin({ plugins: [{ package: spec + "#v0.1.0", options: { baseURL: "https://home.example" } }] }, spec,
+    { baseURL: "https://home.example/v1" })
+  assert.deepEqual(again.plugins, [{ package: spec + "#v0.1.0", options: { baseURL: "https://home.example/v1" } }])
+  // Another host, or another port, is another edge.
+  const two = withPlugin(first, spec, { baseURL: "https://home.example:8443" })
+  assert.deepEqual(edges(two.plugins[1].options).map((e) => e.id), ["home_example", "home_example_8443"])
+  // An id given by hand that another host has is refused, unless it was asked for.
+  assert.throws(() => withPlugin(first, spec, { id: "home_example", baseURL: "https://home.other.example" }),
+    /already https:\/\/home.example/)
+  const moved = withPlugin(first, spec, { id: "home_example", baseURL: "https://home.other.example" }, true)
+  assert.deepEqual(moved.plugins[1].options, { id: "home_example", baseURL: "https://home.other.example" })
+  // A host listed under an id given by hand keeps it when run again without one.
+  const named = withPlugin({}, spec, { id: "lab", baseURL: "https://lab.example" }, true)
+  const rerun = withPlugin(named, spec, { baseURL: "https://lab.example/v1" })
+  assert.deepEqual(rerun.plugins[0].options, { id: "lab", baseURL: "https://lab.example/v1" })
   assert.equal(configPath({ XDG_CONFIG_HOME: "/x" }), "/x/opencode/opencode.json")
 })
 
@@ -80,7 +106,7 @@ test("repo recognises the same repository however it is spelled", () => {
     "git+https://github.com/stigtsp/mellomting.git", "git+ssh://git@github.com/stigtsp/Mellomting.git#main"])
     assert.equal(repo(s), "github:stigtsp/mellomting", s)
   const config = { plugins: [{ package: "git+https://github.com/stigtsp/mellomting.git", options: { baseURL: "https://a.example" } }] }
-  assert.equal(withPlugin(config, "github:stigtsp/mellomting", { baseURL: "https://b.example" }).plugins.length, 1)
+  assert.equal(withPlugin(config, "github:stigtsp/mellomting", { baseURL: "https://a.example/v1" }).plugins.length, 1)
 })
 
 test("readBounded stops at the limit", async () => {
@@ -161,10 +187,10 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     return new Response(JSON.stringify(edgeList), { headers: { "Content-Type": "application/json" } })
   })
   const credential = { value: undefined }
-  const f = fakeContext({ baseURL: "https://edge.example/v1" }, credential)
+  const f = fakeContext({ id: "home", name: "Home", baseURL: "http://localhost:8080/v1" }, credential)
   const stop = await plugin.setup(f.ctx)
   try {
-    assert.deepEqual(f.integrations.get("mellomting").methods, [{ type: "key", label: "Mellomting API key" }])
+    assert.deepEqual(f.integrations.get("mellomting-home").methods, [{ type: "key", label: "Home API key" }])
     await new Promise((r) => setTimeout(r, 20))
     assert.equal(seen.length, 0, "listed models with no key connected")
     assert.equal(f.providers.size, 0)
@@ -173,10 +199,10 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     // The plugin looks again within seconds of /connect.
     const deadline = Date.now() + 7000
     while (f.providers.size === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
-    assert.deepEqual(seen[0], { url: "https://edge.example/v1/models", auth: "Bearer sk-test" })
-    const rec = f.providers.get("mellomting")
+    assert.deepEqual(seen[0], { url: "http://localhost:8080/v1/models", auth: "Bearer sk-test" })
+    const rec = f.providers.get("mellomting-home")
     assert.equal(rec.provider.package, "@opencode/ai/providers/openai-compatible")
-    assert.deepEqual(rec.provider.settings, { baseURL: "https://edge.example/v1", provider: "mellomting", apiKey: "" })
+    assert.deepEqual(rec.provider.settings, { baseURL: "http://localhost:8080/v1", provider: "mellomting-home", apiKey: "" })
     assert.deepEqual([...rec.models.keys()].sort(), ["bad-window", "clef-flash", "d3-9b-16k:latest", "glm-5.3-flash", "qwen3.8-flash-next"])
     const qwen = rec.models.get("qwen3.8-flash-next")
     assert.deepEqual(qwen.capabilities, { tools: true, input: ["text", "image"], output: ["text"] })

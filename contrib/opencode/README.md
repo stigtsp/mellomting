@@ -23,30 +23,41 @@ to add:
 }
 ```
 
-Then start opencode, run `/connect`, choose Mellomting and paste your API key.
-The models your key may use appear within seconds. Pin a release with
-`github:stigtsp/mellomting#v0.1.0`.
+Then start opencode, run `/connect`, choose the edge (`edge.example`
+here) and paste your API key. The models your key may use appear within
+seconds. Pin a commit or tag with `github:stigtsp/mellomting#<ref>`.
 
-## Several edges
+## Ids and several edges
 
-Run the installer again with an id for each further edge:
+Each edge is its own provider in opencode, with its own `/connect` key
+stored under the edge's id. The id is the edge's host, with any port other
+than the default, and `.` and `:` spelled `_`: `https://edge.example` is
+`edge_example`, and `http://127.0.0.1:8080` is `127_0_0_1_8080`.
+`/connect` shows the host as written. Changing an edge's id later means
+connecting it again.
+
+Run the installer again for each further edge:
 
 ```sh
-npx github:stigtsp/mellomting https://work.example --id work --name Work
+npx github:stigtsp/mellomting https://work.example --name Work
 ```
 
-Each edge is its own provider in opencode with its own `/connect` key; the
-config then lists them:
+The config then lists them:
 
 ```json
 { "package": "github:stigtsp/mellomting",
   "options": { "edges": [
-    { "id": "mellomting", "baseURL": "https://edge.example" },
-    { "id": "work", "name": "Work", "baseURL": "https://work.example" } ] } }
+    { "baseURL": "https://edge.example" },
+    { "name": "Work", "baseURL": "https://work.example" } ] } }
 ```
 
-An id must not be one opencode already uses for a provider, such as
-`openai`.
+Running it again for a host already listed, with or without `/v1`, updates
+that edge. `--id` names an edge yourself; naming one already listed
+replaces it. An id is lower-case letters, digits, `-` and `_`.
+
+In opencode the provider is `mellomting-<id>`, so a model is referred to
+as `mellomting-edge_example/<model>`. The prefix keeps an edge from ever
+taking the id, and so the stored key, of a provider opencode already has.
 
 ## Behaviour
 
@@ -56,8 +67,7 @@ An id must not be one opencode already uses for a provider, such as
   stays, with one warning.
 - Embedding models are left out. Decision models are sent to the edge's
   `/v1/systemone`.
-- `name` sets what opencode calls the provider (default "Mellomting", or
-  the id).
+- `name` sets what opencode calls the provider (default: the host).
 
 `server.models_compat` is not needed with the plugin.
 
