@@ -1,9 +1,12 @@
 package agent_test
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,4 +170,29 @@ func TestAttachWithAgentsDisabled(t *testing.T) {
 		t.Fatalf("anonymous attach: got %d, want 401", code)
 	}
 	_ = agent.AttachPath
+}
+
+// An edge that drops an attachment says why, and the agent logs that
+// instead of only a closed connection.
+func TestAgentLogsEdgeRefusal(t *testing.T) {
+	static, _ := listServer(t, cards("m1"), `{}`)
+	e := newEdgeWith(t, config.Agents{}, map[string]auth.Key{
+		"gpu": {Agent: config.AgentNamespaceWildcard},
+	}, edgeOptions{extraYAML: fmt.Sprintf(`servers:
+  static: {url: %q}
+models:
+  m1: {servers: [static], upstream_model: m1}
+`, static.URL)})
+	b, _ := url.Parse(fakeBackend(t, "m1").URL)
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		agent.Run(ctx, agent.Options{Edge: e.url, Key: e.keys["gpu"], Backend: b,
+			Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	want := "edge refused the attachment: no servable models: m1: model name is configured statically"
+	waitFor(t, "the refusal in the agent's log", func() bool { return strings.Contains(logs.String(), want) })
 }

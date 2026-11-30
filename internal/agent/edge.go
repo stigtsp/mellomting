@@ -397,6 +397,9 @@ func (g *Registry) serve(a *attachment) {
 	if err != nil {
 		g.log.Warn("agent model discovery failed", "agent", a.name, "key", a.keyName, "remote", a.remote,
 			"error", err, "max_models", g.cfg.MaxModels)
+		// The errors are the edge's own (a status, a list over the
+		// bound, a timeout), about the agent's own server.
+		sendRefusal(a.tr, a.conn.Done(), &refusal{Reason: reasonDiscovery + ": " + err.Error()})
 		a.end(reasonDiscovery)
 		return
 	}
@@ -424,12 +427,14 @@ func (g *Registry) serve(a *attachment) {
 	g.mu.Unlock()
 
 	var registered []Model
+	ref := &refusal{Reason: reasonNoModels}
 	for _, m := range models {
 		if m.public != "" {
 			// A register entry, validated with the key and again by
 			// filterRegister; the alias is the public name.
 			if err := g.router.AddDynamic(m.public, a.name, m.ID, m.ContextLength, a.keyID); err != nil {
 				g.log.Warn("agent model ignored", "agent", a.name, "model", m.public, "upstream", m.ID, "error", err)
+				ref.addModel(m.public, routeRefusal(err))
 				continue
 			}
 			registered = append(registered, Model{Name: m.public, ContextLength: m.ContextLength})
@@ -437,20 +442,24 @@ func (g *Registry) serve(a *attachment) {
 		}
 		if !validAgentModelID(m.ID) {
 			g.log.Warn("agent model ignored: ids must be ASCII letters, digits or ._:@+/-", "agent", a.name, "model", m.ID)
+			ref.addModel(m.ID, "ids must be ASCII letters, digits or ._:@+/-")
 			continue
 		}
 		if a.ns == config.AgentNamespaceWildcard && strings.Contains(m.ID, "/") {
 			// Unprefixed names must not look like another namespace's.
 			g.log.Warn("agent model ignored: a * agent key cannot register names containing /", "agent", a.name, "model", m.ID)
+			ref.addModel(m.ID, "a * agent key cannot register names containing /")
 			continue
 		}
 		public := config.AgentModelName(a.ns, m.ID)
 		if err := config.ValidateModelName(public); err != nil {
 			g.log.Warn("agent model ignored", "agent", a.name, "model", public, "error", err)
+			ref.addModel(public, "invalid model name")
 			continue
 		}
 		if err := g.router.AddDynamic(public, a.name, m.ID, m.ContextLength, a.keyID); err != nil {
 			g.log.Warn("agent model ignored", "agent", a.name, "model", public, "error", err)
+			ref.addModel(public, routeRefusal(err))
 			continue
 		}
 		registered = append(registered, Model{Name: public, ContextLength: m.ContextLength})
@@ -466,6 +475,10 @@ func (g *Registry) serve(a *attachment) {
 	g.mu.Unlock()
 	if len(registered) == 0 {
 		g.log.Warn("agent attached with no servable models; closing", "agent", a.name, "key", a.keyName)
+		if len(ref.Models) == 0 && len(a.key.Register) > 0 {
+			ref.Reason += ": the server advertises none of the key's register list"
+		}
+		sendRefusal(a.tr, a.conn.Done(), ref)
 		a.end(reasonNoModels)
 		return
 	}

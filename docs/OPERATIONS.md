@@ -147,6 +147,10 @@ scripts that want to fail fast. The agent recovers by itself:
 - While its key is disabled or revoked it keeps retrying, logging
   `agent disconnected; reconnecting` with
   `error="edge refused attach: 401 Unauthorized"`.
+- When the edge registers none of its models it logs the edge's reason
+  for each, such as `error="edge refused the attachment: no servable
+  models: qwen3: model name is configured statically"`: a configured
+  model of that name on the edge wins over an agent's.
 
 Stopping the service drains instead of cutting streams: the edge stops
 routing to it at once (`top` shows `draining`), and in-flight streams get

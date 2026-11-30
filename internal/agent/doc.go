@@ -21,7 +21,9 @@
 // each advertised model as "<namespace>/<id>", where the namespace comes
 // from the agent key, never from the agent. The models leave the routing
 // table when the connection ends, and when the agent key is revoked,
-// disabled or expires.
+// disabled or expires. When the edge registers none of them, or
+// discovery fails, it says why with POST /v1/agent/refused before
+// closing, which the agent logs and never relays.
 //
 // The edge makes no outbound connection for an agent: the sandbox's
 // connect rules are unchanged.

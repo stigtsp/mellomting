@@ -128,7 +128,7 @@ func Run(ctx context.Context, o Options) {
 				backoff = minBackoff
 			}
 			cur.close()
-			cur, lastErr = nil, errors.New("connection closed or lost")
+			cur, lastErr = nil, errors.New(cur.endText(ev.reason))
 		case endBackendDown:
 			old := cur
 			drains.Go(func() { old.drain(drainTimeout) })
@@ -392,6 +392,8 @@ type attached struct {
 	watchStop context.CancelFunc
 	// discovered is closed once the edge has read the model list.
 	discovered chan struct{}
+	// refused is why the edge dropped this attachment, if it said.
+	refused atomic.Pointer[refusal]
 
 	// A model change this attachment could not hand over yet: retry
 	// fires to try again with pending.
@@ -438,6 +440,9 @@ func (a *attached) accepted(ctx context.Context) error {
 	select {
 	case <-a.discovered:
 	case <-a.tc.Done():
+		if err := a.refusedErr(); err != nil {
+			return err
+		}
 		return errors.New("edge closed the new attachment before reading its models")
 	case <-timeout.C:
 		return errors.New("edge did not read the new attachment's models")
@@ -450,6 +455,9 @@ func (a *attached) accepted(ctx context.Context) error {
 	case <-settle.C:
 		return nil
 	case <-a.tc.Done():
+		if err := a.refusedErr(); err != nil {
+			return err
+		}
 		return errors.New("edge refused the new model list")
 	case <-ctx.Done():
 		return ctx.Err()
@@ -475,6 +483,18 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 	var discoveredOnce sync.Once
 	a.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == refusedPath {
+				// The edge's own message, never relayed to the local
+				// server. Stored before answering, so it is in place
+				// when the edge then closes the connection.
+				if r.Method == http.MethodPost {
+					if ref, err := readRefusal(w, r); err == nil {
+						a.refused.Store(ref)
+					}
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			handler.ServeHTTP(w, r)
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 				discoveredOnce.Do(func() { close(a.discovered) })
@@ -518,8 +538,26 @@ func (a *attached) wait(ctx context.Context) endEvent {
 	}
 }
 
+// refusedErr is the edge's refusal of this attachment, or nil when it
+// gave none.
+func (a *attached) refusedErr() error {
+	if ref := a.refused.Load(); ref != nil {
+		return errors.New("edge refused the attachment: " + ref.String())
+	}
+	return nil
+}
+
+// endText is why the attachment ended, as logged: the edge's refusal
+// when it gave one rather than only a closed connection.
+func (a *attached) endText(r endReason) string {
+	if err := a.refusedErr(); r == endConnLost && err != nil {
+		return err.Error()
+	}
+	return r.String()
+}
+
 func (a *attached) logEnd(r endReason) {
-	a.o.Log.Info("agent detaching", "reason", r.String(),
+	a.o.Log.Info("agent detaching", "reason", a.endText(r),
 		"attached_for", time.Since(a.since).Round(time.Second).String(),
 		"requests", a.st.requests.Load()-a.before, "in_flight", a.st.active.Load())
 }
