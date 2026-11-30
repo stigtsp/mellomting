@@ -17,6 +17,7 @@
 // left alone and the entry to add is printed instead. Files it rewrites
 // keep a .bak copy.
 
+import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -114,16 +115,29 @@ function makiHost(edge) {
   return `${url.hostname}:${url.port || (url.protocol === "https:" ? "443" : "80")}`
 }
 
-// makiSlug is an edge's provider name in maki. maki's auth login passes
-// the name it is given through its slugify (maki-config providers.rs:
-// lower case, every run of other characters one -, none at either end)
-// before looking it up, so a provider whose name slugify would change can
-// be registered but never logged in to. This is that function.
-export function makiSlug(providerID) {
-  return providerID
+// slugify is maki's own (maki-config providers.rs): lower case, every run
+// of other characters one -, none at either end. maki's auth login passes
+// the provider it is given through it before looking it up, so a provider
+// whose name slugify would change can be registered but never logged in
+// to.
+function slugify(s) {
+  return s
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-|-$/g, "")
+}
+
+// makiSlug is an edge's provider name in maki, which slugify leaves alone.
+// Where slugify only spells each _ as -, no two ids share the result, and
+// that is the name. Where it would also drop or merge characters (an id
+// with -, from a host such as edge-lab.example or an --id such as
+// home-lab, or with __, as IPv6 gives) the result could be another id's,
+// so the name gains a hash of the id. Each name depends on its own edge
+// alone, so adding an edge never renames another and strands its key.
+export function makiSlug(id) {
+  const slug = slugify(`mellomting-${id}`)
+  if (!id.includes("-") && slug === `mellomting-${id.replaceAll("_", "-")}`) return slug
+  return `${slug}-${createHash("sha256").update(id).digest("hex").slice(0, 6)}`
 }
 
 // makiFiles is what the installer writes into maki's package directory
@@ -136,22 +150,23 @@ export function makiFiles(list) {
     if (edge.root.startsWith("http:") && !loopback)
       throw new Error(`${edge.root}: maki allows plain http only on loopback; use https`)
   }
-  // Spelling _ as - can make two hosts one slug (a-b.example and
-  // a.b.example), which would hand one edge the other's key.
+  // makiSlug keeps names apart, short of a host label that is exactly
+  // another edge's hash; that would hand one edge the other's key, so it
+  // is refused rather than trusted to chance.
   const slugs = new Map()
   for (const e of checked) {
-    const slug = makiSlug(e.providerID)
+    const slug = makiSlug(e.id)
     if (slugs.has(slug))
       throw new Error(`${e.root} and ${slugs.get(slug)} are both ${slug} in maki; give one --id`)
     slugs.set(slug, e.root)
   }
   const rows = checked
-    .map((e) => `    { slug = ${luaString(makiSlug(e.providerID))}, name = ${luaString(e.name)}, base_url = ${luaString(e.api)} },`)
+    .map((e) => `    { slug = ${luaString(makiSlug(e.id))}, name = ${luaString(e.name)}, base_url = ${luaString(e.api)} },`)
     .join("\n")
   const toml = (xs) => `[${xs.map((x) => JSON.stringify(x)).join(", ")}]`
   return {
     "plugin/mellomting.lua": `-- Written by the Mellomting installer; run it again to change the edges.\nrequire("mellomting").setup({\n  edges = {\n${rows}\n  },\n})\n`,
-    "plugin.toml": `# Written by the Mellomting installer; run it again to change the edges.\nproviders = ${toml(checked.map((e) => makiSlug(e.providerID)))}\n\n[permissions]\nnet = true\nnet_hosts = ${toml([...new Set(checked.map(makiHost))])}\n`,
+    "plugin.toml": `# Written by the Mellomting installer; run it again to change the edges.\nproviders = ${toml(checked.map((e) => makiSlug(e.id)))}\n\n[permissions]\nnet = true\nnet_hosts = ${toml([...new Set(checked.map(makiHost))])}\n`,
     "edges.json": JSON.stringify(edgeOptions(list), null, 2) + "\n",
   }
 }
@@ -204,7 +219,7 @@ const agents = {
       return [p.maki]
     },
     manual: (list) => edgeOptions(list),
-    next: (edge) => `next, store your API key for it, then start maki:\n\n  maki auth login ${makiSlug(edge.providerID)}\n`,
+    next: (edge) => `next, store your API key for it, then start maki:\n\n  maki auth login ${makiSlug(edge.id)}\n`,
   },
 }
 

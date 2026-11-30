@@ -14,6 +14,16 @@ const pollMs = 30_000
 const unconnectedPollMs = 5_000
 const timeoutMs = 15_000
 
+// The thinking switch, as opencode's own variants spell it for Qwen and GLM
+// on an OpenAI-compatible server: chat_template_kwargs, which vLLM and
+// SGLang hand to the chat template. Without a variant the server's default
+// applies. Only for models the edge says reason, so /effort is not offered
+// where it does nothing.
+const thinkingVariants = [
+  { id: "none", body: { chat_template_kwargs: { enable_thinking: false } } },
+  { id: "thinking", body: { chat_template_kwargs: { enable_thinking: true } } },
+]
+
 export default {
   id: "mellomting",
   setup: async (ctx) => {
@@ -60,6 +70,7 @@ async function serve(ctx, edge) {
           output: ["text"],
         }
         if (item.context) model.limit.context = item.context
+        if (item.reasoning) model.variants = structuredClone(thinkingVariants)
         if (item.type !== "decision") return
         // Decision models answer on the edge's /v1/systemone.
         model.type = "decision"

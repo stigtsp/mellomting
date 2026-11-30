@@ -93,8 +93,9 @@ test("maki: the package is written with a manifest naming exactly the edges' hos
   assert.match(file("plugin.toml"), /providers = \["mellomting-edge-example", "mellomting-127-0-0-1-8080"\]/)
   assert.match(file("plugin.toml"), /net_hosts = \["edge\.example:443", "127\.0\.0\.1:8080"\]/)
   assert.deepEqual(JSON.parse(file("edges.json")).edges.length, 2)
-  // Two hosts that are one slug in maki are refused, not merged.
-  assert.throws(() => install("--agent", "maki", "https://edge-example"), /both mellomting-edge-example in maki/)
+  // A host with - is kept apart from the one with . in its place.
+  install("--agent", "maki", "https://edge-example")
+  assert.match(file("plugin.toml"), /providers = \["mellomting-edge-example", "mellomting-127-0-0-1-8080", "mellomting-edge-example-[0-9a-f]{6}"\]/)
   // maki itself refuses plain http off loopback, so the installer does first.
   assert.throws(() => install("--agent", "maki", "http://edge.lan", "--insecure"), /only on loopback/)
 })
@@ -113,11 +114,18 @@ ${files["plugin/mellomting.lua"]}`
   assert.equal(spawnSync(lua, ["-e", `io.write(${luaString("tab\tnul\0é")})`], { encoding: "utf8" }).stdout, "tab\tnul\0é")
 })
 
-test("makiSlug matches maki's slugify, so auth login finds the provider", () => {
-  // Cases from maki 0.7.4's slugify: other characters become one -, none
-  // at either end.
-  assert.equal(makiSlug("mellomting-mcbuildface_stig_io"), "mellomting-mcbuildface-stig-io")
-  assert.equal(makiSlug("mellomting-a__b-_c"), "mellomting-a-b-c")
-  assert.equal(makiSlug("mellomting-x_"), "mellomting-x")
-  assert.equal(makiSlug(makiSlug("mellomting-127_0_0_1_8080")), "mellomting-127-0-0-1-8080")
+test("makiSlug gives names maki's slugify keeps, and keeps them apart", () => {
+  assert.equal(makiSlug("mcbuildface_stig_io"), "mellomting-mcbuildface-stig-io")
+  assert.equal(makiSlug("127_0_0_1_8080"), "mellomting-127-0-0-1-8080")
+  assert.match(makiSlug("x_"), /^mellomting-x-[0-9a-f]{6}$/)
+  assert.match(makiSlug("__1_8080"), /^mellomting-1-8080-[0-9a-f]{6}$/)
+  // maki's slugify: other characters become one -, none at either end.
+  for (const id of ["mcbuildface_stig_io", "a__b", "edge-lab_example", "home-lab", "x_", "a-b-"]) {
+    const slug = makiSlug(id)
+    assert.match(slug, /^[a-z0-9]+(-[a-z0-9]+)*$/, id)
+  }
+  // Ids that spelling _ as - would merge stay apart, and each is stable.
+  const ids = ["a_b", "a-b", "a_b_c", "a-b_c", "a_b-c", "a-b-c", "a--b", "a__b", "a_b_", "1_8080", "__1_8080"]
+  assert.equal(new Set(ids.map(makiSlug)).size, ids.length)
+  assert.equal(makiSlug("a-b"), makiSlug("a-b"))
 })

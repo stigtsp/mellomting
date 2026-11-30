@@ -71,8 +71,9 @@ maki
 `maki auth login` asks for the key without echoing it. In maki the
 provider is `mellomting-edge-example`, with `-` where the other agents
 have `_`: `maki auth login` rewrites the name it is given that way before
-looking it up. Two hosts that would then share a name (`a-b.example` and
-`a.b.example`) are refused; give one `--id`. The installer
+looking it up. An edge whose id has a `-` (a host such as
+`edge-lab.example`) gets a short hash on its maki name, so it never
+becomes another edge's; the installer prints the name to log in with. The installer
 writes a package to
 `~/.local/share/maki/site/pack/mellomting/start/mellomting`
 (`XDG_DATA_HOME` moves it), with a `plugin.toml` that lets it reach
@@ -122,7 +123,8 @@ Adding a host already listed, with or without `/v1`, updates that edge.
   offered tools, as the agents assume by default.
 - The thinking switch is sent as `chat_template_kwargs.enable_thinking`,
   which Qwen and GLM read on vLLM and SGLang, to models whose card lists
-  `reasoning`. opencode has no such switch for discovered models.
+  `reasoning`. In opencode it is the `none` and `thinking` variants under
+  `/effort`; without one the server's default applies.
 - opencode re-reads the model list every 30 seconds; pi when it refreshes
   its catalog (restart it if a new model is missing); maki when the model
   picker opens.

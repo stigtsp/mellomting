@@ -99,6 +99,13 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     const qwen = rec.models.get("qwen3.8-flash-next")
     assert.deepEqual(qwen.capabilities, { tools: true, input: ["text", "image"], output: ["text"] })
     assert.equal(qwen.limit.context, 262144)
+    // A model that reasons offers thinking on and off under /effort; one
+    // that does not offers nothing.
+    assert.deepEqual(qwen.variants, [
+      { id: "none", body: { chat_template_kwargs: { enable_thinking: false } } },
+      { id: "thinking", body: { chat_template_kwargs: { enable_thinking: true } } },
+    ])
+    assert.equal(rec.models.get("glm-5.3-flash").variants, undefined)
     const clef = rec.models.get("clef-flash")
     assert.equal(clef.type, "decision")
     assert.equal(clef.package, "@opencode/ai/providers/openai-compatible/decisions")
