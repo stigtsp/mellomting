@@ -27,7 +27,8 @@ mellomting sandbox check
 On macOS, a process already inside another sandbox may be unable to apply
 Seatbelt. In `required` mode, this prevents startup.
 
-Landlock's `minimum_abi` defaults to 6, which needs Linux 6.12 or newer.
+Landlock's `minimum_abi` defaults to 4, which needs Linux 6.7 or newer.
+Signal and abstract-socket scoping apply from ABI 6 (Linux 6.12).
 With a lower ABI, `best-effort` runs without a sandbox and logs a warning;
 `required` refuses startup.
 

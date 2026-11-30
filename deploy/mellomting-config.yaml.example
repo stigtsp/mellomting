@@ -38,7 +38,7 @@ security:
   backend_network:
     mode: loopback-only
 # Apply the sandbox when available; warn otherwise. Use "required" to
-# refuse startup without it. Landlock requires ABI 6 by default.
+# refuse startup without it. Landlock requires ABI 4 by default.
 # macOS uses Seatbelt; only the current platform's setting applies.
 #  seatbelt:
 #    mode: best-effort

@@ -2334,7 +2334,7 @@ Default configuration:
 security:
   landlock:
     mode: required
-    minimum_abi: 6
+    minimum_abi: 4
 ```
 
 Modes:
@@ -2351,17 +2351,18 @@ Production documentation should recommend:
 required
 ```
 
-Why minimum ABI 6:
+Why minimum ABI 4:
 
 - the service needs filesystem read/write controls (ABI 1+), which cover
   the users file read and the accounting append;
 - TCP network restriction is available from ABI 4;
-- IPC scoping is available from ABI 6;
+- IPC scoping (ABI 6) applies when the kernel offers it; it is not the
+  floor, because Linux 6.7-6.11 kernels would otherwise run with no
+  sandbox at all under best-effort;
 - ABI 8+ adds the all-thread TSYNC path, which is preferred when the
   kernel offers it (a Go service spawns threads at runtime); below ABI 8
   the pinned go-landlock all-thread prctl/restrict-self sequence is
-  still applied, so ABI 6 kernels are fully confined, not silently
-  degraded.
+  still applied, so every thread is confined, not silently degraded.
 
 Implementation:
 
@@ -2982,7 +2983,7 @@ security:
 
   landlock:
     mode: required
-    minimum_abi: 6
+    minimum_abi: 4
 
 logging:
   format: json

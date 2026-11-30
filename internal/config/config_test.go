@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mellomting/internal/landlock"
 )
 
 const validYAML = `
@@ -74,7 +76,7 @@ func TestParseMinimalConfigAppliesDefaults(t *testing.T) {
 		t.Fatalf("auth paths not defaulted: %+v", cfg.Auth)
 	}
 	if cfg.Security.BackendNetwork.Mode != "loopback-only" ||
-		cfg.Security.Landlock.Mode != "best-effort" || cfg.Security.Landlock.MinimumABI != 6 ||
+		cfg.Security.Landlock.Mode != "best-effort" || cfg.Security.Landlock.MinimumABI != landlock.DefaultMinimumABI ||
 		cfg.Security.Seatbelt.Mode != "best-effort" {
 		t.Fatalf("security defaults wrong: %+v", cfg.Security)
 	}

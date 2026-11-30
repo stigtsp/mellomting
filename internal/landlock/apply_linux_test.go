@@ -63,14 +63,17 @@ func requireABIOrFail(t *testing.T, minABI int) {
 	lltest.RequireABI(t, minABI)
 }
 
+// scopedIPCABI is the first ABI with signal and abstract-socket scoping
+// (PLAN §62), above the default minimum.
+const scopedIPCABI = 6
+
 func TestAllThreadsEnforced(t *testing.T) {
 	lltest.RunInSubprocess(t, func() {
-		// ABI 6 is the configured default minimum (PLAN §55): it gives
-		// TCP connect (ABI 4) and scoped IPC (ABI 6), enough to prove
-		// filesystem, network, and signal confinement. On ABI 8+ the
-		// all-thread TSYNC path is exercised; below it go-landlock's
-		// all-thread prctl/restrict-self sequence is.
-		requireABIOrFail(t, landlock.DefaultMinimumABI)
+		// ABI 6 gives TCP connect (ABI 4) and scoped IPC (ABI 6),
+		// enough to prove filesystem, network, and signal confinement.
+		// On ABI 8+ the all-thread TSYNC path is exercised; below it
+		// go-landlock's all-thread prctl/restrict-self sequence is.
+		requireABIOrFail(t, scopedIPCABI)
 		report := landlock.Check()
 		abi := report.KernelABI
 		if abi > landlock.MaxABI {
@@ -453,7 +456,7 @@ func TestScopedAbstractSocket(t *testing.T) {
 	}
 
 	lltest.RunInSubprocess(t, func() {
-		requireABIOrFail(t, landlock.DefaultMinimumABI)
+		requireABIOrFail(t, scopedIPCABI)
 		report := landlock.Check()
 		abi := report.KernelABI
 		if abi > landlock.MaxABI {

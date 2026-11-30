@@ -20,13 +20,15 @@ var _ = landlock.V9
 // reviewed and upgraded.
 const MaxABI = 9
 
-// DefaultMinimumABI is the default configured minimum (PLAN §55). ABI 6
-// is the floor this program needs: TCP connect (ABI 4) for backend
-// dialing and scoped IPC (ABI 6) for the PLAN §62 signal/abstract-UDS
-// confinement. ABI 8's TSYNC all-thread path is preferred when the
-// kernel offers it, but ABI 6 kernels are still fully confined via
-// go-landlock's all-thread prctl/restrict-self fallback.
-const DefaultMinimumABI = 6
+// DefaultMinimumABI is the default configured minimum (PLAN §55). ABI 4
+// is the floor this program needs: TCP connect for backend dialing.
+// Scoped IPC (ABI 6, the PLAN §62 signal/abstract-UDS confinement) and
+// ABI 8's TSYNC all-thread path apply when the kernel offers them; below
+// ABI 8 go-landlock's all-thread prctl/restrict-self fallback still
+// confines every thread. A floor of 6 left Linux 6.7-6.11 kernels, still
+// common on distributions, running without any sandbox under
+// best-effort, which is worse than confinement without IPC scoping.
+const DefaultMinimumABI = 4
 
 // Backend is the name this enforcement mechanism reports itself under.
 const Backend = "landlock"
