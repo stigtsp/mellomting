@@ -27,14 +27,14 @@ func TestAgentsOnlyConfig(t *testing.T) {
 	}
 }
 
-// Attached backends get agents.stream_idle_timeout, and the default a
-// configured server gets when it is unset.
+// Attached backends get agents.stream_idle_timeout, five minutes when it
+// is unset.
 func TestAgentStreamIdleTimeout(t *testing.T) {
 	cfg, err := Parse([]byte(agentsBase + "agents:\n  enabled: true\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := AgentBackend(cfg.Agents).StreamIdleTimeout.Duration(); got != defaultStreamIdleTimeout {
+	if got := AgentBackend(cfg.Agents).StreamIdleTimeout.Duration(); got != 5*time.Minute {
 		t.Fatalf("default %s", got)
 	}
 	cfg, err = Parse([]byte(agentsBase + "agents:\n  enabled: true\n  stream_idle_timeout: 10m\n"))

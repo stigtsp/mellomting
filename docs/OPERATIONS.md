@@ -156,7 +156,7 @@ agent serving a model drains, new requests for that model get 404; run two
 agents per model for restarts without a gap.
 
 The edge ends a stream that goes `agents.stream_idle_timeout` (default
-120s) without an event: the access line shows `backend_stream_error` with
+5m) without an event: the access line shows `backend_stream_error` with
 a duration just past it and few `bytes_out`. A server that pauses running
 requests when its KV cache runs short, as SGLang does when it retracts
 them, can be silent that long while healthy; raise the bound for it.

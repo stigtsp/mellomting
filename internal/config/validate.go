@@ -57,8 +57,14 @@ const (
 	// and per-key in-flight slots for requests nobody will read. Two
 	// minutes still absorbs bursts far beyond the 5s that caused the
 	// 504 wave, while bounding what one wedged backend can hold.
-	defaultQueueTimeout   = 120 * time.Second
-	defaultMaxConcurrency = 8
+	defaultQueueTimeout = 120 * time.Second
+	// defaultAgentStreamIdleTimeout is longer than a configured server's
+	// default: attached servers are often single-GPU hosts serving long
+	// contexts, where a request paused under KV-cache pressure (SGLang
+	// retraction) is silent for minutes while healthy. It matches the
+	// header bound, which covers the same queueing before a response.
+	defaultAgentStreamIdleTimeout = defaultHeaderTimeout
+	defaultMaxConcurrency         = 8
 
 	// A decision server answers in milliseconds, not minutes
 	// (SYSTEMONE_PLAN §D11): the bounds a non-streaming call waits on
@@ -187,7 +193,7 @@ func applyDefaults(c *Config) {
 		a.MaxModels = cmp.Or(a.MaxModels, defaultAgentMaxModels)
 		a.QueueSize = cmp.Or(a.QueueSize, defaultBackendQueueSize)
 		a.QueueTimeout = cmp.Or(a.QueueTimeout, Duration(defaultQueueTimeout))
-		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultStreamIdleTimeout))
+		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultAgentStreamIdleTimeout))
 	}
 
 	for name, b := range c.Backends {
@@ -588,7 +594,7 @@ func AgentBackend(a Agents) Backend {
 		BaseURL:           "http://agent.invalid",
 		HeaderTimeout:     Duration(defaultHeaderTimeout),
 		RequestTimeout:    Duration(defaultRequestTimeout),
-		StreamIdleTimeout: cmp.Or(a.StreamIdleTimeout, Duration(defaultStreamIdleTimeout)),
+		StreamIdleTimeout: cmp.Or(a.StreamIdleTimeout, Duration(defaultAgentStreamIdleTimeout)),
 		MaxConcurrency:    a.MaxConcurrency,
 		QueueSize:         a.QueueSize,
 		QueueTimeout:      a.QueueTimeout,
