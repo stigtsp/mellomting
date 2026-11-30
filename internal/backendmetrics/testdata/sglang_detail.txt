@@ -1,4 +1,4 @@
-# From beep, SGLang 0.5.21, trimmed.
+# From SGLang 0.5.21, trimmed.
 # TYPE sglang:time_to_first_token_seconds histogram
 sglang:time_to_first_token_seconds_bucket{engine_type="unified",is_streaming="false",le="1.0",model_name="qwen3.8-flash-next"} 135.0
 sglang:time_to_first_token_seconds_bucket{engine_type="unified",is_streaming="false",le="2.0",model_name="qwen3.8-flash-next"} 731.0
