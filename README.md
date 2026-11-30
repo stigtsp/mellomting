@@ -10,31 +10,34 @@ one binary, without a database or telemetry.
 
 ## Quick start
 
-You need Linux, Go, and a running inference server. This example uses a server
-at `127.0.0.1:8000`. On other platforms, `init --dry-run` previews the
+You need Linux or macOS, Go, and a running inference server. This example uses
+a server at `127.0.0.1:8000`. On other platforms, `init --dry-run` previews the
 configuration without creating files.
 
 Build and generate a local configuration:
 
 ```sh
 make build
-bin/mellomting init --server http://127.0.0.1:8000 --config ./config.yaml
+bin/mellomting init --server http://127.0.0.1:8000
 ```
 
-`init` discovers the server's models and creates `config.yaml`, `users.yaml`,
-and `auth.pepper`. It refuses to overwrite existing files.
+`init` discovers the server's models and creates three files in
+`~/.config/mellomting` (`$XDG_CONFIG_HOME/mellomting`): `config.yaml`;
+`users.yaml`, which holds the API keys' hashes; and `auth.pepper`, the secret
+they are hashed with. It prints the configuration's path and refuses to
+overwrite existing files. Every command below finds that directory without `--config`.
 
 Create a key and save it securely; it is shown only once:
 
 ```sh
-bin/mellomting key create local --config ./config.yaml
+bin/mellomting key create local
 ```
 
 The key allows all models. Add `--models MODEL` to restrict it to a name from
 the discovery output. Then start the proxy:
 
 ```sh
-bin/mellomting serve --config ./config.yaml
+bin/mellomting serve
 ```
 
 In another terminal, replace `YOUR_API_KEY` with the key you saved:
@@ -51,8 +54,10 @@ For the opencode, pi and maki coding agents, `contrib/` lists the edge's
 models in the agent, with their limits and capabilities, and keeps the list
 current; see [Coding agent integrations](contrib/README.md).
 
-Keep `--config ./config.yaml` when using these local files. Commands that read
-configuration otherwise use `/etc/mellomting/config.yaml`.
+To keep the files somewhere else, pass `--config DIR/config.yaml` to `init`
+and to every later command; `users.yaml` and `auth.pepper` are written beside
+it. Run as root, `init` writes `/etc/mellomting` instead, which the service
+install below uses.
 
 ## Install as a service
 
