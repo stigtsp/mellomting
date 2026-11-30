@@ -582,6 +582,14 @@ shows "no metrics". To stop reading one, set `metrics: false` on it. A
 decision-only server is not read at all unless it has `metrics: true`. An
 agent's operator can refuse with `attach.metrics: false`.
 
+A server's detail also shows what the engine says of itself: its version
+(read once a minute from vLLM's `/version`, SGLang's `/get_server_info` or
+Ollama's `/api/version`), its KV cache capacity and type, SGLang's
+`max_running_requests`, each loaded Ollama model's size and quantization,
+and the engine's own time to first token over the last minute. Unlike the
+edge's first-byte latency, that excludes the network and the edge's queue,
+so a gap between the two points at the path rather than the engine.
+
 The Usage view reads the accounting log and its rotations directly, so run
 `top` as a user who can read it; if it cannot, that view says so and the rest
 still work.

@@ -898,3 +898,29 @@ func TestLogDetailRedactsBeforeWrapping(t *testing.T) {
 		t.Fatalf("a wrapped key name not redacted:\n%s", out)
 	}
 }
+
+// A server's detail shows what the engine reports of itself: version,
+// KV cache and its own time to first token; Ollama's loaded models
+// carry their size and quantization.
+func TestServerDetailShowsEngine(t *testing.T) {
+	m, _ := simModel(t)
+	for name, want := range map[string][]string{
+		"gpu1":    {"vLLM 0.11.2 · KV 959.1k tokens fp8", "first token p50 420ms · p95 1.9s"},
+		"gpu2":    {"SGLang 0.5.21 · KV 384.9k tokens · runs 8 at once"},
+		"ollama1": {"local-30b 30.5B Q4_K_M 19 GB"},
+	} {
+		ui := NewUI(Options{})
+		ui.View, ui.Detail = Servers, true
+		for _, r := range serverRows(m) {
+			if r.name == name {
+				ui.Sel[Servers] = r.id
+			}
+		}
+		out := Frame(m, ui, 120, 40).String()
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: %q missing:\n%s", name, w, out)
+			}
+		}
+	}
+}

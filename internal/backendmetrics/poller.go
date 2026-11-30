@@ -31,10 +31,11 @@ type Fetch func(ctx context.Context, path string, limit int64) (status int, body
 
 // Poller reads every server's report on its own schedule.
 type Poller struct {
-	fetch  map[string]Fetch
-	log    *slog.Logger
-	mu     sync.Mutex
-	latest map[string]Reading
+	fetch    map[string]Fetch
+	trackers map[string]*Tracker
+	log      *slog.Logger
+	mu       sync.Mutex
+	latest   map[string]Reading
 }
 
 // NewPoller polls the given servers by name.
@@ -42,7 +43,11 @@ func NewPoller(servers map[string]Fetch, log *slog.Logger) *Poller {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Poller{fetch: servers, log: log, latest: make(map[string]Reading)}
+	trackers := make(map[string]*Tracker, len(servers))
+	for name := range servers {
+		trackers[name] = &Tracker{}
+	}
+	return &Poller{fetch: servers, trackers: trackers, log: log, latest: make(map[string]Reading)}
 }
 
 // Run polls until ctx ends, one goroutine per server.
@@ -84,8 +89,7 @@ func (p *Poller) Latest() map[string]Reading {
 func (p *Poller) pollOne(ctx context.Context, name string) time.Duration {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	fetch := p.fetch[name]
-	r, ok, err := Read(ctx, fetch)
+	r, ok, err := p.trackers[name].Read(ctx, p.fetch[name])
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {

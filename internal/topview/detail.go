@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"mellomting/internal/backendmetrics"
 	"mellomting/internal/stats"
 	"mellomting/internal/topview/term"
 	"mellomting/internal/usagehist"
@@ -405,8 +406,13 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	eng, est := engine(s.metrics)
 	out = append(out, line{{"engine ", dim}, {eng, est}})
 	if r := s.metrics; r != nil {
+		out = append(out, engineDetail(r)...)
 		for _, l := range r.Loaded {
-			out = append(out, plain("  %s %s, unloads %s", l.Name, size(float64(l.VRAMBytes)), l.ExpiresAt.In(m.Loc).Format("15:04:05")))
+			desc := strings.TrimSpace(l.ParameterSize + " " + l.Quantization)
+			if desc != "" {
+				desc += " "
+			}
+			out = append(out, plain("  %s %s%s, unloads %s", l.Name, desc, size(float64(l.VRAMBytes)), l.ExpiresAt.In(m.Loc).Format("15:04:05")))
 		}
 		if r.Preemptions > 0 {
 			out = append(out, plain("preemptions %s since start", num(r.Preemptions)))
@@ -572,4 +578,45 @@ func tokensSoFar(n int64) string {
 		return "not reported yet"
 	}
 	return num(float64(n))
+}
+
+// engineDetail is what a server reports of itself beyond load: its
+// version and KV cache, and its own recent time to first token, which
+// unlike the edge's latency excludes the network and the edge's queue.
+func engineDetail(r *backendmetrics.Reading) []line {
+	d := r.Detail
+	if d == nil {
+		return nil
+	}
+	var parts []string
+	if d.Version != "" {
+		parts = append(parts, engineName(r.Engine)+" "+d.Version)
+	}
+	if d.KVTokens > 0 {
+		kv := "KV " + num(d.KVTokens) + " tokens"
+		if d.KVDtype != "" {
+			kv += " " + d.KVDtype
+		}
+		parts = append(parts, kv)
+	}
+	if d.Quantization != "" {
+		parts = append(parts, d.Quantization)
+	}
+	if d.MaxRunning > 0 {
+		parts = append(parts, fmt.Sprintf("runs %.0f at once", d.MaxRunning))
+	}
+	var out []line
+	if len(parts) > 0 {
+		out = append(out, plain("  %s", strings.Join(parts, " · ")))
+	}
+	if d.TTFTP50 > 0 || d.TTFTP95 > 0 {
+		out = append(out, line{{"  first token ", dim}, {fmt.Sprintf("p50 %s · p95 %s", secs(d.TTFTP50), secs(d.TTFTP95)), term.Style{}},
+			{fmt.Sprintf(" engine's own, last %.0fm", backendmetrics.TTFTWindow.Minutes()), dim}})
+	}
+	return out
+}
+
+// secs is a duration in seconds as top writes latencies.
+func secs(s float64) string {
+	return dur(time.Duration(s * float64(time.Second)))
 }

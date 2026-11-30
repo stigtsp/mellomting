@@ -30,10 +30,15 @@ const (
 // metricsHandler serves the local server's report, read only when the
 // edge asks. enabled false is the agent operator refusing to share
 // their server's load (attach.metrics: false): every ask is a 404.
+//
+// The report's Detail goes only to an edge that asks with
+// metricsDetailQuery: older edges refuse unknown fields, and would
+// otherwise lose the whole report.
 func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
 	var mu sync.Mutex
 	var at time.Time
-	var body []byte
+	var reading *backendmetrics.Reading
+	var tracker backendmetrics.Tracker
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !enabled {
 			http.NotFound(w, r)
@@ -43,15 +48,24 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
 		defer mu.Unlock()
 		if time.Since(at) > metricsCache {
 			ctx, cancel := context.WithTimeout(r.Context(), metricsTimeout)
-			reading, ok, err := backendmetrics.Read(ctx, fetch)
+			got, ok, err := tracker.Read(ctx, fetch)
 			cancel()
-			body = nil
+			reading = nil
 			if err == nil && ok {
-				body, _ = json.Marshal(reading)
+				reading = &got
 			}
 			at = time.Now()
 		}
-		if body == nil {
+		if reading == nil {
+			http.NotFound(w, r)
+			return
+		}
+		out := *reading
+		if r.URL.RawQuery != metricsDetailQuery {
+			out = out.Basic()
+		}
+		body, err := json.Marshal(out)
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -59,6 +73,9 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
 		_, _ = w.Write(body)
 	})
 }
+
+// metricsDetailQuery is how an edge asks for the report's Detail.
+const metricsDetailQuery = "detail=1"
 
 // localFetch reads the local server's own endpoints with its bearer
 // token, never the edge's.
@@ -120,7 +137,7 @@ func decodeAgentMetrics(r io.Reader) (*backendmetrics.Reading, error) {
 func pollAgentMetrics(ctx context.Context, rt http.RoundTripper, a *attachment) time.Duration {
 	ctx, cancel := context.WithTimeout(ctx, metricsTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent.invalid"+MetricsPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent.invalid"+MetricsPath+"?"+metricsDetailQuery, nil)
 	if err != nil {
 		return backendmetrics.Retry
 	}

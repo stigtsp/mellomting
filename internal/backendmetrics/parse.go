@@ -42,6 +42,9 @@ const (
 	prompt
 	generation
 	preemptions
+	kvTokens   // KV cache capacity in tokens
+	kvInfo     // vLLM's cache_config_info: capacity and dtype in labels
+	ttftBucket // one bucket of the time-to-first-token histogram
 )
 
 type metric struct {
@@ -64,7 +67,15 @@ var allow = map[string]metric{
 	"sglang:token_usage":             {"sglang", cachePrimary},
 	"sglang:prompt_tokens_total":     {"sglang", prompt},
 	"sglang:generation_tokens_total": {"sglang", generation},
+	"sglang:max_total_num_tokens":    {"sglang", kvTokens},
+
+	"vllm:cache_config_info":                    {"vllm", kvInfo},
+	"vllm:time_to_first_token_seconds_bucket":   {"vllm", ttftBucket},
+	"sglang:time_to_first_token_seconds_bucket": {"sglang", ttftBucket},
 }
+
+// maxBuckets bounds the distinct bucket bounds kept of one histogram.
+const maxBuckets = 64
 
 // Parse reads a Prometheus text page from vLLM or SGLang. ok is false
 // when the page has no running or waiting series: another Mellomting,
@@ -100,7 +111,7 @@ func Parse(r io.Reader) (Reading, bool, error) {
 			continue
 		}
 		if len(line) > 0 {
-			if m, v, ok := sample(line); ok {
+			if m, labels, v, ok := sample(line); ok {
 				if out.Engine == "" {
 					out.Engine = m.engine
 				}
@@ -121,6 +132,29 @@ func Parse(r io.Reader) (Reading, bool, error) {
 					out.GenerationTokens += v
 				case preemptions:
 					out.Preemptions += v
+				case kvTokens:
+					// Each tensor-parallel rank reports the one pool.
+					out.detail().KVTokens = max(out.detail().KVTokens, v)
+				case kvInfo:
+					if n, err := strconv.ParseFloat(label(labels, "kv_cache_size_tokens"), 64); err == nil {
+						out.detail().KVTokens = max(out.detail().KVTokens, n)
+					}
+					if dt := label(labels, "cache_dtype"); dt != "" && dt != "auto" {
+						out.detail().KVDtype = dt
+					}
+				case ttftBucket:
+					le, err := strconv.ParseFloat(label(labels, "le"), 64)
+					if err != nil || math.IsNaN(le) {
+						break
+					}
+					if out.ttft == nil {
+						out.ttft = Histogram{}
+					}
+					// Summed across label sets: per engine, model and,
+					// on SGLang, streaming or not.
+					if _, ok := out.ttft[le]; ok || len(out.ttft) < maxBuckets {
+						out.ttft[le] += v
+					}
 				}
 			}
 		}
@@ -144,38 +178,75 @@ func Parse(r io.Reader) (Reading, bool, error) {
 	return out, true, nil
 }
 
-// sample parses one allow-listed series line: name, optional labels,
-// value, optional timestamp.
-func sample(line []byte) (metric, float64, bool) {
+// sample parses one allow-listed series line: name, optional labels
+// (returned unparsed, without the braces), value, optional timestamp.
+func sample(line []byte) (metric, []byte, float64, bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] == '#' {
-		return metric{}, 0, false
+		return metric{}, nil, 0, false
 	}
 	end := bytes.IndexAny(line, "{ \t")
 	if end < 0 {
-		return metric{}, 0, false
+		return metric{}, nil, 0, false
 	}
 	m, ok := allow[string(line[:end])]
 	if !ok {
-		return metric{}, 0, false
+		return metric{}, nil, 0, false
 	}
 	rest := line[end:]
+	var labels []byte
 	if rest[0] == '{' {
 		close := bytes.LastIndexByte(rest, '}')
 		if close < 0 {
-			return metric{}, 0, false
+			return metric{}, nil, 0, false
 		}
+		labels = rest[1:close]
 		rest = rest[close+1:]
 	}
 	fields := bytes.Fields(rest)
 	if len(fields) == 0 {
-		return metric{}, 0, false
+		return metric{}, nil, 0, false
 	}
 	v, err := strconv.ParseFloat(string(fields[0]), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return metric{}, 0, false
+		return metric{}, nil, 0, false
 	}
-	return m, v, true
+	return m, labels, v, true
+}
+
+// label is the value of one label in a series' label list, "" when
+// absent or malformed. Values are Prometheus-escaped strings.
+func label(labels []byte, name string) string {
+	for len(labels) > 0 {
+		eq := bytes.IndexByte(labels, '=')
+		if eq < 0 || eq+1 >= len(labels) || labels[eq+1] != '"' {
+			return ""
+		}
+		key := string(bytes.TrimSpace(labels[:eq]))
+		var val []byte
+		i := eq + 2
+		for ; i < len(labels) && labels[i] != '"'; i++ {
+			if labels[i] == '\\' && i+1 < len(labels) {
+				i++
+				switch labels[i] {
+				case 'n':
+					val = append(val, '\n')
+				default:
+					val = append(val, labels[i])
+				}
+				continue
+			}
+			val = append(val, labels[i])
+		}
+		if i >= len(labels) {
+			return ""
+		}
+		if key == name {
+			return string(val)
+		}
+		labels = bytes.TrimLeft(labels[i+1:], ", ")
+	}
+	return ""
 }
 
 // ParseOllamaPS reads Ollama's GET /api/ps: the models loaded now. It
@@ -193,6 +264,10 @@ func ParseOllamaPS(r io.Reader) (Reading, error) {
 			Name      string    `json:"name"`
 			SizeVRAM  int64     `json:"size_vram"`
 			ExpiresAt time.Time `json:"expires_at"`
+			Details   struct {
+				ParameterSize string `json:"parameter_size"`
+				Quantization  string `json:"quantization_level"`
+			} `json:"details"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(body, &ps); err != nil {
@@ -203,7 +278,8 @@ func ParseOllamaPS(r io.Reader) (Reading, error) {
 		if len(out.Loaded) == MaxLoaded {
 			break
 		}
-		out.Loaded = append(out.Loaded, LoadedModel{Name: clean(m.Name), VRAMBytes: max(m.SizeVRAM, 0), ExpiresAt: m.ExpiresAt})
+		out.Loaded = append(out.Loaded, LoadedModel{Name: clean(m.Name), VRAMBytes: max(m.SizeVRAM, 0), ExpiresAt: m.ExpiresAt,
+			ParameterSize: m.Details.ParameterSize, Quantization: m.Details.Quantization})
 	}
 	return out, nil
 }

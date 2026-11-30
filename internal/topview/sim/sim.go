@@ -273,14 +273,16 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 		{Name: "gpu1", Kind: "configured", Models: []string{"chat-fast", "chat-large"},
 			Admitted: s.gpu1(), MaxConcurrency: 32, QueueSize: 64,
 			Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: float64(s.gpu1()),
-				KVPercent: 41 + 20*math.Sin(wave/37), PromptTokens: 9.1e8, GenerationTokens: 2.2e8, At: now}},
+				KVPercent: 41 + 20*math.Sin(wave/37), PromptTokens: 9.1e8, GenerationTokens: 2.2e8, At: now,
+				Detail: &backendmetrics.Detail{Version: "0.11.2", KVTokens: 959138, KVDtype: "fp8", TTFTP50: 0.42, TTFTP95: 1.9}}},
 		{Name: "gpu2", Kind: "configured", Models: []string{"embed-small"}, Admitted: 1, MaxConcurrency: 8, QueueSize: 16,
 			Health: []adminapi.HealthInfo{{Backend: "auto-gpu2-1f2e3d4c5b6a", Model: "embed-small",
 				CooldownUntilMillis: now.Add(time.Duration(40-now.Unix()%40) * time.Second).UnixMilli()}},
-			Metrics: &backendmetrics.Reading{Engine: "sglang", HasQueue: true, Running: 1, KVPercent: 12, At: now}},
+			Metrics: &backendmetrics.Reading{Engine: "sglang", HasQueue: true, Running: 1, KVPercent: 12, At: now,
+				Detail: &backendmetrics.Detail{Version: "0.5.21", KVTokens: 384896, MaxRunning: 8, TTFTP50: 0.9, TTFTP95: 3.2}}},
 		{Name: "ollama1", Kind: "configured", Models: []string{"local-30b"}, Admitted: 2 + r.IntN(2), MaxConcurrency: 4, QueueSize: 16,
 			Metrics: &backendmetrics.Reading{Engine: "ollama", At: now, Loaded: []backendmetrics.LoadedModel{
-				{Name: "local-30b", VRAMBytes: 19e9, ExpiresAt: now.Add(4 * time.Minute)},
+				{Name: "local-30b", VRAMBytes: 19e9, ExpiresAt: now.Add(4 * time.Minute), ParameterSize: "30.5B", Quantization: "Q4_K_M"},
 				{Name: "nomic-embed-text:latest", VRAMBytes: 6e8, ExpiresAt: now.Add(90 * time.Second)}}}},
 	}
 	st.Agents = []agent.Record{{

@@ -15,21 +15,33 @@ import (
 
 const vllmPage = "vllm:num_requests_running 6\nvllm:num_requests_waiting 18\nvllm:kv_cache_usage_perc 0.94\n"
 
+// The report is read once per cache window, and its detail goes only to
+// an edge that asks: an older edge's strict decoder refuses the field.
 func TestAgentServesMetricsOnDemand(t *testing.T) {
 	calls := 0
 	fetch := func(_ context.Context, path string, _ int64) (int, []byte, error) {
-		calls++
-		if path == "/metrics" {
+		switch path {
+		case "/metrics":
+			calls++
 			return 200, []byte(vllmPage), nil
+		case "/version":
+			return 200, []byte(`{"version":"0.9"}`), nil
 		}
 		return 404, nil, nil
 	}
 	h := metricsHandler(true, fetch)
-	for range 2 {
+	for _, path := range []string{MetricsPath, MetricsPath + "?" + metricsDetailQuery} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, MetricsPath, nil))
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != 200 || !strings.Contains(w.Body.String(), `"waiting":18`) {
 			t.Fatalf("status %d body %s", w.Code, w.Body)
+		}
+		detail := strings.Contains(w.Body.String(), `"detail":{"version":"0.9"}`)
+		if detail != strings.Contains(path, "?") {
+			t.Fatalf("%s: %s", path, w.Body)
+		}
+		if _, err := decodeAgentMetrics(strings.NewReader(w.Body.String())); err != nil {
+			t.Fatalf("%s: the edge refused %s: %v", path, w.Body, err)
 		}
 	}
 	if calls != 1 {

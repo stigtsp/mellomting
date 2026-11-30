@@ -1,0 +1,2 @@
+{"model_path":"/home/robot/models/target","tokenizer_path":"/home/robot/models/target","host":"0.0.0.0","port":8000,"random_seed":42,
+"version":"0.5.21","max_running_requests":8,"max_total_num_tokens":384896,"context_length":262144,"quantization":null,"kv_cache_dtype":"auto","tp_size":1}

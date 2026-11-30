@@ -20,6 +20,32 @@ type Reading struct {
 	Preemptions      float64       `json:"preemptions_total,omitempty"`
 	Loaded           []LoadedModel `json:"loaded,omitempty"`
 	At               time.Time     `json:"at"`
+	// Detail is what top shows beyond load; nil when none is known. An
+	// agent sends it only to an edge that asks (see Basic).
+	Detail *Detail `json:"detail,omitempty"`
+
+	// ttft is the cumulative time-to-first-token histogram of this
+	// page; a Tracker turns successive ones into recent quantiles.
+	ttft Histogram
+}
+
+// Detail is a server's engine version and configuration, and its
+// recent time to first token. Each field is zero when unknown.
+type Detail struct {
+	Version string `json:"version,omitempty"`
+	// KVTokens is the KV cache's capacity in tokens.
+	KVTokens float64 `json:"kv_tokens,omitempty"`
+	// KVDtype is the KV cache's element type when it is not the model's
+	// own, such as fp8.
+	KVDtype      string `json:"kv_dtype,omitempty"`
+	Quantization string `json:"quantization,omitempty"`
+	// MaxRunning is the requests the engine runs at once (SGLang's
+	// max_running_requests).
+	MaxRunning float64 `json:"max_running,omitempty"`
+	// TTFTP50 and TTFTP95 are seconds to first token over the last
+	// TTFTWindow.
+	TTFTP50 float64 `json:"ttft_p50,omitempty"`
+	TTFTP95 float64 `json:"ttft_p95,omitempty"`
 }
 
 // LoadedModel is a model resident on an Ollama server.
@@ -27,4 +53,29 @@ type LoadedModel struct {
 	Name      string    `json:"name"`
 	VRAMBytes int64     `json:"vram_bytes,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// ParameterSize ("9.0B") and Quantization ("Q8_0") are Ollama's
+	// own descriptions; sent only with Detail.
+	ParameterSize string `json:"parameter_size,omitempty"`
+	Quantization  string `json:"quantization,omitempty"`
+}
+
+func (r *Reading) detail() *Detail {
+	if r.Detail == nil {
+		r.Detail = &Detail{}
+	}
+	return r.Detail
+}
+
+// Basic is r in the shape edges older than Detail decode: their decoder
+// refuses unknown fields, so an agent sends the rest only when asked.
+func (r Reading) Basic() Reading {
+	r.Detail = nil
+	if r.Loaded != nil {
+		loaded := make([]LoadedModel, len(r.Loaded))
+		for i, m := range r.Loaded {
+			loaded[i] = LoadedModel{Name: m.Name, VRAMBytes: m.VRAMBytes, ExpiresAt: m.ExpiresAt}
+		}
+		r.Loaded = loaded
+	}
+	return r
 }
