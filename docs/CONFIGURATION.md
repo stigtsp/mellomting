@@ -136,7 +136,8 @@ See [Operations](OPERATIONS.md) for how relays are logged.
 While the admin socket is open, the daemon reads each server's own load
 report for `mellomting top`. A server that serves only decision models is
 not read, since decision servers publish no report; `metrics: true` reads it
-anyway. To stop reading any other server:
+anyway. The daemon also reads each server's model list every minute for
+[model metadata](OPERATIONS.md#model-metadata). To stop both for a server:
 
 ```yaml
 servers:

@@ -419,7 +419,7 @@ window until it is. Capabilities come from SGLang's `/get_model_info`
 (the tool-call and reasoning parsers it was started with, image and audio
 input) and Ollama's `/api/show`. vLLM reports none, so its models carry
 none; nothing is guessed. A server that cannot be read keeps what it last
-reported.
+reported, and one with `metrics: false` is not read.
 
 opencode v2's vLLM provider discovers models only from cards that claim
 `owned_by: "vllm"` and reads `max_model_len`. `server.models_compat: vllm`

@@ -16,7 +16,9 @@ import (
 // details from for /v1/models (MODEL_METADATA_DESIGN §1, §3a): each
 // once, through one of its backend clients, which carries the server's
 // network policy and credential. A server only decision models route to
-// is left out: it has no /v1/models to read.
+// is left out, having no /v1/models to read, and so is one with
+// metrics: false: an operator who stopped the edge reading a server,
+// such as a third-party gateway, has not asked for new reads of it.
 func modelInfoServers(cfg *config.Config, clients map[string]*backend.Client) []modelinfo.Server {
 	generative := map[string]bool{}
 	for _, m := range cfg.Models {
@@ -29,7 +31,7 @@ func modelInfoServers(cfg *config.Config, clients map[string]*backend.Client) []
 	}
 	byName := map[string]*modelinfo.Server{}
 	for name, b := range cfg.Backends {
-		if !generative[name] || clients[name] == nil {
+		if !generative[name] || b.NoMetrics || clients[name] == nil {
 			continue
 		}
 		server := cmp.Or(b.Server, name)
