@@ -1,0 +1,17 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "qwen3.8-flash-next", "object": "model", "owned_by": "mellomting", "context_length": 262144,
+      "max_output_tokens": 32768, "supported_parameters": ["tools", "reasoning"],
+      "architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] } },
+    { "id": "glm-5.3-flash", "object": "model", "owned_by": "vllm", "context_length": 262144, "max_model_len": 262144, "type": "generation" },
+    { "id": "d3-9b-16k:latest", "object": "model", "context_length": 16384, "supported_parameters": [],
+      "architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] } },
+    { "id": "embed-small", "object": "model", "type": "embedding" },
+    { "id": "nomic", "object": "model", "architecture": { "input_modalities": ["text"], "output_modalities": ["embeddings"] } },
+    { "id": "clef-flash", "object": "model", "type": "decision" },
+    { "id": "", "object": "model" },
+    { "object": "model" },
+    { "id": "bad-window", "context_length": -5, "max_output_tokens": 1.5 }
+  ]
+}

@@ -6,14 +6,13 @@
 // It uses only opencode's public plugin API, the same calls opencode's own
 // local-server providers make, and has no dependencies.
 
-import { edges, toModels } from "./models.js"
+import { edges, listModels } from "../shared/edges.js"
 
 const pollMs = 30_000
 // Until a key is connected there is nothing to list; look again sooner so
 // the models appear soon after /connect.
 const unconnectedPollMs = 5_000
 const timeoutMs = 15_000
-const maxBodyBytes = 4 << 20
 
 export default {
   id: "mellomting",
@@ -77,16 +76,7 @@ async function serve(ctx, edge) {
     return credential?.type === "key" && credential.key ? credential.key : undefined
   }
 
-  // A redirect is refused, so the key goes nowhere but the edge.
-  const list = async (key) => {
-    const response = await fetch(edge.api + "/models", {
-      headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
-      redirect: "error",
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]),
-    })
-    if (!response.ok) throw new Error(`${edge.api}/models answered ${response.status}`)
-    return toModels(JSON.parse(await readBounded(response, maxBodyBytes)))
-  }
+  const list = (key) => listModels(edge, key, AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]))
 
   const apply = async (models, key) => {
     if (stop.signal.aborted) return
@@ -126,23 +116,4 @@ async function serve(ctx, edge) {
     stop.abort()
     clearTimeout(timer)
   }
-}
-
-// readBounded reads a response body as text, failing once it passes
-// limit bytes rather than holding whatever the server sends.
-export async function readBounded(response, limit) {
-  const reader = response.body.getReader()
-  const chunks = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      throw new Error("model list too large")
-    }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks).toString("utf8")
 }
