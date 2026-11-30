@@ -210,7 +210,7 @@ function toggle(args, name) {
 }
 
 const usage =
-  "usage: npx github:stigtsp/mellomting --agent opencode|pi|maki https://edge.example [--id edge] [--name Edge] [--insecure]"
+  "usage: npx github:stigtsp/mellomting --agent opencode|pi|maki https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
 
 export function main(argv, env = process.env, log = console.log, run = spawnSync) {
   const args = argv.slice(2)

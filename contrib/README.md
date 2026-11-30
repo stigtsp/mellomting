@@ -40,6 +40,17 @@ A settings file that is not plain JSON (opencode allows comments) is left
 alone, and the entry to add is printed instead. Files the installer
 rewrites keep a `.bak` copy.
 
+To try a checkout before pushing it, run the installer from it and pass the
+checkout as `--source`, so opencode and pi load it instead of GitHub (maki
+always uses the copy the installer writes):
+
+```sh
+node contrib/install.js --agent pi https://edge.example --source "$PWD"
+```
+
+Switching back means removing that entry (`pi remove "$PWD"`), or the agent
+loads both.
+
 ## Ids and several edges
 
 Run the installer again for each further edge:
