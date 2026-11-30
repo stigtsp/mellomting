@@ -1,11 +1,9 @@
 name: fuzz
 
 # Mutation fuzzing of every Fuzz* target takes minutes, too long for each
-# push, so it runs nightly and on demand (Actions > fuzz > Run workflow).
-# go test in ci.yml still replays every target's seed corpus on each push.
+# push, so it runs only on demand (Actions > fuzz > Run workflow). go test
+# in ci.yml still replays every target's seed corpus on each push.
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       fuzztime:
