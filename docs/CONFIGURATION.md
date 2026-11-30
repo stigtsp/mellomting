@@ -199,7 +199,8 @@ warning where that directory is missing or not writable; a path you set,
 another daemon is listening on always stops startup, so a second daemon on
 the same host needs a path of its own. See [Operations](OPERATIONS.md).
 
-For opencode v2's vLLM provider, which reads only vLLM's model cards:
+For opencode v2's vLLM provider, which reads only vLLM's model cards (the
+opencode plugin in `contrib/` does not need it):
 
 ```yaml
 server:

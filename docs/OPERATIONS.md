@@ -430,8 +430,8 @@ every deployment.
 
 The integrations in `contrib/` for opencode, pi and maki read Mellomting's
 own fields instead, so the agent also learns tool calling, image input,
-output caps and which models reason; see `contrib/README.md` for the
-one-line install.
+output caps and which models reason, and none of them needs
+`models_compat`; see [Coding agent integrations](../contrib/README.md).
 
 ## Health, logs, and usage
 

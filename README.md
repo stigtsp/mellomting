@@ -47,6 +47,10 @@ curl http://127.0.0.1:8080/v1/models \
 Use `http://127.0.0.1:8080/v1` as the base URL in your OpenAI-compatible client,
 with that key and a model returned by `/v1/models`. Streaming is supported.
 
+For the opencode, pi and maki coding agents, `contrib/` lists the edge's
+models in the agent, with their limits and capabilities, and keeps the list
+current; see [Coding agent integrations](contrib/README.md).
+
 Keep `--config ./config.yaml` when using these local files. Commands that read
 configuration otherwise use `/etc/mellomting/config.yaml`.
 

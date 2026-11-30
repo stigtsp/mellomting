@@ -83,9 +83,11 @@ cmd/mellomting/    entry point + CLI subcommands
 internal/          all implementation packages (no public pkg/)
 docs/PLAN.md       design spec (working document)
 contrib/           coding agent integrations: opencode plugin, pi
-                   extension, maki Lua plugin, and their installer
-                   (JavaScript, no dependencies; the root package.json
-                   makes the repo installable)
+                   extension (installed with pi install, edges added
+                   with /mellomting), maki Lua plugin, and the
+                   opencode/maki installer (JavaScript, no dependencies;
+                   the root package.json makes the repo installable;
+                   node --test contrib/, Lua tests need lua on PATH)
 ```
 
 Internal packages (create files as phases land, in PLAN §78):

@@ -66,8 +66,7 @@ prefix keeps an edge from ever taking the id, and so the stored key, of a
 provider the agent already has. The agent shows the host as written, or
 `--name`. Changing an edge's id later means logging in to it again.
 
-Running the installer again for a host already listed, with or without
-`/v1`, updates that edge. `--id` names an edge yourself; naming one already
+Adding a host already listed, with or without `/v1`, updates that edge. `--id` names an edge yourself; naming one already
 listed replaces it. An id is lower-case letters, digits, `-` and `_`.
 
 ## Behaviour
@@ -83,18 +82,20 @@ listed replaces it. An id is lower-case letters, digits, `-` and `_`.
 - The thinking switch is sent as `chat_template_kwargs.enable_thinking`,
   which Qwen and GLM read on vLLM and SGLang, to models whose card lists
   `reasoning`. opencode has no such switch for discovered models.
-- opencode re-reads the model list every 30 seconds; pi on start and when
-  `/model` opens; maki when the model picker opens.
+- opencode re-reads the model list every 30 seconds; pi when it refreshes
+  its catalog (restart it if a new model is missing); maki when the model
+  picker opens.
 
 `server.models_compat` is not needed with these integrations.
 
 ## Layout
 
 `shared/edges.js` holds what every integration needs: the edge list, its
-checks, the edge flags, and the mapping from model cards. The opencode plugin, the pi
-extension and the installer import it. The maki plugin is Lua and ports the
-card mapping; its tests run it against the same `shared/testdata` and
-compare with the JavaScript.
+checks, the edge flags, and the mapping from model cards. The opencode
+plugin, the pi extension (`pi/provider.js`, `pi/command.js` for
+`/mellomting`) and the installer import it. The maki plugin is Lua and
+ports the card mapping; its tests run it against the same
+`shared/testdata` and compare with the JavaScript.
 
 ## Test
 

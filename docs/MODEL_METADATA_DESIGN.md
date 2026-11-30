@@ -2,6 +2,8 @@
 
 Status: design, approved for planning. Date: 2026-09-14.
 Implementation plan: `docs/MODEL_METADATA_PLAN.md`.
+Later: the first-party plugin §7 deferred now ships in `contrib/`, for
+opencode v2, pi and maki; see `contrib/README.md`.
 
 ## Goal
 
@@ -431,6 +433,9 @@ The v2 shape (`providers`, `package`, `settings`) is not emitted. v2 users
 have §4; if the spike sinks §4, adding `?format=v2` here is the fallback.
 
 ## 7. Deferred: a first-party plugin
+
+Since shipped for v2, with pi and maki, in `contrib/`. The text below is
+the reasoning at the time.
 
 For **v2**, an `opencode-mellomting` plugin would register each server via
 `ctx.provider.transform`, resolve credentials through
