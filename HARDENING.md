@@ -72,11 +72,12 @@ are accepted. It restricts the daemon to the resources it still needs:
   truncated fails.
 - Accept requests on listeners opened at startup.
 
-No execution rights are granted. Landlock also restricts signals and abstract
-Unix sockets to processes outside its domain. TCP rules restrict ports;
+No execution rights are granted. From ABI 6 (Linux 6.12) Landlock also
+restricts signals and abstract Unix sockets to processes outside its domain;
+the `sandbox enforced` line reports `ipc_scoped`. TCP rules restrict ports;
 backend address checks are enforced separately by the proxy.
 
-Landlock requires ABI 6 by default. The highest ABI supported by both kernel
+Landlock requires ABI 4 (Linux 6.7) by default. The highest ABI supported by both kernel
 and library is used. Enforcement covers all runtime threads, including threads
 created later. Multipath TCP is disabled on the proxy's listeners and dialers.
 

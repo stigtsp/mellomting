@@ -197,6 +197,9 @@ func sandboxCmd(args []string) int {
 		fmt.Printf("  sandbox:           unavailable (%s)\n", report.Reason)
 	case isLandlock:
 		fmt.Printf("  kernel ABI:        %d\n", report.KernelABI)
+		if report.KernelABI < landlock.ScopedIPCABI {
+			fmt.Printf("  IPC scoping:       unavailable (needs ABI %d)\n", landlock.ScopedIPCABI)
+		}
 		ok = report.KernelABI >= minABI
 	default:
 		fmt.Println("  sandbox:           available")

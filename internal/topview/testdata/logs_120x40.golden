@@ -12,7 +12,7 @@
 │  Nov 17 20:14 INF accounting enabled  path=/var/log/mellomting/usage.jsonl  fsync=interval  queue_size=4096          │
 │  Nov 17 20:14 INF agents enabled  max_attachments=16  max_concurrency=24  max_models=64                              │
 │  Nov 17 20:14 INF configuration loaded  backends=6  models=4  keys=5  accounting_enabled=true                        │
-│  Nov 17 20:14 INF sandbox enforced  backend=landlock  mode=required  kernel_abi=8  applied_abi=8  rules="[read /etc… │
+│  Nov 17 20:14 INF sandbox enforced  backend=landlock  mode=required  kernel_abi=8  applied_abi=8  ipc_scoped=true  … │
 │  Nov 17 20:14 INF mellomting ready  version=1.4.0  network=tcp  address=0.0.0.0:8443  tls=true  backends=6  models=4 │
 │  Nov 17 20:15 INF agent attached  agent=agent-lab-3  key=lab  namespace=lab  remote=203.0.113.24  models=chat-large… │
 │  11:47:34.000 INF users reloaded  keys=5                                                                             │

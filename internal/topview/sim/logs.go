@@ -41,7 +41,7 @@ func (s *Sim) startupLogs() {
 	s.logAt(at(10*time.Millisecond), slog.LevelInfo, "configuration loaded", "backends", 6, "models", 4, "keys", 5,
 		"accounting_enabled", true)
 	s.logAt(at(14*time.Millisecond), slog.LevelInfo, "sandbox enforced", "backend", "landlock", "mode", "required",
-		"kernel_abi", 8, "applied_abi", 8, "rules", []string{"read /etc/mellomting/users.yaml",
+		"kernel_abi", 8, "applied_abi", 8, "ipc_scoped", true, "rules", []string{"read /etc/mellomting/users.yaml",
 			"write /var/log/mellomting/usage.jsonl", "connect tcp 8000", "connect tcp 11434"})
 	s.logAt(at(15*time.Millisecond), slog.LevelInfo, "mellomting ready", "version", "1.4.0", "network", "tcp",
 		"address", "0.0.0.0:8443", "tls", true, "backends", 6, "models", 4)

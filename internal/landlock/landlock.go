@@ -30,6 +30,11 @@ const MaxABI = 9
 // best-effort, which is worse than confinement without IPC scoping.
 const DefaultMinimumABI = 4
 
+// ScopedIPCABI is the first ABI that scopes signals and abstract Unix
+// sockets to the domain (PLAN §62). Below it the rest of the policy
+// applies without that scoping, and serve and sandbox check say so.
+const ScopedIPCABI = 6
+
 // Backend is the name this enforcement mechanism reports itself under.
 const Backend = "landlock"
 

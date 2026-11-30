@@ -524,7 +524,8 @@ func platformSandbox(cfg *config.Config) sandboxBackend {
 			return landlock.Apply(min(r.KernelABI, landlock.MaxABI), p)
 		},
 		applied: func(r sandbox.Report, p sandbox.Policy) []any {
-			fields := []any{"kernel_abi", r.KernelABI, "applied_abi", min(r.KernelABI, landlock.MaxABI)}
+			abi := min(r.KernelABI, landlock.MaxABI)
+			fields := []any{"kernel_abi", r.KernelABI, "applied_abi", abi, "ipc_scoped", abi >= landlock.ScopedIPCABI}
 			if p.Resolve {
 				// Usually all of /etc: the widening an operator most
 				// needs to see, so it is listed rather than implied.
