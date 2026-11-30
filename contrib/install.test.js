@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { luaString, main, makiFiles, paths, piHasPackage, repo, sources, withPlugin } from "./install.js"
+import { luaString, main, makiFiles, paths, piInstead, repo, sources, withPlugin } from "./install.js"
 
 const lua = ["lua", "luajit"].find((bin) => spawnSync(bin, ["-v"]).status === 0)
 
@@ -13,18 +13,13 @@ const lua = ["lua", "luajit"].find((bin) => spawnSync(bin, ["-v"]).status === 0)
 function sandbox(t) {
   const root = mkdtempSync(path.join(tmpdir(), "mellomting-install-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  const env = { XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data"), PI_CODING_AGENT_DIR: path.join(root, "pi") }
-  // Commands the installer runs are recorded, not run; status says how
-  // each ends.
-  const ran = []
-  const runner = { status: 0 }
-  const run = (cmd, args) => (ran.push([cmd, ...args]), runner)
+  const env = { XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data") }
   const install = (...args) => {
     const lines = []
-    const code = main(["node", "install.js", ...args], env, (l) => lines.push(l), run)
+    const code = main(["node", "install.js", ...args], env, (l) => lines.push(l))
     return { code, lines }
   }
-  return { env, p: paths(env), install, ran, runner, read: (f) => JSON.parse(readFileSync(f, "utf8")) }
+  return { env, p: paths(env), root, install, read: (f) => JSON.parse(readFileSync(f, "utf8")) }
 }
 
 test("repo recognises the same repository however it is spelled", () => {
@@ -39,18 +34,16 @@ test("withPlugin lists the package once, keeping an earlier spelling", () => {
   const pinned = { plugins: ["other", { package: "github:stigtsp/mellomting#abc", options: { baseURL: "https://a.example" } }] }
   assert.deepEqual(withPlugin(pinned, sources.opencode, [{ baseURL: "https://b.example" }]).plugins,
     ["other", { package: "github:stigtsp/mellomting#abc", options: { baseURL: "https://b.example" } }])
-  assert.equal(piHasPackage({ packages: ["pi-skills"] }, sources.pi), false)
-  assert.equal(piHasPackage({ packages: [{ source: "git:github.com/stigtsp/mellomting@v1" }] }, sources.pi), true)
-  assert.equal(piHasPackage(undefined, sources.pi), false)
 })
 
 test("--agent is required and must be one the installer knows", (t) => {
   const { install } = sandbox(t)
-  assert.throws(() => install("https://edge.example"), /--agent must be opencode, pi or maki/)
+  assert.throws(() => install("https://edge.example"), /--agent must be opencode or maki/)
   assert.throws(() => install("--agent", "codex", "https://edge.example"), /--agent must be/)
-  assert.throws(() => install("--agent", "pi"), /usage/)
-  assert.throws(() => install("--agent", "pi", "https://a.example", "https://b.example"), /usage/)
-  assert.throws(() => install("--agent", "pi", "http://edge.example"), /plain http/)
+  assert.throws(() => install("--agent", "maki"), /usage/)
+  assert.throws(() => install("--agent", "maki", "https://a.example", "https://b.example"), /usage/)
+  assert.throws(() => install("--agent", "maki", "https://a.example", "--name"), /--name needs a value/)
+  assert.throws(() => install("--agent", "opencode", "http://edge.example"), /plain http/)
 })
 
 test("opencode: the plugin entry holds the edge list, and a commented config is left alone", (t) => {
@@ -67,23 +60,13 @@ test("opencode: the plugin entry holds the edge list, and a commented config is 
   assert.equal(readFileSync(p.opencode, "utf8"), "{ // mine\n}")
 })
 
-test("pi: the edges go to mellomting.json, and pi install runs while the package is not listed", (t) => {
-  const { p, install, ran, runner, read } = sandbox(t)
+test("pi: nothing is written, and the pi route is printed", (t) => {
+  const { root, install } = sandbox(t)
   const { code, lines } = install("--agent", "pi", "https://edge.example")
   assert.equal(code, 0)
-  assert.match(lines.at(-1), /run \/login, choose edge.example/)
-  assert.deepEqual(ran, [["pi", "install", "git:github.com/stigtsp/mellomting"]])
-  // Once pi lists it, it is not installed again.
-  mkdirSync(path.dirname(p.piSettings), { recursive: true })
-  writeFileSync(p.piSettings, JSON.stringify({ packages: ["git:github.com/stigtsp/mellomting"] }))
-  install("--agent", "pi", "http://127.0.0.1:8080", "--insecure")
-  assert.equal(ran.length, 1)
-  assert.deepEqual(read(p.piEdges), { edges: [{ baseURL: "https://edge.example" }, { baseURL: "http://127.0.0.1:8080", insecure: true }] })
-  // Without pi on PATH the command is printed for the user to run.
-  writeFileSync(p.piSettings, "{}")
-  runner.status = null
-  runner.error = new Error("ENOENT")
-  assert.match(install("--agent", "pi", "https://edge.example").lines.join("\n"), /run it yourself: pi install git:github.com\/stigtsp\/mellomting/)
+  assert.deepEqual(lines, [piInstead])
+  assert.match(piInstead, /pi install git:github.com\/stigtsp\/mellomting/)
+  assert.equal(existsSync(path.join(root, "config")) || existsSync(path.join(root, "data")), false)
 })
 
 test("maki: the package is written with a manifest naming exactly the edges' hosts", (t) => {

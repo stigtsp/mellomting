@@ -74,6 +74,38 @@ export function edgeOptions(list) {
   return list.length === 1 ? { ...list[0] } : { edges: list }
 }
 
+// edgeFromArgs reads an edge from command words: one URL, and --id,
+// --name and --insecure, as the installer and pi's /mellomting take them.
+// explicit says whether --id was given, for withEdge.
+export function edgeFromArgs(words) {
+  const args = [...words]
+  const take = (name) => {
+    const at = args.indexOf(name)
+    if (at < 0) return undefined
+    const value = args[at + 1]
+    if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a value`)
+    args.splice(at, 2)
+    return value
+  }
+  const id = take("--id")
+  const name = take("--name")
+  const at = args.indexOf("--insecure")
+  const insecure = at >= 0
+  if (insecure) args.splice(at, 1)
+  if (args.length !== 1 || args[0].startsWith("-")) throw new Error("give one edge URL, e.g. https://edge.example")
+  const baseURL = args[0].replace(/\/+$/, "")
+  edgeURL(baseURL, insecure)
+  return {
+    edge: {
+      baseURL,
+      ...(id && id !== defaultID(baseURL) ? { id } : {}),
+      ...(name ? { name } : {}),
+      ...(insecure ? { insecure: true } : {}),
+    },
+    explicit: id !== undefined,
+  }
+}
+
 // edges checks edge settings and returns each edge as an agent registers
 // it. Each becomes its own provider with its own key, stored under its
 // id, so ids must differ and should not change.

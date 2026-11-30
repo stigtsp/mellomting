@@ -1,32 +1,31 @@
 #!/usr/bin/env node
 // Sets up a coding agent to use a Mellomting edge:
 //
-//   npx github:stigtsp/mellomting --agent opencode|pi|maki https://edge.example
+//   npx github:stigtsp/mellomting --agent opencode|maki https://edge.example
 //
 // Running it again adds another edge, or updates one already listed. It
 // never asks for the API key: each agent's own login stores it.
 //
 //   opencode  adds the plugin to opencode.json
-//   pi        writes the edge list to mellomting.json in pi's agent
-//             directory and runs `pi install` for the package, which pi
-//             records in its settings.json
 //   maki      writes a package into maki's package directory, with a
 //             plugin.toml that lets it reach exactly the listed edges
+//
+// pi needs no installer: `pi install` fetches the package and its
+// /mellomting command adds edges, so --agent pi says that instead.
 //
 // A settings file that is not plain JSON (opencode allows comments) is
 // left alone and the entry to add is printed instead. Files it rewrites
 // keep a .bak copy.
 
-import { spawnSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { configPath as piEdgesPath } from "./pi/provider.js"
-import { defaultID, edgeList, edgeOptions, edges, withEdge } from "./shared/edges.js"
+import { edgeFromArgs, edgeList, edgeOptions, edges, withEdge } from "./shared/edges.js"
 
-// Where opencode and pi install the code from. Written here rather than
-// read from package.json, whose repository field npm rewrites on install.
+// Where opencode installs the code from, and where pi does. Written here
+// rather than read from package.json, whose repository field npm rewrites
+// on install.
 export const sources = {
   opencode: "github:stigtsp/mellomting",
   pi: "git:github.com/stigtsp/mellomting",
@@ -38,11 +37,8 @@ export function paths(env = process.env) {
   const home = homedir()
   const config = env.XDG_CONFIG_HOME || path.join(home, ".config")
   const data = env.XDG_DATA_HOME || path.join(home, ".local", "share")
-  const piEdges = piEdgesPath(env)
   return {
     opencode: path.join(config, "opencode", "opencode.json"),
-    piSettings: path.join(path.dirname(piEdges), "settings.json"),
-    piEdges,
     // A package placed by hand; "core" is maki's own and never scanned.
     maki: path.join(data, "maki", "site", "pack", "mellomting", "start", "mellomting"),
   }
@@ -80,12 +76,6 @@ export function opencodeEdges(config) {
     (p) => typeof entryPackage(p) === "string" && repo(entryPackage(p)) === repo(sources.opencode),
   )
   return edgeList(typeof entry === "object" ? entry.options : undefined)
-}
-
-// piHasPackage says whether pi's settings already list the package.
-export function piHasPackage(settings, source) {
-  const packages = Array.isArray(settings?.packages) ? settings.packages : []
-  return packages.some((p) => typeof entryPackage(p) === "string" && repo(entryPackage(p)) === repo(source))
 }
 
 // luaString quotes s for Lua source. Names come from the command line, so
@@ -160,25 +150,6 @@ const agents = {
     manual: (list, source) => withPlugin({}, source ?? sources.opencode, list).plugins[0],
     next: (edge) => `start opencode, run /connect, choose ${edge.name} and paste your API key`,
   },
-  pi: {
-    read(p) {
-      const { value } = readJSON(p.piEdges)
-      return value === undefined ? undefined : edgeList(value)
-    },
-    // pi documents automatic installs only for project packages, so the
-    // package is installed with pi's own command, which also records it.
-    write(p, list, source, run, log) {
-      writeKeepingCopy(p.piEdges, json(edgeOptions(list)))
-      const from = source ?? sources.pi
-      if (!piHasPackage(readJSON(p.piSettings).value, from)) {
-        const result = run("pi", ["install", from], { stdio: "inherit" })
-        if (result.error || result.status !== 0) log(`could not run pi install; run it yourself: pi install ${from}`)
-      }
-      return [p.piEdges]
-    },
-    manual: (list) => edgeOptions(list),
-    next: (edge) => `start pi, run /login, choose ${edge.name} and paste your API key`,
-  },
   maki: {
     read(p) {
       const { value } = readJSON(path.join(p.maki, "edges.json"))
@@ -192,6 +163,7 @@ const agents = {
       for (const [name, text] of Object.entries(files)) writeKeepingCopy(path.join(p.maki, name), text)
       return [p.maki]
     },
+    manual: (list) => edgeOptions(list),
     next: (edge) => `run maki auth login ${edge.providerID} and paste your API key, then start maki`,
   },
 }
@@ -202,34 +174,30 @@ function flag(args, name) {
   return at >= 0 ? args.splice(at, 2)[1] : undefined
 }
 
-// toggle removes --name from args and says whether it was there.
-function toggle(args, name) {
-  const at = args.indexOf(name)
-  if (at >= 0) args.splice(at, 1)
-  return at >= 0
-}
-
 const usage =
-  "usage: npx github:stigtsp/mellomting --agent opencode|pi|maki https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
+  "usage: npx github:stigtsp/mellomting --agent opencode|maki https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
 
-export function main(argv, env = process.env, log = console.log, run = spawnSync) {
+export const piInstead = `pi needs no installer. In a shell: pi install ${sources.pi}
+then in pi: /mellomting https://edge.example, and /login`
+
+export function main(argv, env = process.env, log = console.log) {
   const args = argv.slice(2)
   const agentName = flag(args, "--agent")
-  const source = flag(args, "--source")
-  const id = flag(args, "--id")
-  const name = flag(args, "--name")
-  const insecure = toggle(args, "--insecure")
-  const raw = args[0]
-  if (!raw || raw.startsWith("-") || args.length > 1) throw new Error(usage)
-  const agent = agents[agentName]
-  if (!agent) throw new Error(`--agent must be opencode, pi or maki\n${usage}`)
-  const baseURL = raw.replace(/\/+$/, "")
-  const edge = {
-    baseURL,
-    ...(id && id !== defaultID(baseURL) ? { id } : {}),
-    ...(name ? { name } : {}),
-    ...(insecure ? { insecure: true } : {}),
+  if (agentName === "pi") {
+    log(piInstead)
+    return 0
   }
+  const agent = agents[agentName]
+  if (!agent) throw new Error(`--agent must be opencode or maki (or pi, which needs no installer)\n${usage}`)
+  const source = flag(args, "--source")
+  let parsed
+  try {
+    parsed = edgeFromArgs(args)
+  } catch (err) {
+    throw new Error(`${err.message}\n${usage}`)
+  }
+  const { edge, explicit } = parsed
+  const baseURL = edge.baseURL
   const p = paths(env)
   const known = agent.read(p)
   if (known === undefined) {
@@ -237,10 +205,10 @@ export function main(argv, env = process.env, log = console.log, run = spawnSync
     log(JSON.stringify(agent.manual([edge], source), null, 2))
     return 1
   }
-  const list = withEdge(known, edge, id !== undefined)
+  const list = withEdge(known, edge, explicit)
   const checked = edges(edgeOptions(list)) // refuse what the agent would refuse, before writing
-  const written = agent.write(p, list, source, run, log)
-  const added = checked.find((e) => e.host === new URL(baseURL).host)
+  const written = agent.write(p, list, source)
+  const added = checked.at(-1)
   log(`added ${baseURL} for ${agentName}: ${written.join(", ")}`)
   log(agent.next(added))
   return 0

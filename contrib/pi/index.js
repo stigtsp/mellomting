@@ -1,29 +1,38 @@
 // pi extension: the models Mellomting edges serve, with their context
 // windows, output caps, image input and thinking switch, one pi provider
-// per edge. /login offers each edge by name and stores its key; the edge
-// list is in <agent dir>/mellomting.json, which the installer writes.
+// per edge. /mellomting adds and removes edges, kept in
+// <agent dir>/mellomting.json; /login offers each edge by name and stores
+// its key.
 //
 // pi resolves this import to the pi-ai it bundles; nothing is installed.
 
-import { readFileSync } from "node:fs"
 import { createProvider, openAICompletionsApi } from "@earendil-works/pi-ai"
-import { edges } from "../shared/edges.js"
+import { runCommand, readEdges, usage } from "./command.js"
 import { configPath, edgeProvider } from "./provider.js"
+import { edges, edgeOptions } from "../shared/edges.js"
 
-// With no edge list yet (the package installed before the installer ran)
-// there is nothing to register, which is not a broken extension; a list
-// that cannot be read or checked is, and fails loudly.
 export default function (pi) {
   const file = configPath()
-  let options
+  const register = (edge) => pi.registerProvider(edgeProvider(edge, { createProvider, openAICompletionsApi }))
+  // A list that cannot be read or checked fails the load, rather than
+  // leaving edges silently missing; none yet is the normal first start.
+  let list
   try {
-    options = JSON.parse(readFileSync(file, "utf8"))
+    list = readEdges(file)
   } catch (err) {
-    if (err.code === "ENOENT") {
-      console.warn(`mellomting: no edges in ${file}; add one with: npx github:stigtsp/mellomting --agent pi https://edge.example`)
-      return
-    }
     throw new Error(`mellomting: cannot read ${file}: ${err.message}`)
   }
-  for (const edge of edges(options)) pi.registerProvider(edgeProvider(edge, { createProvider, openAICompletionsApi }))
+  if (list.length) for (const edge of edges(edgeOptions(list))) register(edge)
+
+  pi.registerCommand("mellomting", {
+    description: "Add, list or remove Mellomting edges",
+    handler: async (args, ctx) => {
+      try {
+        const said = runCommand(args, { file, register, unregister: (id) => pi.unregisterProvider(id) })
+        ctx.ui.notify(said, "info")
+      } catch (err) {
+        ctx.ui.notify(`mellomting: ${err.message}\nusage: ${usage}`, "error")
+      }
+    },
+  })
 }

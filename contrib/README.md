@@ -9,27 +9,30 @@ agent's config.
 | Agent | What is installed | Key stored by |
 |-------|-------------------|---------------|
 | [opencode](https://opencode.ai) v2 | plugin, from this repository | `/connect` |
-| [pi](https://pi.dev) | extension (pi package), from this repository | `/login` |
+| [pi](https://pi.dev) | extension (pi package), with `pi install` | `/login` |
 | [maki](https://maki.sh) | Lua package in maki's package directory | `maki auth login` |
 
 ## Install
 
 ```sh
 npx github:stigtsp/mellomting --agent opencode https://edge.example
-npx github:stigtsp/mellomting --agent pi https://edge.example
 npx github:stigtsp/mellomting --agent maki https://edge.example
+pi install git:github.com/stigtsp/mellomting
 ```
 
-The installer never asks for the API key; each agent's own login stores it,
-and the installer says which command that is.
+Nothing here asks for the API key; each agent's own login stores it, and
+the installer says which command that is.
 
 - **opencode**: adds the plugin to `~/.config/opencode/opencode.json`.
   opencode installs it from GitHub on its next start. Run `/connect`, choose
   the edge (`edge.example` here) and paste your key.
-- **pi**: writes the edge list to `mellomting.json` in `~/.pi/agent` (or
-  `PI_CODING_AGENT_DIR`) and runs `pi install git:github.com/stigtsp/mellomting`
-  unless pi already lists the package; without `pi` on `PATH` it prints that
-  command for you. Run `/login`, choose the edge and paste your key.
+- **pi**: needs no installer. In pi, run `/mellomting https://edge.example`
+  (it takes the installer's `--name`, `--id` and `--insecure`), then
+  `/login`, choose the edge and paste your key; no restart. `/mellomting`
+  alone lists the edges, and `/mellomting remove <id or host>` removes one.
+  The list is kept in `mellomting.json` in `~/.pi/agent` (or
+  `PI_CODING_AGENT_DIR`). Update with
+  `pi update git:github.com/stigtsp/mellomting`.
 - **maki**: writes a package to
   `~/.local/share/maki/site/pack/mellomting/start/mellomting`, with a
   `plugin.toml` that lets it reach exactly the listed edges. Run
@@ -40,23 +43,18 @@ A settings file that is not plain JSON (opencode allows comments) is left
 alone, and the entry to add is printed instead. Files the installer
 rewrites keep a `.bak` copy.
 
-To try a checkout before pushing it, run the installer from it and pass the
-checkout as `--source`, so opencode and pi load it instead of GitHub (maki
-always uses the copy the installer writes):
-
-```sh
-node contrib/install.js --agent pi https://edge.example --source "$PWD"
-```
-
-Switching back means removing that entry (`pi remove "$PWD"`), or the agent
-loads both.
+To try a checkout before pushing it: for opencode, run the installer from
+it with `--source "$PWD"`; for pi, `pi install "$PWD"`; maki always uses the
+copy the installer writes. Switching back means removing that entry
+(`pi remove "$PWD"`), or the agent loads both.
 
 ## Ids and several edges
 
-Run the installer again for each further edge:
+Run the installer again for each further edge (in pi, `/mellomting`
+again):
 
 ```sh
-npx github:stigtsp/mellomting --agent pi https://work.example --name Work
+npx github:stigtsp/mellomting --agent opencode https://work.example --name Work
 ```
 
 Each edge is its own provider, with its own key stored under the edge's
@@ -93,7 +91,7 @@ listed replaces it. An id is lower-case letters, digits, `-` and `_`.
 ## Layout
 
 `shared/edges.js` holds what every integration needs: the edge list, its
-checks, and the mapping from model cards. The opencode plugin, the pi
+checks, the edge flags, and the mapping from model cards. The opencode plugin, the pi
 extension and the installer import it. The maki plugin is Lua and ports the
 card mapping; its tests run it against the same `shared/testdata` and
 compare with the JavaScript.
