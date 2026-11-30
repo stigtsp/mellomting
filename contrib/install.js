@@ -114,6 +114,18 @@ function makiHost(edge) {
   return `${url.hostname}:${url.port || (url.protocol === "https:" ? "443" : "80")}`
 }
 
+// makiSlug is an edge's provider name in maki. maki's auth login passes
+// the name it is given through its slugify (maki-config providers.rs:
+// lower case, every run of other characters one -, none at either end)
+// before looking it up, so a provider whose name slugify would change can
+// be registered but never logged in to. This is that function.
+export function makiSlug(providerID) {
+  return providerID
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "")
+}
+
 // makiFiles is what the installer writes into maki's package directory
 // besides the module itself: the plugin entry with the edges, and the
 // manifest granting the network to exactly their hosts.
@@ -124,13 +136,22 @@ export function makiFiles(list) {
     if (edge.root.startsWith("http:") && !loopback)
       throw new Error(`${edge.root}: maki allows plain http only on loopback; use https`)
   }
+  // Spelling _ as - can make two hosts one slug (a-b.example and
+  // a.b.example), which would hand one edge the other's key.
+  const slugs = new Map()
+  for (const e of checked) {
+    const slug = makiSlug(e.providerID)
+    if (slugs.has(slug))
+      throw new Error(`${e.root} and ${slugs.get(slug)} are both ${slug} in maki; give one --id`)
+    slugs.set(slug, e.root)
+  }
   const rows = checked
-    .map((e) => `    { slug = ${luaString(e.providerID)}, name = ${luaString(e.name)}, base_url = ${luaString(e.api)} },`)
+    .map((e) => `    { slug = ${luaString(makiSlug(e.providerID))}, name = ${luaString(e.name)}, base_url = ${luaString(e.api)} },`)
     .join("\n")
   const toml = (xs) => `[${xs.map((x) => JSON.stringify(x)).join(", ")}]`
   return {
     "plugin/mellomting.lua": `-- Written by the Mellomting installer; run it again to change the edges.\nrequire("mellomting").setup({\n  edges = {\n${rows}\n  },\n})\n`,
-    "plugin.toml": `# Written by the Mellomting installer; run it again to change the edges.\nproviders = ${toml(checked.map((e) => e.providerID))}\n\n[permissions]\nnet = true\nnet_hosts = ${toml([...new Set(checked.map(makiHost))])}\n`,
+    "plugin.toml": `# Written by the Mellomting installer; run it again to change the edges.\nproviders = ${toml(checked.map((e) => makiSlug(e.providerID)))}\n\n[permissions]\nnet = true\nnet_hosts = ${toml([...new Set(checked.map(makiHost))])}\n`,
     "edges.json": JSON.stringify(edgeOptions(list), null, 2) + "\n",
   }
 }
@@ -167,7 +188,7 @@ const agents = {
       return [p.opencode]
     },
     manual: (list, source) => withPlugin({}, list, source).plugins[0],
-    next: (edge) => `start opencode, run /connect, choose ${edge.name} and paste your API key`,
+    next: (edge) => `next, start opencode, run /connect, choose ${edge.name} and paste your API key`,
   },
   maki: {
     read(p) {
@@ -183,7 +204,7 @@ const agents = {
       return [p.maki]
     },
     manual: (list) => edgeOptions(list),
-    next: (edge) => `run maki auth login ${edge.providerID} and paste your API key, then start maki`,
+    next: (edge) => `next, store your API key for it, then start maki:\n\n  maki auth login ${makiSlug(edge.providerID)}\n`,
   },
 }
 

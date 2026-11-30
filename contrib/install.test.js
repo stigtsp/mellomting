@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { luaString, main, makiFiles, opencodeEdges, paths, piInstead, repo, sources, withPlugin } from "./install.js"
+import { luaString, main, makiFiles, makiSlug, opencodeEdges, paths, piInstead, repo, sources, withPlugin } from "./install.js"
 
 const lua = ["lua", "luajit"].find((bin) => spawnSync(bin, ["-v"]).status === 0)
 
@@ -86,13 +86,15 @@ test("pi: nothing is written, and the pi route is printed", (t) => {
 test("maki: the package is written with a manifest naming exactly the edges' hosts", (t) => {
   const { p, install } = sandbox(t)
   const { lines } = install("--agent", "maki", "https://edge.example")
-  assert.match(lines.at(-1), /maki auth login mellomting-edge_example/)
+  assert.match(lines.at(-1), /\n  maki auth login mellomting-edge-example\n/)
   install("--agent", "maki", "http://127.0.0.1:8080/v1", "--insecure")
   const file = (f) => readFileSync(path.join(p.maki, f), "utf8")
   assert.equal(file("lua/mellomting.lua"), readFileSync(new URL("./maki/mellomting.lua", import.meta.url), "utf8"))
-  assert.match(file("plugin.toml"), /providers = \["mellomting-edge_example", "mellomting-127_0_0_1_8080"\]/)
+  assert.match(file("plugin.toml"), /providers = \["mellomting-edge-example", "mellomting-127-0-0-1-8080"\]/)
   assert.match(file("plugin.toml"), /net_hosts = \["edge\.example:443", "127\.0\.0\.1:8080"\]/)
   assert.deepEqual(JSON.parse(file("edges.json")).edges.length, 2)
+  // Two hosts that are one slug in maki are refused, not merged.
+  assert.throws(() => install("--agent", "maki", "https://edge-example"), /both mellomting-edge-example in maki/)
   // maki itself refuses plain http off loopback, so the installer does first.
   assert.throws(() => install("--agent", "maki", "http://edge.lan", "--insecure"), /only on loopback/)
 })
@@ -107,6 +109,15 @@ end }
 ${files["plugin/mellomting.lua"]}`
   const out = spawnSync(lua, ["-"], { input: script, encoding: "utf8" })
   assert.equal(out.status, 0, out.stderr)
-  assert.equal(out.stdout, `mellomting-edge_example|https://edge.example/v1|${name}`)
+  assert.equal(out.stdout, `mellomting-edge-example|https://edge.example/v1|${name}`)
   assert.equal(spawnSync(lua, ["-e", `io.write(${luaString("tab\tnul\0é")})`], { encoding: "utf8" }).stdout, "tab\tnul\0é")
+})
+
+test("makiSlug matches maki's slugify, so auth login finds the provider", () => {
+  // Cases from maki 0.7.4's slugify: other characters become one -, none
+  // at either end.
+  assert.equal(makiSlug("mellomting-mcbuildface_stig_io"), "mellomting-mcbuildface-stig-io")
+  assert.equal(makiSlug("mellomting-a__b-_c"), "mellomting-a-b-c")
+  assert.equal(makiSlug("mellomting-x_"), "mellomting-x")
+  assert.equal(makiSlug(makiSlug("mellomting-127_0_0_1_8080")), "mellomting-127-0-0-1-8080")
 })

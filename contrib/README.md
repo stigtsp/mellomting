@@ -64,11 +64,15 @@ Update with `pi update git:github.com/stigtsp/mellomting`.
 
 ```sh
 npx github:stigtsp/mellomting --agent maki https://edge.example
-maki auth login mellomting-edge_example
+maki auth login mellomting-edge-example
 maki
 ```
 
-`maki auth login` asks for the key without echoing it. The installer
+`maki auth login` asks for the key without echoing it. In maki the
+provider is `mellomting-edge-example`, with `-` where the other agents
+have `_`: `maki auth login` rewrites the name it is given that way before
+looking it up. Two hosts that would then share a name (`a-b.example` and
+`a.b.example`) are refused; give one `--id`. The installer
 writes a package to
 `~/.local/share/maki/site/pack/mellomting/start/mellomting`
 (`XDG_DATA_HOME` moves it), with a `plugin.toml` that lets it reach
