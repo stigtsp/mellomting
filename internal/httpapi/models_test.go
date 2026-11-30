@@ -86,7 +86,7 @@ func TestModelsCompatVLLM(t *testing.T) {
 	if a := cards["model-a"]; a["owned_by"] != "vllm" || a["max_model_len"] != float64(4096) {
 		t.Fatalf("model-a %v", a)
 	}
-	if b := cards["model-b"]; b["owned_by"] != "mellomting" {
+	if b := cards["model-b"]; b["owned_by"] != "mellomting" || b["type"] != "embedding" {
 		t.Fatalf("embedding model claimed vLLM: %v", b)
 	}
 	if w := e.do(t, http.MethodGet, "/health", "", ""); w.Code != http.StatusOK {

@@ -408,6 +408,7 @@ is omitted when unknown:
 | `max_output_tokens` | `policy.max_output_tokens`; not on embedding models |
 | `supported_parameters` | `tools` and `reasoning`, when every reporting server has them |
 | `architecture.input_modalities` | `text`, plus `image` and `audio` when every reporting server takes them |
+| `type` | the model's configured `type`: `generation`, `embedding` or `decision`; not on attached models |
 
 The edge reads its configured servers at startup and every minute, and
 agents report their own server's. vLLM and SGLang list the window in

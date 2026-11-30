@@ -33,6 +33,12 @@ func (s *Server) handleModels(w http.ResponseWriter, key *auth.Key) {
 		if info.ContextLength > 0 {
 			m["context_length"] = info.ContextLength
 		}
+		// A configured model's declared type, so a client can leave out
+		// embedding models and send decision models to /v1/systemone;
+		// an attached model has none.
+		if info.Type != "" {
+			m["type"] = info.Type
+		}
 		embedding := info.Type == "embedding" || info.Caps.Embedding
 		if info.MaxOutputTokens > 0 && !embedding {
 			m["max_output_tokens"] = info.MaxOutputTokens
