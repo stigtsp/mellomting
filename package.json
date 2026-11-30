@@ -1,0 +1,13 @@
+{
+  "name": "opencode-mellomting",
+  "version": "0.1.0",
+  "description": "opencode plugin listing a Mellomting edge's models with their context limits and capabilities",
+  "private": true,
+  "type": "module",
+  "main": "contrib/opencode/index.js",
+  "exports": "./contrib/opencode/index.js",
+  "bin": { "opencode-mellomting": "contrib/opencode/setup.js" },
+  "files": ["contrib/opencode/*.js", "!contrib/opencode/*.test.js"],
+  "repository": { "type": "git", "url": "github:stigtsp/mellomting" },
+  "license": "Apache-2.0"
+}

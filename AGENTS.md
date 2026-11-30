@@ -82,6 +82,8 @@ Per PLAN §78:
 cmd/mellomting/    entry point + CLI subcommands
 internal/          all implementation packages (no public pkg/)
 docs/PLAN.md       design spec (working document)
+contrib/opencode/  opencode client plugin (JavaScript, no dependencies;
+                   the root package.json makes the repo installable)
 ```
 
 Internal packages (create files as phases land, in PLAN §78):

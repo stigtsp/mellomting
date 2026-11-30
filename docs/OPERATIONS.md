@@ -428,6 +428,10 @@ makes generation models claim that, adds `max_model_len`, and answers
 `GET /health`. It is off by default because the claim is not true of
 every deployment.
 
+The opencode plugin in `contrib/opencode` reads Mellomting's own fields
+instead, so opencode also learns tool calling, image input and decision
+models; see its README for the one-line install.
+
 ## Health, logs, and usage
 
 `/healthz` and `/readyz` are available without authentication. All inference
