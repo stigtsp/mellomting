@@ -19,21 +19,31 @@ export function configPath(env = process.env) {
   return path.join(base, "opencode", "opencode.json")
 }
 
-// pluginSpec is where opencode installs the plugin from: the repository
-// this package was installed from, as package.json names it.
-export function pluginSpec() {
-  const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
-  const url = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url
-  if (!url) throw new Error("package.json names no repository to install from; pass --source <spec>")
-  return url
+// spec is where opencode installs the plugin from. It is written here
+// rather than read from package.json, whose repository field npm rewrites
+// on install.
+export const spec = "github:stigtsp/mellomting"
+
+// repo reduces a plugin spec to the repository it names, however it is
+// spelled (github:, git+https://github.com/...git, with or without #ref),
+// so an entry written before is recognised.
+export function repo(p) {
+  return String(p)
+    .split("#")[0]
+    .replace(/^(git\+)?(https?|ssh):\/\/(git@)?github\.com\//, "github:")
+    .replace(/\.git$/, "")
+    .toLowerCase()
 }
 
 // withPlugin returns config with the edge added to the plugin's entry,
 // replacing an edge with the same id; the entry is created if missing.
 // One edge is written as { baseURL }, several as { edges: [...] }.
-export function withPlugin(config, spec, edge) {
+export function withPlugin(config, source, edge) {
   const plugins = Array.isArray(config.plugins) ? config.plugins : []
-  const same = (p) => (typeof p === "string" ? p : p?.package)?.split("#")[0] === spec.split("#")[0]
+  const same = (p) => {
+    const pkg = typeof p === "string" ? p : p?.package
+    return typeof pkg === "string" && repo(pkg) === repo(source)
+  }
   const earlier = plugins.find(same)
   const old = earlier && typeof earlier === "object" ? earlier.options ?? {} : {}
   const known = Array.isArray(old.edges) ? old.edges : old.baseURL ? [{ id: old.id ?? "mellomting", ...old }] : []
@@ -43,7 +53,8 @@ export function withPlugin(config, spec, edge) {
     list.length === 1 && id === "mellomting"
       ? { baseURL: edge.baseURL, ...(edge.name ? { name: edge.name } : {}) }
       : { edges: list }
-  return { ...config, plugins: [...plugins.filter((p) => !same(p)), { package: earlier?.package ?? spec, options }] }
+  const pkg = typeof earlier === "string" ? earlier : (earlier?.package ?? source)
+  return { ...config, plugins: [...plugins.filter((p) => !same(p)), { package: pkg, options }] }
 }
 
 // flag removes --name value from args and returns the value.
@@ -64,7 +75,7 @@ function main(argv) {
   }
   const baseURL = raw.replace(/\/+$/, "")
   const edge = { baseURL, ...(id ? { id } : {}), ...(name ? { name } : {}) }
-  const spec = source ?? pluginSpec()
+  const from = source ?? spec
   const file = configPath()
   let config = {}
   if (existsSync(file)) {
@@ -72,13 +83,13 @@ function main(argv) {
       config = JSON.parse(readFileSync(file, "utf8"))
     } catch {
       console.log(`${file} is not plain JSON (comments?); add this to its "plugins" list yourself:\n`)
-      console.log(JSON.stringify(withPlugin({}, spec, edge).plugins[0], null, 2))
+      console.log(JSON.stringify(withPlugin({}, from, edge).plugins[0], null, 2))
       return 1
     }
   } else {
     mkdirSync(path.dirname(file), { recursive: true })
   }
-  const next = withPlugin(config, spec, edge)
+  const next = withPlugin(config, from, edge)
   edges(next.plugins.at(-1).options) // refuse an entry the plugin would refuse, before writing it
   if (existsSync(file)) copyFileSync(file, file + ".bak")
   writeFileSync(file, JSON.stringify(next, null, 2) + "\n")

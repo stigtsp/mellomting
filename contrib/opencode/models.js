@@ -5,7 +5,7 @@
 // misconfigured URL from feeding opencode an unbounded one.
 export const maxModels = 1024
 
-// baseURL checks the configured edge address and returns its origin and
+// edgeURL checks the configured edge address and returns its origin and
 // any path prefix, without a trailing /v1. The key is sent to this
 // address, so plain http is accepted only for loopback.
 export function edgeURL(raw) {
@@ -62,7 +62,6 @@ export function toModels(body) {
       id: card.id,
       type: card.type === "decision" ? "decision" : "chat",
       tools: params.includes("tools"),
-      reasoning: params.includes("reasoning"),
       vision: inputs.includes("image"),
       context,
     })

@@ -2,8 +2,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { edgeURL, edges, toModels } from "./models.js"
-import { withPlugin, configPath } from "./setup.js"
-import plugin from "./index.js"
+import { withPlugin, configPath, repo } from "./setup.js"
+import plugin, { readBounded } from "./index.js"
 
 // An edge's answer, with an embedding and a decision model added.
 const edgeList = {
@@ -39,11 +39,11 @@ test("edgeURL refuses addresses the key must not go to", () => {
 
 test("toModels keeps chat and decision models with what the edge reports", () => {
   assert.deepEqual(toModels(edgeList), [
-    { id: "bad-window", type: "chat", tools: false, reasoning: false, vision: false, context: undefined },
-    { id: "clef-flash", type: "decision", tools: false, reasoning: false, vision: false, context: undefined },
-    { id: "d3-9b-16k:latest", type: "chat", tools: false, reasoning: false, vision: true, context: 16384 },
-    { id: "glm-5.3-flash", type: "chat", tools: false, reasoning: false, vision: false, context: 262144 },
-    { id: "qwen3.8-flash-next", type: "chat", tools: true, reasoning: true, vision: true, context: 262144 },
+    { id: "bad-window", type: "chat", tools: false, vision: false, context: undefined },
+    { id: "clef-flash", type: "decision", tools: false, vision: false, context: undefined },
+    { id: "d3-9b-16k:latest", type: "chat", tools: false, vision: true, context: 16384 },
+    { id: "glm-5.3-flash", type: "chat", tools: false, vision: false, context: 262144 },
+    { id: "qwen3.8-flash-next", type: "chat", tools: true, vision: true, context: 262144 },
   ])
   for (const junk of [null, {}, { data: "x" }, { data: [null, 1, "s"] }]) assert.deepEqual(toModels(junk), [])
 })
@@ -73,6 +73,19 @@ test("withPlugin writes one edge plainly and grows into an edge list", () => {
     { id: "work", name: "Work", baseURL: "https://b.example" }] })
   assert.doesNotThrow(() => edges(two.plugins[1].options))
   assert.equal(configPath({ XDG_CONFIG_HOME: "/x" }), "/x/opencode/opencode.json")
+})
+
+test("repo recognises the same repository however it is spelled", () => {
+  for (const s of ["github:stigtsp/mellomting", "github:stigtsp/mellomting#v0.1.0",
+    "git+https://github.com/stigtsp/mellomting.git", "git+ssh://git@github.com/stigtsp/Mellomting.git#main"])
+    assert.equal(repo(s), "github:stigtsp/mellomting", s)
+  const config = { plugins: [{ package: "git+https://github.com/stigtsp/mellomting.git", options: { baseURL: "https://a.example" } }] }
+  assert.equal(withPlugin(config, "github:stigtsp/mellomting", { baseURL: "https://b.example" }).plugins.length, 1)
+})
+
+test("readBounded stops at the limit", async () => {
+  assert.equal(await readBounded(new Response("x".repeat(10)), 10), "x".repeat(10))
+  await assert.rejects(readBounded(new Response("x".repeat(11)), 10), /too large/)
 })
 
 // A stand-in for opencode's plugin context, recording what the plugin
@@ -163,7 +176,7 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     assert.deepEqual(seen[0], { url: "https://edge.example/v1/models", auth: "Bearer sk-test" })
     const rec = f.providers.get("mellomting")
     assert.equal(rec.provider.package, "@opencode/ai/providers/openai-compatible")
-    assert.deepEqual(rec.provider.settings, { baseURL: "https://edge.example/v1", provider: "mellomting", apiKey: "sk-test" })
+    assert.deepEqual(rec.provider.settings, { baseURL: "https://edge.example/v1", provider: "mellomting", apiKey: "" })
     assert.deepEqual([...rec.models.keys()].sort(), ["bad-window", "clef-flash", "d3-9b-16k:latest", "glm-5.3-flash", "qwen3.8-flash-next"])
     const qwen = rec.models.get("qwen3.8-flash-next")
     assert.deepEqual(qwen.capabilities, { tools: true, input: ["text", "image"], output: ["text"] })

@@ -30,6 +30,7 @@ async function serve(ctx, edge) {
   const providerID = edge.id
   const name = edge.name
   const state = { models: [], key: undefined, hash: "[]", failing: false }
+  const stop = new AbortController()
 
   await ctx.integration.transform((editor) => {
     editor.update(providerID, (integration) => {
@@ -46,7 +47,9 @@ async function serve(ctx, edge) {
       provider.activation = "enabled"
       provider.integrationID = providerID
       provider.package = "@opencode/ai/providers/openai-compatible"
-      provider.settings = { baseURL: edge.api, provider: providerID, apiKey: state.key ?? "" }
+      // The key stays with the connection, which opencode applies to
+      // requests itself: provider settings are visible to its clients.
+      provider.settings = { baseURL: edge.api, provider: providerID, apiKey: "" }
     })
     for (const item of state.models) {
       providers.models.update(providerID, item.id, (model) => {
@@ -74,19 +77,19 @@ async function serve(ctx, edge) {
     return credential?.type === "key" && credential.key ? credential.key : undefined
   }
 
+  // A redirect is refused, so the key goes nowhere but the edge.
   const list = async (key) => {
     const response = await fetch(edge.api + "/models", {
       headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]),
     })
     if (!response.ok) throw new Error(`${edge.api}/models answered ${response.status}`)
-    const text = await response.text()
-    if (text.length > maxBodyBytes) throw new Error(`${edge.api}/models answer too large`)
-    return toModels(JSON.parse(text))
+    return toModels(JSON.parse(await readBounded(response, maxBodyBytes)))
   }
 
   const apply = async (models, key) => {
+    if (stop.signal.aborted) return
     const hash = JSON.stringify(models)
     if (hash === state.hash && key === state.key) return
     state.models = models
@@ -114,14 +117,32 @@ async function serve(ctx, edge) {
   }
 
   let timer
-  let stopped = false
   const loop = async () => {
     const connected = await refresh().catch(() => true)
-    if (!stopped) timer = setTimeout(loop, connected ? pollMs : unconnectedPollMs)
+    if (!stop.signal.aborted) timer = setTimeout(loop, connected ? pollMs : unconnectedPollMs)
   }
   loop()
   return () => {
-    stopped = true
+    stop.abort()
     clearTimeout(timer)
   }
+}
+
+// readBounded reads a response body as text, failing once it passes
+// limit bytes rather than holding whatever the server sends.
+export async function readBounded(response, limit) {
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > limit) {
+      await reader.cancel()
+      throw new Error("model list too large")
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString("utf8")
 }
