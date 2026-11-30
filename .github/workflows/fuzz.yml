@@ -1,0 +1,51 @@
+name: fuzz
+
+# Mutation fuzzing of every Fuzz* target takes minutes, too long for each
+# push, so it runs nightly and on demand (Actions > fuzz > Run workflow).
+# go test in ci.yml still replays every target's seed corpus on each push.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Fuzz time per target (Go duration, or Nx iterations)"
+        default: "15s"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Fuzz all targets (short smoke)
+        # PLAN §80: every Fuzz* target gets a fuzz run in CI, not merely
+        # a seed replay (-fuzz with a real -fuzztime mutates inputs).
+        # Target names are discovered from the sources so a newly added
+        # target is picked up automatically.
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '15s' }}
+        run: |
+          set -euo pipefail
+          # Both the package list and the target names are derived from
+          # the sources. Hardcoding the packages meant a target in an
+          # unlisted package (internal/discovery) was never fuzzed
+          # despite this job claiming to cover every one.
+          pkgs=$(grep -rlE '^func Fuzz' --include='*_test.go' . | xargs -n1 dirname | sort -u)
+          for pkg in $pkgs; do
+            fns=$(grep -hoE '^func Fuzz[A-Za-z0-9_]+' "$pkg"/*_test.go | sed 's/^func //' | sort -u)
+            for f in $fns; do
+              echo "=== fuzz $f ($pkg) ==="
+              go test -run='^$' -fuzz="^${f}\$" -fuzztime="$FUZZTIME" "$pkg"
+            done
+          done

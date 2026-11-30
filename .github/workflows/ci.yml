@@ -48,39 +48,6 @@ jobs:
       - name: Test (race detector)
         run: go test -race ./...
 
-  fuzz:
-    name: fuzz smoke
-    runs-on: ubuntu-latest
-    needs: quality
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-
-      - name: Fuzz all targets (short smoke)
-        # PLAN §80: every Fuzz* target gets a short fuzz run in CI, not
-        # just FuzzParse and not merely a seed replay (-fuzz with a real
-        # -fuzztime mutates inputs). Target names are discovered from the
-        # sources so a newly added target is picked up automatically.
-        run: |
-          set -euo pipefail
-          # Both the package list and the target names are derived from
-          # the sources. Hardcoding the packages meant a target in an
-          # unlisted package (internal/discovery) was never fuzzed
-          # despite this job claiming to cover every one.
-          pkgs=$(grep -rlE '^func Fuzz' --include='*_test.go' . | xargs -n1 dirname | sort -u)
-          for pkg in $pkgs; do
-            fns=$(grep -hoE '^func Fuzz[A-Za-z0-9_]+' "$pkg"/*_test.go | sed 's/^func //' | sort -u)
-            for f in $fns; do
-              echo "=== fuzz $f ($pkg) ==="
-              go test -run='^$' -fuzz="^${f}\$" -fuzztime=15s "$pkg"
-            done
-          done
-
   landlock:
     name: landlock acceptance (ABI >= 6 required)
     runs-on: ubuntu-latest
