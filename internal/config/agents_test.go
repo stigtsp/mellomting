@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const agentsBase = `version: 1
@@ -26,12 +27,33 @@ func TestAgentsOnlyConfig(t *testing.T) {
 	}
 }
 
+// Attached backends get agents.stream_idle_timeout, and the default a
+// configured server gets when it is unset.
+func TestAgentStreamIdleTimeout(t *testing.T) {
+	cfg, err := Parse([]byte(agentsBase + "agents:\n  enabled: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := AgentBackend(cfg.Agents).StreamIdleTimeout.Duration(); got != defaultStreamIdleTimeout {
+		t.Fatalf("default %s", got)
+	}
+	cfg, err = Parse([]byte(agentsBase + "agents:\n  enabled: true\n  stream_idle_timeout: 10m\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := AgentBackend(cfg.Agents).StreamIdleTimeout.Duration(); got != 10*time.Minute {
+		t.Fatalf("configured %s", got)
+	}
+}
+
 func TestAgentsValidation(t *testing.T) {
 	for doc, want := range map[string]string{
-		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\nagents:\n  max_attachments: 4\n": "agents.enabled is false",
-		"agents:\n  enabled: true\n  max_attachments: 999\n":                                                             "agents.max_attachments",
-		"agents:\n  enabled: true\n  max_concurrency: 5000\n":                                                            "agents.max_concurrency",
-		"agents:\n  enabled: true\n  max_models: 1000\n":                                                                 "agents.max_models",
+		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\nagents:\n  max_attachments: 4\n":      "agents.enabled is false",
+		"agents:\n  enabled: true\n  max_attachments: 999\n":                                                                  "agents.max_attachments",
+		"agents:\n  enabled: true\n  max_concurrency: 5000\n":                                                                 "agents.max_concurrency",
+		"agents:\n  enabled: true\n  max_models: 1000\n":                                                                      "agents.max_models",
+		"agents:\n  enabled: true\n  stream_idle_timeout: 31m\n":                                                              "agents.stream_idle_timeout",
+		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\nagents:\n  stream_idle_timeout: 5m\n": "agents.enabled is false",
 	} {
 		_, err := Parse([]byte(agentsBase + doc))
 		if err == nil || !strings.Contains(err.Error(), want) {

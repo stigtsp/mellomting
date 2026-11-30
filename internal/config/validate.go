@@ -187,6 +187,7 @@ func applyDefaults(c *Config) {
 		a.MaxModels = cmp.Or(a.MaxModels, defaultAgentMaxModels)
 		a.QueueSize = cmp.Or(a.QueueSize, defaultBackendQueueSize)
 		a.QueueTimeout = cmp.Or(a.QueueTimeout, Duration(defaultQueueTimeout))
+		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultStreamIdleTimeout))
 	}
 
 	for name, b := range c.Backends {
@@ -547,7 +548,7 @@ func validateResponses(r *Responses) []string {
 func validateAgents(a *Agents) []string {
 	if !a.Enabled {
 		if a.MaxAttachments != 0 || a.MaxAttachmentsPerKey != 0 || a.MaxConcurrency != 0 || a.MaxModels != 0 ||
-			a.QueueSize != 0 || a.QueueTimeout != 0 {
+			a.QueueSize != 0 || a.QueueTimeout != 0 || a.StreamIdleTimeout != 0 {
 			return []string{"agents: limits are set but agents.enabled is false"}
 		}
 		return nil
@@ -568,6 +569,9 @@ func validateAgents(a *Agents) []string {
 	if d := a.QueueTimeout.Duration(); d <= 0 || d > defaultRequestTimeout {
 		errs = append(errs, fmt.Sprintf("agents.queue_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
 	}
+	if d := a.StreamIdleTimeout.Duration(); d <= 0 || d > defaultRequestTimeout {
+		errs = append(errs, fmt.Sprintf("agents.stream_idle_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
+	}
 	if a.MaxModels < 1 || a.MaxModels > maxAgentModels {
 		errs = append(errs, fmt.Sprintf("agents.max_models: must be between 1 and %d, got %d", maxAgentModels, a.MaxModels))
 	}
@@ -575,8 +579,8 @@ func validateAgents(a *Agents) []string {
 }
 
 // AgentBackend is the backend configuration an attached agent is served
-// under: the agents block's admission cap, the default queue, and the
-// static timeouts every configured backend gets. Only those fields
+// under: the agents block's admission cap, queue and stream idle bound,
+// and the static timeouts every configured backend gets. Only those fields
 // matter: an agent is reached over its own connection, so nothing is
 // dialed, and the base URL only supplies the scheme the transport needs.
 func AgentBackend(a Agents) Backend {
@@ -584,7 +588,7 @@ func AgentBackend(a Agents) Backend {
 		BaseURL:           "http://agent.invalid",
 		HeaderTimeout:     Duration(defaultHeaderTimeout),
 		RequestTimeout:    Duration(defaultRequestTimeout),
-		StreamIdleTimeout: Duration(defaultStreamIdleTimeout),
+		StreamIdleTimeout: cmp.Or(a.StreamIdleTimeout, Duration(defaultStreamIdleTimeout)),
 		MaxConcurrency:    a.MaxConcurrency,
 		QueueSize:         a.QueueSize,
 		QueueTimeout:      a.QueueTimeout,

@@ -243,6 +243,7 @@ agents:
   max_concurrency: 8           # requests forwarded at once per agent
   queue_size: 32               # requests waiting for a slot, per agent
   queue_timeout: 120s          # longest wait for a slot
+  stream_idle_timeout: 120s    # longest gap between a stream's events, at most 30m
   max_models: 16               # models one agent may register; more refuses the attach
 ```
 

@@ -108,6 +108,11 @@ type Agents struct {
 	// queue_timeout.
 	QueueSize    int      `yaml:"queue_size,omitempty"`
 	QueueTimeout Duration `yaml:"queue_timeout,omitempty"`
+	// StreamIdleTimeout is the longest an attachment's stream may go
+	// without an event, the agent counterpart of a server's
+	// stream_idle_timeout: a server that pauses running requests under
+	// memory pressure (SGLang retraction) can be silent for minutes.
+	StreamIdleTimeout Duration `yaml:"stream_idle_timeout,omitempty"`
 }
 
 // Shutdown controls graceful shutdown (PLAN §74).
