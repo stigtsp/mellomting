@@ -28,6 +28,8 @@ import (
 
 	"mellomting/internal/landlock"
 	"mellomting/internal/systemd"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestUXJourneys(t *testing.T) {
@@ -249,7 +251,15 @@ func journeyInitLandlock(t *testing.T, bin string) {
 		t.Fatalf("init --sandbox best-effort exit = %d; stderr=%s", code, errOut)
 	}
 	cfgBytes, _ := os.ReadFile(cfg)
-	if strings.Contains(string(cfgBytes), "landlock") {
+	// Parsed, not searched: the paths in the config hold this subtest's
+	// name, which says landlock.
+	var generated struct {
+		Security map[string]any `yaml:"security"`
+	}
+	if err := yaml.Unmarshal(cfgBytes, &generated); err != nil {
+		t.Fatalf("generated config does not parse: %v\n%s", err, cfgBytes)
+	}
+	if _, ok := generated.Security["landlock"]; ok {
 		t.Fatalf("default sandbox mode written to the generated config:\n%s", cfgBytes)
 	}
 
