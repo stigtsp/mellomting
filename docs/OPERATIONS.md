@@ -198,6 +198,15 @@ elsewhere: Ollama on 11434, LM Studio on 1234, `llama-server` and
 `mlx_lm.server` on 8080. Any server that lists its models at `/v1/models`
 attaches.
 
+The edge passes each model's context window to clients as
+`context_length` in its `/v1/models`. vLLM and SGLang report it in their
+model list. Ollama's list does not, so the agent asks Ollama's API: the
+model's `num_ctx`, else the window `/api/ps` shows it loaded with, never
+the larger trained maximum, since Ollama silently cuts a prompt longer
+than the window it runs. It re-reads them every minute and reattaches
+when one changes. A model with neither, not yet loaded, has no window
+until it is.
+
 `install --launchd` writes `~/Library/LaunchAgents/mellomting.plist`,
 which starts the agent at login and restarts it if it exits. It allows
 `shutdown.grace_period` plus ten seconds for a drain before launchd kills

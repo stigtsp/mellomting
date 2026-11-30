@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"fmt"
 	"io"
+	"strings"
 
 	"mellomting/internal/config"
 	"mellomting/internal/discovery"
@@ -31,4 +33,17 @@ func modelIDs(ms []discovery.Model) []string {
 		ids[i] = m.ID
 	}
 	return ids
+}
+
+// cardSummary lists models for a log line, each with its context window
+// when known, as the edge logs them.
+func cardSummary(ms []discovery.Model) string {
+	parts := make([]string, len(ms))
+	for i, m := range ms {
+		parts[i] = m.ID
+		if m.ContextLength > 0 {
+			parts[i] += fmt.Sprintf("(ctx %d)", m.ContextLength)
+		}
+	}
+	return strings.Join(parts, ",")
 }

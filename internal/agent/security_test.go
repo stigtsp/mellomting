@@ -99,8 +99,9 @@ func TestAgentCannotSquatNames(t *testing.T) {
 	waitFor(t, "lab/m1", func() bool { return e.router.Has("lab/m1") })
 	// gpu2's only model is owned by gpu, so its attachments register
 	// nothing and close; meanwhile lab/m1 must keep routing to gpu.
-	// Count gpu2's model-list requests: the agent's own probe is one, so
-	// a second means the edge discovered through a real attachment.
+	// Count gpu2's model-list requests: the agent probes before each
+	// attach, so a second means its first attachment was made, refused
+	// and closed.
 	var listed atomic.Int32
 	lying := lyingBackend(t, "m1")
 	counting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,8 +123,9 @@ func TestAgentCannotSquatNames(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if listed.Load() < 2 {
-		t.Fatal("gpu2 never attached; the test proved nothing")
+	waitFor(t, "gpu2 to attach and be refused", func() bool { return listed.Load() >= 2 })
+	if tg, err := e.router.Select("lab/m1", nil); err != nil || tg.Backend != "agent-gpu-2" {
+		t.Fatalf("lab/m1 routed to %v (%v) after gpu2's attempt", tg.Backend, err)
 	}
 }
 

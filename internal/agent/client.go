@@ -50,6 +50,10 @@ type Options struct {
 	// (attach.metrics, default on).
 	Metrics bool
 	Log     *slog.Logger
+
+	// windows remembers the context windows looked up on the local
+	// server across attachments; Run sets it.
+	windows *windowCache
 }
 
 // drainTimeout bounds a graceful detach: in-flight streams of a few
@@ -78,6 +82,7 @@ func Run(ctx context.Context, o Options) {
 		o.Log = slog.Default()
 	}
 	st := &stats{}
+	o.windows = &windowCache{}
 	handler := backendHandler(o, st)
 	var drains sync.WaitGroup
 	defer drains.Wait()
@@ -188,6 +193,10 @@ var (
 	// backendWatchInterval is how often an attached agent re-checks its
 	// local server.
 	backendWatchInterval = 15 * time.Second
+	// windowCheckInterval is how often it re-reads the context windows it
+	// looked up (withWindows): an Ollama model's num_ctx can change while
+	// it is served.
+	windowCheckInterval = time.Minute
 )
 
 // backendFailLimit is how many failed checks in a row make an attached
@@ -205,7 +214,7 @@ func jitter(d time.Duration) time.Duration {
 
 // probeBackend asks the local server for its models.
 func probeBackend(ctx context.Context, o Options) ([]discovery.Model, error) {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: backendTransport(o)}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: localTransport(o)}
 	u := *o.Backend
 	u.Path = path.Join("/", o.Backend.Path, "/v1/models")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -310,8 +319,13 @@ type endEvent struct {
 // only while nothing is in flight and nothing was served recently:
 // a busy server answers the probe slowly (llama.cpp queues it behind
 // its streams), and live traffic is better evidence than the probe.
-func watchBackend(ctx context.Context, o Options, models []discovery.Model, st *stats, out chan<- endEvent) {
+//
+// served is the list the edge was given, with the windows looked up for
+// it; when a re-read finds a different window the attachment is replaced
+// like any model change. It is nil while a model change is pending.
+func watchBackend(ctx context.Context, o Options, models, served []discovery.Model, st *stats, out chan<- endEvent) {
 	failures := 0
+	lastWindows := time.Now()
 	t := time.NewTicker(backendWatchInterval)
 	defer t.Stop()
 	for {
@@ -337,6 +351,14 @@ func watchBackend(ctx context.Context, o Options, models []discovery.Model, st *
 			send(ctx, out, endEvent{reason: endBackendDown})
 		case !slices.Equal(ids, models):
 			o.Log.Info("backend models changed; reattaching", "was", strings.Join(modelIDs(models), ","), "now", strings.Join(modelIDs(ids), ","))
+			send(ctx, out, endEvent{reason: endModelsChanged, models: ids})
+		case served != nil && time.Since(lastWindows) >= windowCheckInterval:
+			failures, lastWindows = 0, time.Now()
+			now := withWindows(ctx, o, ids, o.windows)
+			if ctx.Err() != nil || slices.Equal(now, served) {
+				continue
+			}
+			o.Log.Info("backend context windows changed; reattaching", "was", cardSummary(served), "now", cardSummary(now))
 			send(ctx, out, endEvent{reason: endModelsChanged, models: ids})
 		default:
 			failures = 0
@@ -392,6 +414,8 @@ type attached struct {
 	watchStop context.CancelFunc
 	// discovered is closed once the edge has read the model list.
 	discovered chan struct{}
+	// served is that list, with the context windows looked up for it.
+	served []discovery.Model
 	// refused is why the edge dropped this attachment, if it said.
 	refused atomic.Pointer[refusal]
 
@@ -407,19 +431,19 @@ type attached struct {
 func (a *attached) retryChange(models []discovery.Model, d time.Duration) {
 	a.pending = models
 	a.retry = time.After(d)
-	a.watch(models)
+	a.watch(models, nil) // the replacement reads the windows again
 }
 
 // watch replaces the backend watcher with one checking against models.
 // The previous one would otherwise run until the attachment closes: the
 // server still serves the list it waits to see change.
-func (a *attached) watch(models []discovery.Model) {
+func (a *attached) watch(models, served []discovery.Model) {
 	if a.watchStop != nil {
 		a.watchStop()
 	}
 	wctx, stop := context.WithCancel(a.hctx)
 	a.watchStop = stop
-	a.helpers.Go(func() { watchBackend(wctx, a.o, models, a.st, a.events) })
+	a.helpers.Go(func() { watchBackend(wctx, a.o, models, served, a.st, a.events) })
 }
 
 // Bounds on confirming that the edge accepted a replacement attachment:
@@ -466,6 +490,15 @@ func (a *attached) accepted(ctx context.Context) error {
 
 // attach performs one handshake and starts serving the edge.
 func attach(ctx context.Context, o Options, handler http.Handler, models []discovery.Model, st *stats) (*attached, error) {
+	// The edge's discovery is answered from this list, the one the
+	// backend watcher checks against, with the windows the local
+	// server's own API reports where its cards carry none. Looked up
+	// before the handshake, so the edge is not kept waiting on them.
+	withCtx := withWindows(ctx, o, models, o.windows)
+	served, err := modelListJSON(withCtx)
+	if err != nil {
+		return nil, err
+	}
 	conn, br, err := handshake(ctx, o)
 	if err != nil {
 		return nil, err
@@ -479,6 +512,7 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 		events: make(chan endEvent, 1),
 
 		discovered: make(chan struct{}),
+		served:     withCtx,
 	}
 	var discoveredOnce sync.Once
 	a.srv = &http.Server{
@@ -495,10 +529,13 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			handler.ServeHTTP(w, r)
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(served)
 				discoveredOnce.Do(func() { close(a.discovered) })
+				return
 			}
+			handler.ServeHTTP(w, r)
 		}),
 		ReadHeaderTimeout: handshakeTimeout,
 		HTTP2: &http.HTTP2Config{
@@ -517,9 +554,9 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 	hctx, stop := context.WithCancel(context.Background())
 	a.hctx, a.stop = hctx, stop
 	a.helpers.Go(func() { _ = a.srv.Serve(newOneConnListener(a.tc)) })
-	a.watch(models)
+	a.watch(models, withCtx)
 	a.helpers.Go(func() { logStatus(hctx, o, st, a.tc.Done()) })
-	o.Log.Info("agent attached", "edge", o.Edge.Redacted(), "models", strings.Join(modelIDs(models), ","))
+	o.Log.Info("agent attached", "edge", o.Edge.Redacted(), "models", cardSummary(withCtx))
 	return a, nil
 }
 

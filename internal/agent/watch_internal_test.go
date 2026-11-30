@@ -45,7 +45,7 @@ func TestRetriedChangesKeepOneWatcher(t *testing.T) {
 		stop:   stop,
 	}
 	models := []discovery.Model{{ID: "m"}}
-	a.watch(models)
+	a.watch(models, nil)
 	for range 5 {
 		a.retryChange(models, time.Hour)
 	}

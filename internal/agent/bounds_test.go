@@ -43,8 +43,10 @@ func cards(ids ...string) string {
 	return `{"object":"list","data":[` + strings.Join(parts, ",") + `]}`
 }
 
-// waitDiscovered waits until the edge has asked the agent's server for
-// its list through an attachment (the agent's own probe is the first).
+// waitDiscovered waits until an attachment has come and gone: the agent
+// answers the edge's discovery from its own probe, and probes again only
+// to reattach, so a second probe means the edge saw the list and ended
+// that attachment.
 func waitDiscovered(t *testing.T, hits *atomic.Int32) {
 	t.Helper()
 	waitFor(t, "an attach attempt", func() bool { return hits.Load() >= 2 })
