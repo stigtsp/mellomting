@@ -138,7 +138,7 @@ models:
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	for _, want := range []string{"1 in flight", "watcher", "qwen-coder", "top-test/9.9", "waiting"} {
+	for _, want := range []string{"in flight 1 of", "watcher", "qwen-coder", "top-test/9.9", "waiting"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("top output missing %q:\n%s", want, out)
 		}
