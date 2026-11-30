@@ -7,8 +7,10 @@ export const maxModels = 1024
 
 // edgeURL checks the configured edge address and returns its origin and
 // any path prefix, without a trailing /v1. The key is sent to this
-// address, so plain http is accepted only for loopback.
-export function edgeURL(raw) {
+// address, so plain http is accepted only when insecure says so, loopback
+// included: whether a local hop is safe is the operator's call to write
+// down, not one to infer from the address.
+export function edgeURL(raw, insecure = false) {
   if (typeof raw !== "string" || raw === "") throw new Error("options.baseURL is required, e.g. https://edge.example")
   let url
   try {
@@ -16,11 +18,12 @@ export function edgeURL(raw) {
   } catch {
     throw new Error(`options.baseURL is not a URL: ${raw}`)
   }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
-    throw new Error("options.baseURL must be https (plain http only for localhost)")
+  // Checked first, so no message below repeats a password.
   if (url.username || url.password || url.search || url.hash)
     throw new Error("options.baseURL must not carry credentials, a query or a fragment")
+  if (url.protocol === "http:" && !insecure)
+    throw new Error(`${raw} is plain http, which sends the key unencrypted; use https, or set insecure (--insecure)`)
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`${raw} is not an http or https URL`)
   const prefix = url.pathname.replace(/\/+$/, "").replace(/\/v1$/, "")
   return { root: url.origin + prefix, api: url.origin + prefix + "/v1" }
 }
@@ -52,8 +55,8 @@ function defaultName(baseURL, id) {
   return id === defaultID(baseURL) ? new URL(baseURL).host : id
 }
 
-// edges reads the plugin's options: one edge as { baseURL, name, id }, or
-// several as { edges: [...] }. Each becomes its own opencode provider with
+// edges reads the plugin's options: one edge as { baseURL, id, name,
+// insecure }, or several as { edges: [...] }. Each becomes its own opencode provider with
 // its own /connect key, stored under its id, so ids must differ and should
 // not change.
 //
@@ -68,7 +71,7 @@ export function edges(options) {
   if (list.length === 0) throw new Error("options.edges is empty")
   const seen = new Set()
   return list.map((edge, i) => {
-    const url = edgeURL(edge?.baseURL)
+    const url = edgeURL(edge?.baseURL, edge?.insecure === true)
     const id = edge.id ?? defaultID(edge.baseURL)
     if (typeof id !== "string" || !idPattern.test(id))
       throw new Error(`edge ${i + 1}: id must be lower-case letters, digits, - and _, e.g. "home_lab"`)

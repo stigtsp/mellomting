@@ -62,7 +62,9 @@ taking the id, and so the stored key, of a provider opencode already has.
 ## Behaviour
 
 - The key is stored by opencode and sent only to `baseURL`, which must be
-  https unless it is localhost.
+  https. Plain http, localhost included, needs `--insecure`, which writes
+  `"insecure": true` on that edge; the key then crosses the network
+  unencrypted.
 - The model list is re-read every 30 seconds; through an outage the last list
   stays, with one warning.
 - Embedding models are left out. Decision models are sent to the edge's

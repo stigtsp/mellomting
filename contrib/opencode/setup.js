@@ -67,6 +67,13 @@ export function withPlugin(config, source, edge, explicit = false) {
   return { ...config, plugins: [...plugins.filter((p) => !same(p)), { package: pkg, options }] }
 }
 
+// toggle removes --name from args and says whether it was there.
+function toggle(args, name) {
+  const at = args.indexOf(name)
+  if (at >= 0) args.splice(at, 1)
+  return at >= 0
+}
+
 // flag removes --name value from args and returns the value.
 function flag(args, name) {
   const at = args.indexOf(name)
@@ -78,13 +85,19 @@ function main(argv) {
   const source = flag(args, "--source")
   const id = flag(args, "--id")
   const name = flag(args, "--name")
+  const insecure = toggle(args, "--insecure")
   const raw = args[0]
   if (!raw || raw.startsWith("-")) {
-    console.error("usage: npx github:stigtsp/mellomting https://edge.example [--id edge] [--name Edge] [--source <plugin spec>]")
+    console.error("usage: npx github:stigtsp/mellomting https://edge.example [--id edge] [--name Edge] [--insecure] [--source <plugin spec>]")
     return 2
   }
   const baseURL = raw.replace(/\/+$/, "")
-  const edge = { baseURL, ...(id && id !== defaultID(baseURL) ? { id } : {}), ...(name ? { name } : {}) }
+  const edge = {
+    baseURL,
+    ...(id && id !== defaultID(baseURL) ? { id } : {}),
+    ...(name ? { name } : {}),
+    ...(insecure ? { insecure: true } : {}),
+  }
   const from = source ?? spec
   const file = configPath()
   let config = {}

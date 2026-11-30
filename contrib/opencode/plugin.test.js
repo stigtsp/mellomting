@@ -28,13 +28,21 @@ test("edgeURL accepts https and loopback http, with or without /v1", () => {
   assert.deepEqual(edgeURL("https://edge.example"), { root: "https://edge.example", api: "https://edge.example/v1" })
   assert.deepEqual(edgeURL("https://edge.example/v1/"), { root: "https://edge.example", api: "https://edge.example/v1" })
   assert.deepEqual(edgeURL("https://edge.example/llm/v1"), { root: "https://edge.example/llm", api: "https://edge.example/llm/v1" })
-  assert.equal(edgeURL("http://127.0.0.1:8080").api, "http://127.0.0.1:8080/v1")
+  // Plain http only when asked for, to any host.
+  assert.equal(edgeURL("http://127.0.0.1:8080", true).api, "http://127.0.0.1:8080/v1")
+  assert.equal(edgeURL("http://edge.lan", true).api, "http://edge.lan/v1")
 })
 
 test("edgeURL refuses addresses the key must not go to", () => {
-  for (const bad of [undefined, "", "edge.example", "http://edge.example", "ftp://edge.example",
-    "https://user:pw@edge.example", "https://edge.example/?x=1", "https://edge.example/#f"])
+  for (const bad of [undefined, "", "edge.example", "edge.example:8080", "http://edge.example", "http://127.0.0.1:8080",
+    "http://localhost:8080", "ftp://edge.example", "https://user:pw@edge.example", "https://edge.example/?x=1",
+    "https://edge.example/#f"])
     assert.throws(() => edgeURL(bad), undefined, String(bad))
+  assert.throws(() => edgeURL("ftp://edge.example", true), /not an http or https URL/)
+  // No message repeats a password, whatever else is wrong with the URL.
+  for (const withPassword of ["http://u:hunter2@edge.example", "ftp://u:hunter2@edge.example"])
+    assert.throws(() => edgeURL(withPassword), (err) => !err.message.includes("hunter2"))
+  assert.throws(() => edges({ baseURL: "http://127.0.0.1:8080", insecure: "yes" }), /plain http/)
 })
 
 test("toModels keeps chat and decision models with what the edge reports", () => {
@@ -61,8 +69,8 @@ test("an edge's id defaults to its host and port", () => {
 test("edges reads one edge or several, each with its own id", () => {
   assert.deepEqual(edges({ baseURL: "https://home.example" }).map((e) => [e.id, e.providerID, e.name, e.api]),
     [["home_example", "mellomting-home_example", "home.example", "https://home.example/v1"]])
-  assert.deepEqual(edges({ baseURL: "http://127.0.0.1:8080" }).map((e) => [e.id, e.name]), [["127_0_0_1_8080", "127.0.0.1:8080"]])
-  assert.deepEqual(edges({ id: "lab", baseURL: "http://127.0.0.1:8080" }).map((e) => [e.id, e.name]), [["lab", "lab"]])
+  assert.deepEqual(edges({ baseURL: "http://127.0.0.1:8080", insecure: true }).map((e) => [e.id, e.name]), [["127_0_0_1_8080", "127.0.0.1:8080"]])
+  assert.deepEqual(edges({ id: "lab", baseURL: "https://127.0.0.1:8443" }).map((e) => [e.id, e.name]), [["lab", "lab"]])
   assert.deepEqual(edges({ edges: [{ baseURL: "https://llm.a.example" }, { baseURL: "https://llm.b.example" }] })
     .map((e) => e.id), ["llm_a_example", "llm_b_example"])
   // The provider is never the bare id, which could be one of opencode's
@@ -187,7 +195,7 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     return new Response(JSON.stringify(edgeList), { headers: { "Content-Type": "application/json" } })
   })
   const credential = { value: undefined }
-  const f = fakeContext({ id: "home", name: "Home", baseURL: "http://localhost:8080/v1" }, credential)
+  const f = fakeContext({ id: "home", name: "Home", baseURL: "http://localhost:8080/v1", insecure: true }, credential)
   const stop = await plugin.setup(f.ctx)
   try {
     assert.deepEqual(f.integrations.get("mellomting-home").methods, [{ type: "key", label: "Home API key" }])
