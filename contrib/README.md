@@ -12,50 +12,87 @@ agent's config.
 | [pi](https://pi.dev) | extension (pi package), with `pi install` | `/login` |
 | [maki](https://maki.sh) | Lua package in maki's package directory | `maki auth login` |
 
-## Install
+Nothing below asks for the API key on the command line; each agent's own
+login stores it. The examples use `https://edge.example`; put your edge's
+address there.
+
+## opencode
 
 ```sh
 npx github:stigtsp/mellomting --agent opencode https://edge.example
-npx github:stigtsp/mellomting --agent maki https://edge.example
-pi install git:github.com/stigtsp/mellomting
+opencode
 ```
 
-Nothing here asks for the API key; each agent's own login stores it, and
-the installer says which command that is.
+In opencode, run `/connect`, choose `edge.example` and paste your key. The
+models are listed under `mellomting-edge_example`.
 
-- **opencode**: adds the plugin to `~/.config/opencode/opencode.json`.
-  opencode installs it from GitHub on its next start. Run `/connect`, choose
-  the edge (`edge.example` here) and paste your key.
-- **pi**: needs no installer. In pi, run `/mellomting https://edge.example`
-  (it takes the installer's `--name`, `--id` and `--insecure`), then
-  `/login`, choose the edge and paste your key; no restart. `/mellomting`
-  alone lists the edges, and `/mellomting remove <id or host>` removes one.
-  The list is kept in `mellomting.json` in `~/.pi/agent` (or
-  `PI_CODING_AGENT_DIR`). Update with
-  `pi update git:github.com/stigtsp/mellomting`.
-- **maki**: writes a package to
-  `~/.local/share/maki/site/pack/mellomting/start/mellomting`, with a
-  `plugin.toml` that lets it reach exactly the listed edges. Run
-  `maki auth login mellomting-edge_example` and paste your key. Run the
-  installer again after updating this repository; it copies the plugin.
+The installer adds the plugin, with the edge list, to
+`~/.config/opencode/opencode.json` (`XDG_CONFIG_HOME` moves it), and
+opencode fetches the plugin from GitHub on its next start. A config that
+is not plain JSON (opencode allows comments) is left alone, and the entry
+to add is printed instead; a rewritten config keeps a `.bak` copy.
 
-A settings file that is not plain JSON (opencode allows comments) is left
-alone, and the entry to add is printed instead. Files the installer
-rewrites keep a `.bak` copy.
-
-To try a checkout before pushing it: for opencode, run the installer from
-it with `--source "$PWD"`; for pi, `pi install "$PWD"`; maki always uses the
-copy the installer writes. Switching back means removing that entry
-(`pi remove "$PWD"`), or the agent loads both.
-
-## Ids and several edges
-
-Run the installer again for each further edge (in pi, `/mellomting`
-again):
+Another edge, or a change to one: run the installer again.
 
 ```sh
 npx github:stigtsp/mellomting --agent opencode https://work.example --name Work
 ```
+
+## pi
+
+```sh
+pi install git:github.com/stigtsp/mellomting
+pi
+```
+
+In pi:
+
+```text
+/mellomting https://edge.example
+/login
+```
+
+Choose `edge.example` at `/login` and paste your key; the models appear in
+`/model` under `mellomting-edge_example`, with no restart. `/mellomting`
+takes `--name`, `--id` and `--insecure` like the installer, alone lists
+the edges, and `/mellomting remove edge_example` removes one. The list is
+kept in `~/.pi/agent/mellomting.json` (`PI_CODING_AGENT_DIR` moves it).
+
+Update with `pi update git:github.com/stigtsp/mellomting`.
+
+## maki
+
+```sh
+npx github:stigtsp/mellomting --agent maki https://edge.example
+maki auth login mellomting-edge_example
+maki
+```
+
+`maki auth login` asks for the key without echoing it. The installer
+writes a package to
+`~/.local/share/maki/site/pack/mellomting/start/mellomting`
+(`XDG_DATA_HOME` moves it), with a `plugin.toml` that lets it reach
+exactly the listed edges. Run the installer again to add an edge, or after
+updating this repository, since it copies the plugin; rewritten files keep
+a `.bak` copy.
+
+## Trying a checkout
+
+To try changes before pushing them, run from the checkout:
+
+```sh
+node contrib/install.js --agent opencode https://edge.example --source "$PWD"
+pi remove git:github.com/stigtsp/mellomting && pi install "$PWD"
+node contrib/install.js --agent maki https://edge.example
+```
+
+For opencode, `--source` replaces the plugin entry rather than adding a
+second; switch back with `--source github:stigtsp/mellomting`. pi keeps
+both entries if you skip the `pi remove`, and loads both; switch back with
+`pi remove "$PWD"` and `pi install git:github.com/stigtsp/mellomting`.
+maki always runs the copy the installer writes.
+
+## Ids and several edges
 
 Each edge is its own provider, with its own key stored under the edge's
 id. The id is the edge's host, with any port other than the default, and
@@ -66,8 +103,8 @@ prefix keeps an edge from ever taking the id, and so the stored key, of a
 provider the agent already has. The agent shows the host as written, or
 `--name`. Changing an edge's id later means logging in to it again.
 
-Adding a host already listed, with or without `/v1`, updates that edge. `--id` names an edge yourself; naming one already
-listed replaces it. An id is lower-case letters, digits, `-` and `_`.
+Adding a host already listed, with or without `/v1`, updates that edge.
+`--id` names an edge yourself; naming one already listed replaces it. An id is lower-case letters, digits, `-` and `_`.
 
 ## Behaviour
 

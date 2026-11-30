@@ -60,21 +60,40 @@ export function repo(spec) {
 
 const entryPackage = (p) => (typeof p === "string" ? p : (p?.package ?? p?.source))
 
-// withPlugin returns opencode's config with the plugin entry holding the
-// edge list. An entry already there keeps its spelling and any pinned ref.
-export function withPlugin(config, source, list) {
+// The package name a checkout of this repository has in package.json.
+const packageName = "mellomting-agents"
+
+// ours says whether an opencode plugin entry is this plugin: from GitHub
+// in any spelling, from source, or from a local checkout of it. A checkout
+// is known by its package.json rather than its path, so another local
+// plugin is never taken for this one and overwritten.
+export function ours(entry, source) {
+  const spec = entryPackage(entry)
+  if (typeof spec !== "string") return false
+  if (repo(spec) === repo(sources.opencode) || (source !== undefined && repo(spec) === repo(source))) return true
+  if (!path.isAbsolute(spec)) return false
+  try {
+    return JSON.parse(readFileSync(path.join(spec, "package.json"), "utf8")).name === packageName
+  } catch {
+    return false
+  }
+}
+
+// withPlugin returns opencode's config with one plugin entry holding the
+// edge list, so a switch between GitHub and a checkout never leaves
+// opencode loading both. source, when given, is where the entry installs
+// from; otherwise an entry already there keeps its spelling and any
+// pinned ref.
+export function withPlugin(config, list, source) {
   const plugins = Array.isArray(config.plugins) ? config.plugins : []
-  const same = (p) => typeof entryPackage(p) === "string" && repo(entryPackage(p)) === repo(source)
-  const earlier = plugins.find(same)
-  const pkg = entryPackage(earlier) ?? source
-  return { ...config, plugins: [...plugins.filter((p) => !same(p)), { package: pkg, options: edgeOptions(list) }] }
+  const earlier = plugins.find((p) => ours(p, source))
+  const pkg = source ?? entryPackage(earlier) ?? sources.opencode
+  return { ...config, plugins: [...plugins.filter((p) => !ours(p, source)), { package: pkg, options: edgeOptions(list) }] }
 }
 
 // opencodeEdges is the edge list in opencode's config, if any.
 export function opencodeEdges(config) {
-  const entry = (Array.isArray(config.plugins) ? config.plugins : []).find(
-    (p) => typeof entryPackage(p) === "string" && repo(entryPackage(p)) === repo(sources.opencode),
-  )
+  const entry = (Array.isArray(config.plugins) ? config.plugins : []).find((p) => ours(p))
   return edgeList(typeof entry === "object" ? entry.options : undefined)
 }
 
@@ -144,10 +163,10 @@ const agents = {
     },
     write(p, list, source) {
       const { value } = readJSON(p.opencode)
-      writeKeepingCopy(p.opencode, json(withPlugin(value, source ?? sources.opencode, list)))
+      writeKeepingCopy(p.opencode, json(withPlugin(value, list, source)))
       return [p.opencode]
     },
-    manual: (list, source) => withPlugin({}, source ?? sources.opencode, list).plugins[0],
+    manual: (list, source) => withPlugin({}, list, source).plugins[0],
     next: (edge) => `start opencode, run /connect, choose ${edge.name} and paste your API key`,
   },
   maki: {

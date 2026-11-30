@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { luaString, main, makiFiles, paths, piInstead, repo, sources, withPlugin } from "./install.js"
+import { fileURLToPath } from "node:url"
+import { luaString, main, makiFiles, opencodeEdges, paths, piInstead, repo, sources, withPlugin } from "./install.js"
 
 const lua = ["lua", "luajit"].find((bin) => spawnSync(bin, ["-v"]).status === 0)
 
@@ -30,10 +31,23 @@ test("repo recognises the same repository however it is spelled", () => {
   assert.notEqual(repo("github:stigtsp/other"), repo(sources.opencode))
 })
 
-test("withPlugin lists the package once, keeping an earlier spelling", () => {
+test("withPlugin keeps one entry, keeping an earlier spelling unless --source names another", (t) => {
   const pinned = { plugins: ["other", { package: "github:stigtsp/mellomting#abc", options: { baseURL: "https://a.example" } }] }
-  assert.deepEqual(withPlugin(pinned, sources.opencode, [{ baseURL: "https://b.example" }]).plugins,
-    ["other", { package: "github:stigtsp/mellomting#abc", options: { baseURL: "https://b.example" } }])
+  const b = [{ baseURL: "https://b.example" }]
+  assert.deepEqual(withPlugin(pinned, b).plugins, ["other", { package: "github:stigtsp/mellomting#abc", options: { baseURL: "https://b.example" } }])
+  // A checkout, known by its package.json, replaces the GitHub entry and
+  // is replaced by it in turn.
+  const checkout = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "")
+  const local = withPlugin(pinned, b, checkout)
+  assert.deepEqual(local.plugins, ["other", { package: checkout, options: { baseURL: "https://b.example" } }])
+  assert.deepEqual(withPlugin(local, b).plugins.at(-1).package, checkout)
+  assert.deepEqual(withPlugin(local, b, sources.opencode).plugins, ["other", { package: sources.opencode, options: { baseURL: "https://b.example" } }])
+  assert.deepEqual(opencodeEdges(local), b)
+  // Another local plugin is left alone.
+  const elsewhere = mkdtempSync(path.join(tmpdir(), "other-plugin-"))
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }))
+  writeFileSync(path.join(elsewhere, "package.json"), JSON.stringify({ name: "someone-else" }))
+  assert.equal(withPlugin({ plugins: [elsewhere] }, b).plugins.length, 2)
 })
 
 test("--agent is required and must be one the installer knows", (t) => {
