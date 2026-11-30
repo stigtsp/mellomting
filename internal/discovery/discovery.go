@@ -43,12 +43,13 @@ func ParseModels(r io.Reader, maxBytes int64, maxModels int) ([]string, error) {
 }
 
 // Model is one entry of a model list: its ID and, when the server
-// reports one, its context window (MODEL_METADATA_DESIGN §1). Nothing
-// else from a card is kept.
+// reports them, its context window (MODEL_METADATA_DESIGN §1) and
+// capabilities (§3a). Nothing else from a card is kept.
 type Model struct {
 	ID string
 	// ContextLength is 0 when the server reports none.
 	ContextLength int
+	Caps          Capabilities
 }
 
 // maxContextLength bounds an accepted context window
@@ -91,6 +92,8 @@ type modelEntry struct {
 	ID            json.RawMessage `json:"id"`
 	MaxModelLen   json.RawMessage `json:"max_model_len"`
 	ContextLength json.RawMessage `json:"context_length"`
+	Parameters    json.RawMessage `json:"supported_parameters"`
+	Architecture  json.RawMessage `json:"architecture"`
 }
 
 // contextWindow reads a card's window, 0 when absent.
@@ -228,7 +231,7 @@ func parseData(dec *json.Decoder, maxModels int) ([]Model, error) {
 		if err != nil {
 			return nil, err
 		}
-		cards = append(cards, Model{ID: id, ContextLength: window})
+		cards = append(cards, Model{ID: id, ContextLength: window, Caps: capabilities(entry.Parameters, entry.Architecture)})
 	}
 
 	tok, err = dec.Token()

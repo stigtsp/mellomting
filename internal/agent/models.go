@@ -36,14 +36,31 @@ func modelIDs(ms []discovery.Model) []string {
 }
 
 // cardSummary lists models for a log line, each with its context window
-// when known, as the edge logs them.
+// and capabilities when known, as the edge logs them.
 func cardSummary(ms []discovery.Model) string {
 	parts := make([]string, len(ms))
 	for i, m := range ms {
-		parts[i] = m.ID
-		if m.ContextLength > 0 {
-			parts[i] += fmt.Sprintf("(ctx %d)", m.ContextLength)
-		}
+		parts[i] = m.ID + modelDetail(m.ContextLength, m.Caps)
 	}
 	return strings.Join(parts, ",")
+}
+
+// modelDetail is "(ctx N tools reasoning image)", with the parts that
+// are known; "" when none is.
+func modelDetail(window int, c discovery.Capabilities) string {
+	var f []string
+	if window > 0 {
+		f = append(f, fmt.Sprintf("ctx %d", window))
+	}
+	f = append(f, c.Parameters()...)
+	if c.Known {
+		f = append(f, c.InputModalities()[1:]...) // text is implied
+		if c.Embedding {
+			f = append(f, "embeddings")
+		}
+	}
+	if len(f) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(f, " ") + ")"
 }

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"mellomting/internal/discovery"
+	"mellomting/internal/modelinfo"
 )
 
 // Options configures one agent connection: one edge, one local
@@ -51,9 +52,9 @@ type Options struct {
 	Metrics bool
 	Log     *slog.Logger
 
-	// windows remembers the context windows looked up on the local
-	// server across attachments; Run sets it.
-	windows *windowCache
+	// info remembers what modelinfo found on the local server across
+	// attachments; Run sets it.
+	info *modelinfo.Cache
 }
 
 // drainTimeout bounds a graceful detach: in-flight streams of a few
@@ -82,7 +83,7 @@ func Run(ctx context.Context, o Options) {
 		o.Log = slog.Default()
 	}
 	st := &stats{}
-	o.windows = &windowCache{}
+	o.info = &modelinfo.Cache{}
 	handler := backendHandler(o, st)
 	var drains sync.WaitGroup
 	defer drains.Wait()
@@ -193,9 +194,9 @@ var (
 	// backendWatchInterval is how often an attached agent re-checks its
 	// local server.
 	backendWatchInterval = 15 * time.Second
-	// windowCheckInterval is how often it re-reads the context windows it
-	// looked up (withWindows): an Ollama model's num_ctx can change while
-	// it is served.
+	// windowCheckInterval is how often it re-reads what it looked up on
+	// the local server's API (withInfo): an Ollama model's num_ctx or
+	// capabilities can change while it is served.
 	windowCheckInterval = time.Minute
 )
 
@@ -320,9 +321,9 @@ type endEvent struct {
 // a busy server answers the probe slowly (llama.cpp queues it behind
 // its streams), and live traffic is better evidence than the probe.
 //
-// served is the list the edge was given, with the windows looked up for
-// it; when a re-read finds a different window the attachment is replaced
-// like any model change. It is nil while a model change is pending.
+// served is the list the edge was given, with what was looked up for
+// it; when a re-read finds a different window or capability the
+// attachment is replaced like any model change. It is nil while a model change is pending.
 func watchBackend(ctx context.Context, o Options, models, served []discovery.Model, st *stats, out chan<- endEvent) {
 	failures := 0
 	lastWindows := time.Now()
@@ -354,11 +355,11 @@ func watchBackend(ctx context.Context, o Options, models, served []discovery.Mod
 			send(ctx, out, endEvent{reason: endModelsChanged, models: ids})
 		case served != nil && time.Since(lastWindows) >= windowCheckInterval:
 			failures, lastWindows = 0, time.Now()
-			now := withWindows(ctx, o, ids, o.windows)
+			now := withInfo(ctx, o, ids)
 			if ctx.Err() != nil || slices.Equal(now, served) {
 				continue
 			}
-			o.Log.Info("backend context windows changed; reattaching", "was", cardSummary(served), "now", cardSummary(now))
+			o.Log.Info("backend model details changed; reattaching", "was", cardSummary(served), "now", cardSummary(now))
 			send(ctx, out, endEvent{reason: endModelsChanged, models: ids})
 		default:
 			failures = 0
@@ -414,7 +415,7 @@ type attached struct {
 	watchStop context.CancelFunc
 	// discovered is closed once the edge has read the model list.
 	discovered chan struct{}
-	// served is that list, with the context windows looked up for it.
+	// served is that list, with what was looked up for it.
 	served []discovery.Model
 	// refused is why the edge dropped this attachment, if it said.
 	refused atomic.Pointer[refusal]
@@ -491,10 +492,10 @@ func (a *attached) accepted(ctx context.Context) error {
 // attach performs one handshake and starts serving the edge.
 func attach(ctx context.Context, o Options, handler http.Handler, models []discovery.Model, st *stats) (*attached, error) {
 	// The edge's discovery is answered from this list, the one the
-	// backend watcher checks against, with the windows the local
-	// server's own API reports where its cards carry none. Looked up
-	// before the handshake, so the edge is not kept waiting on them.
-	withCtx := withWindows(ctx, o, models, o.windows)
+	// backend watcher checks against, with what the local server's own
+	// API adds to its cards. Looked up before the handshake, so the edge
+	// is not kept waiting on it.
+	withCtx := withInfo(ctx, o, models)
 	served, err := modelListJSON(withCtx)
 	if err != nil {
 		return nil, err
