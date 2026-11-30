@@ -198,14 +198,9 @@ elsewhere: Ollama on 11434, LM Studio on 1234, `llama-server` and
 `mlx_lm.server` on 8080. Any server that lists its models at `/v1/models`
 attaches.
 
-The edge passes each model's context window to clients as
-`context_length` in its `/v1/models`. vLLM and SGLang report it in their
-model list. Ollama's list does not, so the agent asks Ollama's API: the
-model's `num_ctx`, else the window `/api/ps` shows it loaded with, never
-the larger trained maximum, since Ollama silently cuts a prompt longer
-than the window it runs. It re-reads them every minute and reattaches
-when one changes. A model with neither, not yet loaded, has no window
-until it is.
+An agent reports what its server says of each model, as the edge reads
+configured servers (see [Model metadata](#model-metadata)), and
+reattaches when a window or capability changes.
 
 `install --launchd` writes `~/Library/LaunchAgents/mellomting.plist`,
 which starts the agent at login and restarts it if it exits. It allows
@@ -400,6 +395,37 @@ download against the published sums:
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
+
+## Model metadata
+
+`/v1/models` tells clients what each model takes, so they can size
+prompts and offer tools without per-model client configuration. Each field
+is omitted when unknown:
+
+| Field | Source |
+|---|---|
+| `context_length` | `policy.context_length`, else the smallest window the model's servers report |
+| `max_output_tokens` | `policy.max_output_tokens`; not on embedding models |
+| `supported_parameters` | `tools` and `reasoning`, when every reporting server has them |
+| `architecture.input_modalities` | `text`, plus `image` and `audio` when every reporting server takes them |
+
+The edge reads its configured servers at startup and every minute, and
+agents report their own server's. vLLM and SGLang list the window in
+`/v1/models`. Ollama does not, so the window comes from its API: the
+model's `num_ctx`, else the window `/api/ps` shows it loaded with, never
+the larger trained maximum, since Ollama silently cuts a prompt longer
+than the window it runs. A model with neither, not yet loaded, has no
+window until it is. Capabilities come from SGLang's `/get_model_info`
+(the tool-call and reasoning parsers it was started with, image and audio
+input) and Ollama's `/api/show`. vLLM reports none, so its models carry
+none; nothing is guessed. A server that cannot be read keeps what it last
+reported.
+
+opencode v2's vLLM provider discovers models only from cards that claim
+`owned_by: "vllm"` and reads `max_model_len`. `server.models_compat: vllm`
+makes generation models claim that, adds `max_model_len`, and answers
+`GET /health`. It is off by default because the claim is not true of
+every deployment.
 
 ## Health, logs, and usage
 

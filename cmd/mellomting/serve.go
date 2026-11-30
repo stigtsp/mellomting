@@ -78,6 +78,9 @@ type daemon struct {
 	// stats serves throughput history on the admin socket; nil without
 	// one, so nothing is recorded that nobody can read.
 	stats *statsSource
+	// pollModels keeps /v1/models' view of what the configured servers
+	// report until its context ends.
+	pollModels func(context.Context)
 }
 
 // serveCmd runs the proxy daemon.
@@ -221,6 +224,12 @@ func serveCmd(args []string) int {
 			go d.agents.PollMetrics(sctx)
 		}
 		log.Info("admin socket ready", "address", cfg.AdminSocketPath())
+	}
+
+	if d.pollModels != nil {
+		mctx, stopModels := context.WithCancel(context.Background())
+		defer stopModels()
+		go d.pollModels(mctx)
 	}
 
 	if d.agents != nil {
@@ -976,7 +985,8 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			poller: newMetricsPoller(cfg, clients, log)}
 		src.metrics = src.poller.Latest
 	}
-	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, acc: writer, live: live, pepper: pepper, tlsConfig: tlsConfig, users: watcher, agents: agents, stats: src}, nil
+	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, acc: writer, live: live, pepper: pepper, tlsConfig: tlsConfig, users: watcher, agents: agents, stats: src,
+		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, log) }}, nil
 }
 
 // parseStore validates users-file bytes and builds the key store the daemon

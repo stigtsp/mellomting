@@ -325,6 +325,9 @@ func validateServer(s *Server) []string {
 	if s.AdminSocket != "" && s.AdminSocket != AdminSocketDisabled && !filepath.IsAbs(s.AdminSocket) {
 		errs = append(errs, fmt.Sprintf("server.admin_socket: %q must be an absolute path or %q", s.AdminSocket, AdminSocketDisabled))
 	}
+	if s.ModelsCompat != "" && s.ModelsCompat != ModelsCompatVLLM {
+		errs = append(errs, fmt.Sprintf("server.models_compat: %q must be empty or %q", s.ModelsCompat, ModelsCompatVLLM))
+	}
 	if s.AdminSocket != "" && s.AdminSocket == s.Listen.Address {
 		errs = append(errs, "server.admin_socket: must differ from server.listen.address")
 	}
@@ -871,6 +874,11 @@ func validateModels(models map[string]Model, backends map[string]Backend, option
 
 		if m.Policy.MaxOutputTokens < 0 {
 			errs = append(errs, prefix+".policy.max_output_tokens: must be >= 0")
+		}
+		if n := m.Policy.ContextLength; n < 0 || n >= 1<<31 {
+			errs = append(errs, prefix+".policy.context_length: must be between 0 and 2^31-1")
+		} else if n > 0 && m.Policy.MaxOutputTokens > n {
+			errs = append(errs, prefix+".policy.max_output_tokens: exceeds policy.context_length")
 		}
 		// A decision model emits no tokens, so an output cap is
 		// meaningless on it (SYSTEMONE_PLAN §D2); refusing it keeps a

@@ -277,6 +277,13 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		case "/healthz":
 			writeHealth(w, http.StatusOK, "ok")
 			return
+		case "/health":
+			// vLLM's health route, which opencode's vLLM discovery
+			// probes first (MODEL_METADATA_DESIGN §4).
+			if s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM {
+				writeHealth(w, http.StatusOK, "ok")
+				return
+			}
 		case "/readyz":
 			if s.ready.Load() {
 				writeHealth(w, http.StatusOK, "ready")
@@ -422,6 +429,8 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 func (s *Server) allowFor(path string) string {
 	switch {
 	case path == "/v1/models":
+		return "GET"
+	case path == "/health" && s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM:
 		return "GET"
 	case path == "/v1/responses":
 		return "POST"

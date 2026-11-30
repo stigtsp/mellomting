@@ -946,11 +946,24 @@ func (c *cancelOnClose) Close() error {
 // server, it is not a request on anyone's behalf. The configured
 // credential is sent, and redirects are refused as for requests.
 func (c *Client) Probe(ctx context.Context, path string, limit int64) (int, []byte, error) {
+	return c.Ask(ctx, http.MethodGet, path, nil, limit)
+}
+
+// Ask is Probe with a method and, when body is not nil, a JSON body: the
+// form Ollama's /api/show takes.
+func (c *Client) Ask(ctx context.Context, method, path string, body []byte, limit int64) (int, []byte, error) {
 	u := *c.base
 	u.Path = path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
 	if err != nil {
 		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
@@ -960,6 +973,6 @@ func (c *Client) Probe(ctx context.Context, path string, limit int64) (int, []by
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
-	return resp.StatusCode, body, err
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	return resp.StatusCode, data, err
 }

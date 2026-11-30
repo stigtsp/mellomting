@@ -75,3 +75,25 @@ func TestAgentNamespaceAndNames(t *testing.T) {
 		t.Fatal(`a model named "lab/*" would read as a namespace grant`)
 	}
 }
+
+func TestPolicyContextLength(t *testing.T) {
+	model := func(policy string) string {
+		return agentsBase + "servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m:\n    servers: [a]\n    policy: {" + policy + "}\n"
+	}
+	cfg, err := Parse([]byte(model("context_length: 196608, max_output_tokens: 32768")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models["m"].Policy.ContextLength != 196608 {
+		t.Fatalf("policy %+v", cfg.Models["m"].Policy)
+	}
+	for policy, want := range map[string]string{
+		"context_length: -1":                            "policy.context_length",
+		"context_length: 4294967296":                    "policy.context_length",
+		"context_length: 4096, max_output_tokens: 8192": "exceeds policy.context_length",
+	} {
+		if _, err := Parse([]byte(model(policy))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", policy, err, want)
+		}
+	}
+}

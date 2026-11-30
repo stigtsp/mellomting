@@ -432,7 +432,7 @@ func (g *Registry) serve(a *attachment) {
 		if m.public != "" {
 			// A register entry, validated with the key and again by
 			// filterRegister; the alias is the public name.
-			if err := g.router.AddDynamic(m.public, a.name, m.ID, m.ContextLength, a.keyID); err != nil {
+			if err := g.router.AddDynamic(m.public, a.name, m.Model, a.keyID); err != nil {
 				g.log.Warn("agent model ignored", "agent", a.name, "model", m.public, "upstream", m.ID, "error", err)
 				ref.addModel(m.public, routeRefusal(err))
 				continue
@@ -457,7 +457,7 @@ func (g *Registry) serve(a *attachment) {
 			ref.addModel(public, "invalid model name")
 			continue
 		}
-		if err := g.router.AddDynamic(public, a.name, m.ID, m.ContextLength, a.keyID); err != nil {
+		if err := g.router.AddDynamic(public, a.name, m.Model, a.keyID); err != nil {
 			g.log.Warn("agent model ignored", "agent", a.name, "model", public, "error", err)
 			ref.addModel(public, routeRefusal(err))
 			continue

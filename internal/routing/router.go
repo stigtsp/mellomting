@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"mellomting/internal/config"
+	"mellomting/internal/discovery"
 )
 
 var (
@@ -71,15 +72,17 @@ type replica struct {
 	name     string
 	upstream string
 	weight   int
-	// contextLength is an attached replica's advertised window; 0 when
-	// unknown (PLAN §104, MODEL_METADATA_DESIGN §1).
-	contextLength int
+	// card is what an attached replica's server reports of the model:
+	// its window and capabilities (PLAN §104, MODEL_METADATA_DESIGN §1).
+	// A configured replica's lives in Router.static, since it changes.
+	card discovery.Model
 }
 
 type modelEntry struct {
 	typ      string
 	strategy string
 	replicas []replica
+	policy   config.ModelPolicy
 }
 
 // Router maps public models to their backend replicas and applies the
@@ -104,6 +107,11 @@ type Router struct {
 	// and detach.
 	dynMu sync.RWMutex
 	dyn   map[string]dynModel
+
+	// static is what each configured backend's server last reported of
+	// the model it serves, by backend name; SetReported keeps it.
+	staticMu sync.RWMutex
+	static   map[string]discovery.Model
 }
 
 // dynModel is one attached model: the agent key that registered it and
@@ -124,11 +132,11 @@ var (
 )
 
 // AddDynamic routes publicModel to an attached agent's backend, which
-// serves it under upstream (PLAN §104). owner is the agent key's ID:
+// serves it as card.ID (PLAN §104). owner is the agent key's ID:
 // attachments of the same key may serve one name, balanced
-// least-inflight; another key cannot join it. contextLength is the
-// window the agent's server advertises, 0 when unknown.
-func (r *Router) AddDynamic(publicModel, backendName, upstream string, contextLength int, owner string) error {
+// least-inflight; another key cannot join it. card carries what the
+// agent's server reports of the model.
+func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Model, owner string) error {
 	if _, ok := r.models[publicModel]; ok {
 		return ErrStaticModel
 	}
@@ -142,28 +150,69 @@ func (r *Router) AddDynamic(publicModel, backendName, upstream string, contextLe
 		return nil
 	}
 	m.owner = owner
-	m.replicas = append(m.replicas, replica{name: backendName, upstream: upstream, weight: 1, contextLength: contextLength})
+	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, weight: 1, card: card})
 	r.dyn[publicModel] = m
 	return nil
 }
 
-// ContextLength returns the context window to advertise for a model: the
-// minimum of the windows its attached replicas report, since a request
-// may land on any of them; 0 when none reports one or the model is
-// configured statically (MODEL_METADATA_DESIGN §1).
-func (r *Router) ContextLength(publicModel string) int {
-	if _, ok := r.models[publicModel]; ok {
-		return 0
+// SetReported records what a configured backend's server reports of
+// the model the backend serves; the zero Model forgets it.
+func (r *Router) SetReported(backendName string, card discovery.Model) {
+	r.staticMu.Lock()
+	defer r.staticMu.Unlock()
+	if card == (discovery.Model{}) {
+		delete(r.static, backendName)
+		return
 	}
-	r.dynMu.RLock()
-	defer r.dynMu.RUnlock()
-	n := 0
-	for _, rep := range r.dyn[publicModel].replicas {
-		if rep.contextLength > 0 && (n == 0 || rep.contextLength < n) {
-			n = rep.contextLength
+	r.static[backendName] = card
+}
+
+// Info is what /v1/models advertises of a model.
+type Info struct {
+	// ContextLength is 0 when unknown.
+	ContextLength int
+	Caps          discovery.Capabilities
+	// MaxOutputTokens is the configured output cap, 0 when none.
+	MaxOutputTokens int
+	// Type is "generation", "embedding" or "decision"; "" for an
+	// attached model, whose type is not declared.
+	Type string
+}
+
+// Info returns what to advertise of a model: the smallest window its
+// replicas report and what all of those that report can do, since a
+// request may land on any of them; a configured policy.context_length
+// overrides the window (MODEL_METADATA_DESIGN §1-2).
+func (r *Router) Info(publicModel string) Info {
+	var cards []discovery.Model
+	var info Info
+	if m, ok := r.models[publicModel]; ok {
+		info = Info{ContextLength: m.policy.ContextLength, MaxOutputTokens: m.policy.MaxOutputTokens, Type: m.typ}
+		r.staticMu.RLock()
+		for _, rep := range m.replicas {
+			cards = append(cards, r.static[rep.name])
+		}
+		r.staticMu.RUnlock()
+	} else {
+		r.dynMu.RLock()
+		for _, rep := range r.dyn[publicModel].replicas {
+			cards = append(cards, rep.card)
+		}
+		r.dynMu.RUnlock()
+	}
+	caps := make([]discovery.Capabilities, len(cards))
+	window := 0
+	for i, c := range cards {
+		caps[i] = c.Caps
+		if c.ContextLength > 0 && (window == 0 || c.ContextLength < window) {
+			window = c.ContextLength
 		}
 	}
-	return n
+	if info.ContextLength == 0 {
+		info.ContextLength = window
+	}
+	info.Caps = discovery.Intersect(caps...)
+	return info
 }
 
 // RemoveDynamic drops every route to an attached agent's backend; a
@@ -221,6 +270,7 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 		health:   newHealth(time.Now),
 		inflight: inflight,
 		dyn:      make(map[string]dynModel),
+		static:   make(map[string]discovery.Model),
 	}
 	names := make([]string, 0, len(cfg.Models))
 	for name, m := range cfg.Models {
@@ -242,7 +292,7 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 			w := max(ref.Weight, 1)
 			reps = append(reps, replica{name: ref.Name, upstream: b.UpstreamModel, weight: w})
 		}
-		r.models[name] = modelEntry{typ: m.Type, strategy: m.Strategy, replicas: reps}
+		r.models[name] = modelEntry{typ: m.Type, strategy: m.Strategy, replicas: reps, policy: m.Policy}
 		names = append(names, name)
 	}
 	slices.Sort(names)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"mellomting/internal/auth"
+	"mellomting/internal/config"
 )
 
 // handleModels synthesizes /v1/models filtered by the key's ACL
@@ -19,16 +20,40 @@ func (s *Server) handleModels(w http.ResponseWriter, key *auth.Key) {
 		if !key.Allows(name) {
 			continue
 		}
+		info := s.router.Info(name)
 		m := map[string]any{
 			"id":       name,
 			"object":   "model",
 			"created":  s.startedUnix,
 			"owned_by": "mellomting",
 		}
-		// Attached models carry the window their server reports, omitted
-		// when unknown (PLAN §104, MODEL_METADATA_DESIGN §3).
-		if n := s.router.ContextLength(name); n > 0 {
-			m["context_length"] = n
+		// What the model's servers report, or policy sets, each field
+		// omitted when unknown so the list never asserts a limit or a
+		// capability it does not know (MODEL_METADATA_DESIGN §3).
+		if info.ContextLength > 0 {
+			m["context_length"] = info.ContextLength
+		}
+		embedding := info.Type == "embedding" || info.Caps.Embedding
+		if info.MaxOutputTokens > 0 && !embedding {
+			m["max_output_tokens"] = info.MaxOutputTokens
+		}
+		if info.Caps.Known {
+			m["supported_parameters"] = info.Caps.Parameters()
+			m["architecture"] = map[string]any{
+				"input_modalities":  info.Caps.InputModalities(),
+				"output_modalities": info.Caps.OutputModalities(),
+			}
+		}
+		if s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM {
+			// opencode's vLLM discovery keeps only vLLM's cards and
+			// reads max_model_len from them; an embedding model keeps
+			// "mellomting" so it is not taken for a chat model.
+			if !embedding && info.Type != "decision" {
+				m["owned_by"] = "vllm"
+			}
+			if info.ContextLength > 0 {
+				m["max_model_len"] = info.ContextLength
+			}
 		}
 		data = append(data, m)
 	}

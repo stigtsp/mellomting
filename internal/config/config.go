@@ -181,6 +181,11 @@ type Server struct {
 	// read it.
 	AdminSocket string `yaml:"admin_socket,omitempty"`
 
+	// ModelsCompat makes /v1/models and health answer in another
+	// engine's dialect for clients that only read that dialect
+	// (MODEL_METADATA_DESIGN §4). "" (the default) or ModelsCompatVLLM.
+	ModelsCompat string `yaml:"models_compat,omitempty"`
+
 	// TrustedProxies lists the peers whose forwarded client address the
 	// ingress may believe (PLAN §18.1). Each entry is a CIDR, or the
 	// literal "unix" for the peer of a Unix-socket listener, which has
@@ -295,6 +300,12 @@ type Limits struct {
 	AuthFailureLogRate float64 `yaml:"auth_failure_log_rate"`
 }
 
+// ModelsCompatVLLM has /v1/models claim vLLM for generation models and
+// carry max_model_len, and serves /health: what opencode's vLLM
+// discovery reads (MODEL_METADATA_DESIGN §4). The claim is the
+// operator's to make, so it is off by default.
+const ModelsCompatVLLM = "vllm"
+
 // Backend is one OpenAI-compatible inference server (PLAN §15, §17).
 type Backend struct {
 	// Server names the source server this backend was generated from.
@@ -343,6 +354,10 @@ type Model struct {
 // ModelPolicy is per-model request policy.
 type ModelPolicy struct {
 	MaxOutputTokens int `yaml:"max_output_tokens,omitempty"`
+	// ContextLength is the window /v1/models advertises, overriding what
+	// the servers report (MODEL_METADATA_DESIGN §2); 0 leaves it to
+	// them.
+	ContextLength int `yaml:"context_length,omitempty"`
 }
 
 // BackendRef names a backend plus an optional routing weight. It accepts

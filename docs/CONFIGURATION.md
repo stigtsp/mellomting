@@ -55,6 +55,13 @@ The output cap rejects higher client limits and supplies a limit when absent.
 It never raises a client-supplied limit. For embedding models, set
 `type: embedding`; discovery defaults to `type: generation`.
 
+`policy.context_length` is the context window `/v1/models` advertises for
+the model. Without it the edge advertises what the model's servers report,
+the smallest window across them, re-read every minute (see
+[Operations](OPERATIONS.md#model-metadata)). Set it when a server reports
+none or more than clients should send. It does not limit requests, and
+`max_output_tokens` may not exceed it.
+
 A decision model is declared the same way, `type: decision`, because the
 server has no `/v1/models` for discovery to read. Adding a decision server
 is this, and nothing else:
@@ -190,6 +197,15 @@ warning where that directory is missing or not writable; a path you set,
 `/run/mellomting/admin.sock` included, must bind or startup stops. A socket
 another daemon is listening on always stops startup, so a second daemon on
 the same host needs a path of its own. See [Operations](OPERATIONS.md).
+
+For opencode v2's vLLM provider, which reads only vLLM's model cards:
+
+```yaml
+server:
+  models_compat: vllm
+```
+
+See [Operations](OPERATIONS.md#model-metadata) for what it changes.
 
 ## Accounting and limits
 

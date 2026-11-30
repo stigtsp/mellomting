@@ -14,10 +14,10 @@ and §6 are opencode-specific and ship no software from this repo.
 
 ## Non-goals
 
-- Tool-calling, vision, reasoning or cost *metadata* on `/v1/models`.
-  Mellomting cannot observe tool support, and declaring capabilities per model
-  is config that must be kept true by hand. Request *defaults* are different
-  and are in scope (§5).
+- Cost metadata on `/v1/models`, and capabilities declared in config.
+  Declared capabilities must be kept true by hand. Capabilities a server
+  reports through its own API are in scope (§3a); a server that reports none
+  gets none. Request *defaults* are different and are in scope (§5).
 - Clients other than opencode. The `/v1/models` fields follow the convention
   other clients are converging on, but no other client is targeted or tested.
 - Shipping an npm package, for either opencode line. Deferred, with the
@@ -64,7 +64,7 @@ Both are targeted. Stable gets §6; v2 gets §4; both get §1–§3 and §5.
 |---|---|---|
 | Context window source | Capture at discovery, config overrides | Hand-written only; live passthrough per request |
 | Discovery after init | Read-only `config discover` prints the block | Init-only capture; a command that edits the config |
-| Metadata scope | Limits only | Capabilities; full models.dev card |
+| Metadata scope | Limits, and capabilities servers report (§3a) | Capabilities declared in config; full models.dev card |
 | Replica disagreement | Minimum of known values | Fail init; omit |
 | opencode v2 | Opt-in vLLM-dialect compatibility | Plugin; third-party discovery plugin; masquerade unconditionally |
 | opencode stable | Authenticated endpoint emitting the provider block | Plugin on the v1 `config` hook; a CLI that renders the block; nothing |
@@ -187,6 +187,33 @@ backend name, or upstream model ID. Fields vLLM returns that Mellomting will
 not forward under any mode: `root` (leaks the backend's filesystem layout,
 that it runs as root, and the model revision), `permission` and `parent`
 (deprecated upstream and read by nothing).
+
+### 3a. Capabilities servers report
+
+Revised 2026-11-30. The original non-goal held that Mellomting cannot
+observe tool support. vLLM's API indeed reports nothing, but SGLang's
+`/get_model_info` reports the tool-call and reasoning parsers it was started
+with and whether it takes image or audio input, and Ollama's `/api/show`
+lists `tools`, `thinking`, `vision`, `audio` and `embedding`. These are the
+engine's own answers, not config kept true by hand, so they are emitted in
+OpenRouter's spelling:
+
+```json
+"supported_parameters": ["tools", "reasoning"],
+"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}
+```
+
+Both are omitted when no server reports anything; an empty
+`supported_parameters` means a server reported and listed neither. A model
+served by several replicas carries what every reporting replica has, the
+same rule as the window. The edge reads its configured servers at startup
+and every minute (`internal/modelinfo`); an agent reads its own and serves
+the result in its discovery list. Parsing is advisory: a malformed field is
+ignored rather than failing the list, unlike the window.
+
+The same poll gives static models a live window, so `config discover` (§2)
+is no longer needed for the window to reach clients; `policy.context_length`
+remains the override.
 
 ## 4. opencode v2: opt-in vLLM-dialect compatibility
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mellomting/internal/config"
+	"mellomting/internal/discovery"
 )
 
 func agentsOnlyRouter(t *testing.T) *Router {
@@ -19,15 +20,15 @@ func agentsOnlyRouter(t *testing.T) *Router {
 
 func TestDynamicModelsLifecycle(t *testing.T) {
 	r := agentsOnlyRouter(t)
-	if err := r.AddDynamic("lab/m1", "agent-a", "m1", 0, "k1"); err != nil {
+	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-b", "m1", 0, "k1"); err != nil {
+	if err := r.AddDynamic("lab/m1", "agent-b", discovery.Model{ID: "m1"}, "k1"); err != nil {
 		t.Fatal(err)
 	}
 	// Re-adding the same pair is a no-op, not a second replica.
-	_ = r.AddDynamic("lab/m1", "agent-a", "m1", 0, "k1")
-	if err := r.AddDynamic("lab/m2", "agent-a", "m2", 0, "k1"); err != nil {
+	_ = r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1")
+	if err := r.AddDynamic("lab/m2", "agent-a", discovery.Model{ID: "m2"}, "k1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.List(); !slices.Equal(got, []string{"lab/m1", "lab/m2"}) {
@@ -77,7 +78,7 @@ func TestDynamicCannotShadowStatic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-a", "m1", 0, "k1"); !errors.Is(err, ErrStaticModel) {
+	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1"); !errors.Is(err, ErrStaticModel) {
 		t.Fatalf("got %v, want ErrStaticModel", err)
 	}
 	if tg, _ := r.Select("lab/m1", nil); tg.Backend != "b" {

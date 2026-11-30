@@ -10,6 +10,7 @@ import (
 	"mellomting/internal/auth"
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
+	"mellomting/internal/discovery"
 	"mellomting/internal/routing"
 	"mellomting/internal/testsupport"
 )
@@ -72,7 +73,7 @@ func agentProxy(t *testing.T, routes []string, agents func(*config.Config) fakeA
 		t.Fatal(err)
 	}
 	for _, name := range routes {
-		if err := router.AddDynamic("lab/m", name, "m", 0, "AK"); err != nil {
+		if err := router.AddDynamic("lab/m", name, discovery.Model{ID: "m"}, "AK"); err != nil {
 			t.Fatal(err)
 		}
 	}
