@@ -254,11 +254,64 @@ rule extends to them).
   - Otherwise renew when one third of the certificate's lifetime remains.
   - Regardless of ARI, renew when less than 1/20 of the lifetime remains.
   - A ticker checks every 10 minutes; checks are cheap and local.
-- Failure: retries back off 1m, 2m, 5m, 10m, 30m, 1h, then every 6h,
-  forever. A rate-limit response (`rateLimited` problem) waits at least its
-  `Retry-After`. Every failure logs a warning with the ACME problem type
+- Failure logging: every failure logs a warning with the ACME problem type
   and the CA host, never a body beyond the problem's `type` and `detail`
   (length-capped, as the PLAN §43 backend diagnostic is).
+
+### Not flooding the CA
+
+Whatever goes wrong (DNS pointing elsewhere, port 80 blocked, a full disk,
+a restart loop, a misbehaving CA), Mellomting stays well inside Let's
+Encrypt's published limits: 5 failed validations per hostname per hour, 5
+duplicate certificates per week, 300 new orders per account per 3 hours.
+
+- **One order at a time.** A single goroutine owns issuance; there is never
+  a second order in flight, and both renewal and first issuance go through
+  it.
+- **Backoff that survives restarts.** The time of every attempt, the count
+  of consecutive failures, and the earliest next attempt are written to
+  `<issuer>/attempts.json` before the order is placed. On startup the
+  manager waits until that earliest time, so a crash or restart loop under
+  systemd cannot turn into an order per restart. A missing or unreadable
+  file means "attempted just now" for safety, never "never attempted".
+- **Slow schedule.** After a failure, wait 5m, 30m, 2h, then 6h between
+  attempts, forever. That is at most 2 failed validations in the first hour
+  and no more than 4 a day once the 6h cap is reached.
+- **Hard ceilings, independent of the schedule:** at most 3 orders in any
+  rolling hour and 10 in any rolling 24 hours, counted from
+  `attempts.json`. Reaching one logs an error and waits; nothing bypasses
+  it.
+- **The CA's word wins.** A `rateLimited` problem, an HTTP 429 or 503, or a
+  `Retry-After` on any response pushes the next attempt to at least that
+  time; an ARI `Retry-After` sets the next renewal-info check.
+- **No duplicate certificates.** An order is placed only when no usable
+  certificate exists or the renewal time has come. A certificate is written
+  to storage before it is swapped in; if the write fails, it is still
+  served from memory and the manager does not order again until the normal
+  renewal time, so a broken disk cannot cause an order per tick. Restarting
+  with a valid stored certificate places no order.
+- **Errors that retrying cannot fix stop retrying.** `unauthorized`,
+  `rejectedIdentifier`, `caa`, `badCSR`, `externalAccountRequired` and an
+  account the CA reports as deactivated are logged as errors and retried
+  only on the 6h cap, since they need the operator to change something.
+- **No manual "renew now".** No command or signal forces an order; a
+  restart is the only way to retry sooner, and it still honours
+  `attempts.json`.
+
+### Renewal that works
+
+- Renewal is decided on each 10-minute tick by comparing wall-clock time
+  with the stored renewal time, not by a long timer, so a suspended VM or
+  a clock correction is caught on the next tick.
+- An ARI window already in the past means "renew now", still subject to
+  the ceilings above.
+- A renewed certificate is checked before it replaces the old one: it
+  parses, its key matches, its names equal the configured list, and its
+  validity has started. A certificate failing these is discarded, counted
+  as a failure, and the old one keeps serving.
+- After a successful renewal the next renewal time is computed and logged
+  at info, and published on the admin socket, so an operator can see when
+  the next attempt is due.
 - An expired certificate keeps being served while renewal retries; the
   log escalates to error when less than 1/20 of the lifetime remains and
   on expiry.
@@ -275,6 +328,7 @@ rule extends to them).
     certificate.pem               # chain, 0600
     certificate.key               # PEM, 0600
     certificate.json              # domains, not-after, ARI state, 0600
+    attempts.json                 # recent attempts, failures, next try, 0600
 ```
 
 - Directories 0700. Files are written to a temporary name in the same
@@ -339,8 +393,22 @@ Seatbelt mirrors the same grants.
   method, prefix variants); redirect target (attacker Host never echoed);
   root responses and headers; robots body; renewal-time computation with
   and without ARI; backoff schedule; storage atomic writes and permissions.
-- Integration test against Pebble (Let's Encrypt's test CA), run in CI:
-  obtain, serve, renew with a short-lived cert, survive a CA outage.
+- Integration tests against Pebble (Let's Encrypt's test CA), run in CI:
+  - obtain, then serve: a TLS client verifies the chain against Pebble's
+    root;
+  - renewal: Pebble set to issue minutes-long certificates; at least two
+    consecutive renewals happen on schedule, each served without a
+    restart and without dropping open connections;
+  - ARI: Pebble's renewal-info window drives the renewal time;
+  - CA outage: with Pebble stopped, the old certificate keeps serving and
+    attempts follow the schedule; when Pebble returns, renewal succeeds;
+  - restart loop: restarting the daemon repeatedly while issuance fails
+    places no more orders than the schedule and ceilings allow;
+  - failing validation (port 80 unreachable): the order count stays within
+    the ceilings over a simulated day.
+- Unit tests with a fake clock for the schedule, the ceilings, Retry-After
+  handling, the no-retry error classes, and the persisted attempts file
+  (including the unreadable-file case).
 - Fuzz: challenge path/Host parsing, redirect target construction, the ARI
   response parser (PLAN §80 list gains these).
 - Landlock acceptance: after apply, a bind on any port fails; a write
