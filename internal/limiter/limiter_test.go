@@ -442,3 +442,19 @@ func TestRegistryPeek(t *testing.T) {
 		t.Fatalf("Peek = %+v, %v", ks, ok)
 	}
 }
+
+func TestSourceKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1":            "192.0.2.1",
+		"::ffff:192.0.2.1":     "192.0.2.1",
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"@":                    "@",
+		"":                     "",
+	} {
+		if got := SourceKey(in); got != want {
+			t.Errorf("SourceKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

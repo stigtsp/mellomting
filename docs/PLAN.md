@@ -1567,6 +1567,8 @@ Rate limiting should be layered:
 ```text
 source/IP admission
         |
+authentication
+        |
 global request limiter
         |
 API-key request limiter
@@ -1578,7 +1580,9 @@ API-key token budget
 model/backend admission
 ```
 
-Each layer addresses a different failure mode.
+Each layer addresses a different failure mode. The global limiter counts
+only authenticated requests: charging it for bad credentials would let one
+source spend every token and turn every valid key away.
 
 ---
 
@@ -1590,12 +1594,15 @@ Before full key processing, enforce:
 
 - connection limits;
 - header limits;
-- pre-auth requests/second by source;
+- pre-auth requests/second by source, the only rate an unauthenticated
+  request is charged;
 - bounded invalid-auth log rate.
 
 Do not log every invalid token during a flood.
 
 If behind a trusted reverse proxy, use the validated original client IP.
+A source is an IPv4 address or an IPv6 /64, which one host commonly holds
+whole and could otherwise rotate through.
 
 ---
 
@@ -1611,7 +1618,7 @@ limits:
 
 Use a token-bucket or equivalent algorithm.
 
-Also support global request admission:
+Also support global request admission, charged after authentication (§32):
 
 ```yaml
 limits:

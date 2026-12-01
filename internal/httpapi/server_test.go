@@ -1062,6 +1062,48 @@ func TestPreauthSourceFloodDoesNotDrainGlobal(t *testing.T) {
 	}
 }
 
+// With the default limits, where one source's pre-auth bucket is as large
+// as the global one, bad credentials from one host must not spend the
+// global bucket that valid keys need.
+func TestBadCredentialsDoNotSpendGlobalBucket(t *testing.T) {
+	t.Parallel()
+	e := buildEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion"}`))
+	}, func(cfg *config.Config) {
+		cfg.Limits.GlobalRequestsPerSecond, cfg.Limits.GlobalBurst = 100, 200
+		cfg.Limits.PreauthRequestsPerSecond, cfg.Limits.PreauthBurst = 100, 200
+		cfg.Limits.AuthFailureLogRate = 1
+	}, auth.KeyLimits{})
+	for range 200 {
+		if rec := e.doFrom(t, http.MethodPost, "/v1/chat/completions", "badbearer", `{"model":"model-a"}`, "10.0.0.1:1234"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("bad credentials: status %d, want 401", rec.Code)
+		}
+	}
+	if rec := e.doFrom(t, http.MethodPost, "/v1/chat/completions", "bearer", `{"model":"model-a","input":"hi"}`, "10.0.0.2:1234"); rec.Code != http.StatusOK {
+		t.Fatalf("valid key from another source: status %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// A host rotating through its IPv6 /64 is one pre-auth source.
+func TestPreauthSourceIsIPv6Prefix(t *testing.T) {
+	t.Parallel()
+	e := buildEnv(t, func(w http.ResponseWriter, r *http.Request) {}, func(cfg *config.Config) {
+		cfg.Limits.PreauthRequestsPerSecond, cfg.Limits.PreauthBurst = 1, 3
+		cfg.Limits.AuthFailureLogRate = 1
+	}, auth.KeyLimits{})
+	limited := 0
+	for i := range 10 {
+		remote := fmt.Sprintf("[2001:db8:1:2::%x]:1234", i+1)
+		if rec := e.doFrom(t, http.MethodPost, "/v1/chat/completions", "badbearer", `{"model":"model-a"}`, remote); rec.Code == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited != 7 {
+		t.Fatalf("%d of 10 requests from one /64 limited, want 7 past the burst of 3", limited)
+	}
+}
+
 func TestAuthFailureLogBounded(t *testing.T) {
 	t.Parallel()
 	// T-M4 (PLAN §33): during a bogus-token flood the invalid-auth warn

@@ -294,6 +294,10 @@ retry:
   max_attempts: 3
 ```
 
+The global limit counts authenticated requests only; unauthenticated ones
+are charged to their source (an IPv4 address or an IPv6 /64) under
+`preauth_requests_per_second` and `preauth_burst`.
+
 Retries are disabled by default. Only eligible failures are retried, and no
 request is retried after response bytes reach the client. Fallback to another
 replica happens when a backend refuses admission, so it waits out the queue

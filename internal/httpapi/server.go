@@ -308,21 +308,12 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		return
 	}
 
-	// Pre-auth per-source flood protection (PLAN §33): a per-source rate
-	// bucket is consumed before the shared authenticated bucket and
-	// before authentication, so a bogus-token flood from one host cannot
-	// 429 legit keys on the global bucket, and invalid-auth attempts
-	// never materialize per-key state.
-	if ok, ra := s.sourceLimit.Allow(remote, time.Now()); !ok {
+	// Pre-auth per-source flood protection (PLAN §33): the only rate an
+	// unauthenticated request is charged. Sources are counted by
+	// limiter.SourceKey, so a host rotating through its IPv6 /64 is one
+	// source, and invalid-auth attempts never materialize per-key state.
+	if ok, ra := s.sourceLimit.Allow(limiter.SourceKey(remote), time.Now()); !ok {
 		s.stats.Refuse(stats.SourceRate, "", "", "", "")
-		writeRateLimit(w, ra)
-		return
-	}
-
-	// Global request-rate limit (PLAN §32–§34), checked before paying
-	// the authentication cost beyond the inflight bound above.
-	if ok, ra := s.globalRPS.Allow(time.Now()); !ok {
-		s.stats.Refuse(stats.GlobalRate, "", "", "", "")
 		writeRateLimit(w, ra)
 		return
 	}
@@ -335,6 +326,17 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 	if err != nil {
 		s.stats.Refuse(stats.Auth, "", "", "", "")
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
+		return
+	}
+
+	// Global request-rate limit (PLAN §32–§34), charged only once a key
+	// has authenticated: were bad credentials charged here, one source
+	// could spend every token and 429 every valid key. A failed attempt
+	// costs its source's bucket and one HMAC, bounded by the inflight
+	// cap above.
+	if ok, ra := s.globalRPS.Allow(time.Now()); !ok {
+		s.stats.Refuse(stats.GlobalRate, "", "", "", "")
+		writeRateLimit(w, ra)
 		return
 	}
 

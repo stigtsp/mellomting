@@ -18,6 +18,7 @@ package limiter
 import (
 	"fmt"
 	"maps"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -319,6 +320,26 @@ func NewSourceRegistry(rate float64, burst, cap int) (*SourceRegistry, error) {
 		burst: burst,
 		srcs:  make(map[string]*SourceState, cap),
 	}, nil
+}
+
+// SourceKey is the key a per-source limit counts a client address under:
+// the IPv4 address, or the IPv6 /64, which one host commonly holds whole and
+// could otherwise rotate through. A string that is not an address (a Unix
+// socket peer) is its own key.
+func SourceKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // Allow consumes one pre-auth token for the source at time now. It
