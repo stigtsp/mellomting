@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -237,8 +238,8 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		// The weighted strategies were removed: servers are listed by name
 		// with no weight, so they only ever behaved as their unweighted
 		// twins. Naming the replacement beats "unsupported strategy".
-		if strings.HasPrefix(sm.Strategy, "weighted-") {
-			errs = append(errs, fmt.Sprintf("models.%s.strategy: %q is not available, since servers carry no weight; use %q", publicName, sm.Strategy, strings.TrimPrefix(sm.Strategy, "weighted-")))
+		if after, ok := strings.CutPrefix(sm.Strategy, "weighted-"); ok {
+			errs = append(errs, fmt.Sprintf("models.%s.strategy: %q is not available, since servers carry no weight; use %q", publicName, sm.Strategy, after))
 		}
 		upstream := sm.UpstreamModel
 		if upstream == "" {
@@ -294,7 +295,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	}
 
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
+		return nil, errors.New(strings.Join(errs, "; "))
 	}
 	return cfg, nil
 }

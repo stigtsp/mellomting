@@ -19,7 +19,7 @@ import (
 func TestRelayCountsAbortedStreams(t *testing.T) {
 	be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			if _, err := io.WriteString(w, "data: {\"choices\":[]}\n\n"); err != nil {
 				return
 			}
@@ -37,7 +37,7 @@ func TestRelayCountsAbortedStreams(t *testing.T) {
 	relay := httptest.NewServer(backendHandler(Options{Backend: u, Log: testsupport.DiscardLogger()}, st))
 	defer relay.Close()
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		ctx, cancel := context.WithCancel(context.Background())
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, relay.URL+"/v1/chat/completions", nil)
 		resp, err := http.DefaultClient.Do(req)

@@ -26,7 +26,7 @@ func screens(t *testing.T, m *Model, base UIState) []string {
 	t.Helper()
 	var out []string
 	draw := func(ui UIState) { out = append(out, Frame(m, ui, 140, 50).String(), Frame(m, ui, 80, 24).String()) }
-	for v := Overview; v < numViews; v++ {
+	for v := range numViews {
 		modes := []func(*UIState){func(*UIState) {}}
 		switch v {
 		case Usage:
@@ -73,8 +73,12 @@ func screens(t *testing.T, m *Model, base UIState) []string {
 	return out
 }
 
-func wordRe(s string) *regexp.Regexp {
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_.@-])` + regexp.QuoteMeta(s) + `($|[^A-Za-z0-9_.@-])`)
+func wordRe(names ...string) *regexp.Regexp {
+	words := make([]string, len(names))
+	for i, name := range names {
+		words[i] = regexp.QuoteMeta(name)
+	}
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_.@-])(` + strings.Join(words, "|") + `)($|[^A-Za-z0-9_.@-])`)
 }
 
 // With redaction on, no page, detail or mode shows an identifying name
@@ -95,21 +99,13 @@ func TestRedactionSweep(t *testing.T) {
 	m.St.Requests[0].Model = "lab/chat-large"
 	ui := NewUI(Options{Redact: true})
 	leaks := map[string]bool{}
-	for _, s := range screens(t, m, ui) {
-		for _, l := range strings.Split(s, "\n") {
-			for _, name := range append(sensitive, "k-retired", "k-gone", "gone", "agent-gone") {
-				if wordRe(name).MatchString(l) {
-					leaks[strings.TrimSpace(l)] = true
-				}
-			}
-		}
-	}
+	private := wordRe(append(sensitive, "k-retired", "k-gone", "gone", "agent-gone")...)
 	var plain strings.Builder
 	Plain(&plain, m.St, Options{Redact: true, Loc: time.UTC})
-	for _, l := range strings.Split(plain.String(), "\n") {
-		for _, name := range sensitive {
-			if wordRe(name).MatchString(l) {
-				leaks["plain: "+l] = true
+	for _, s := range append(screens(t, m, ui), plain.String()) {
+		for l := range strings.SplitSeq(s, "\n") {
+			if private.MatchString(l) {
+				leaks[strings.TrimSpace(l)] = true
 			}
 		}
 	}

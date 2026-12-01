@@ -71,10 +71,7 @@ func TestAllThreadsEnforced(t *testing.T) {
 		// go-landlock's all-thread prctl/restrict-self sequence is.
 		requireABIOrFail(t, landlock.ScopedIPCABI)
 		report := landlock.Check()
-		abi := report.KernelABI
-		if abi > landlock.MaxABI {
-			abi = landlock.MaxABI
-		}
+		abi := min(report.KernelABI, landlock.MaxABI)
 
 		dir := lltest.TempDir(t)
 		allowed := filepath.Join(dir, "allowed.jsonl")
@@ -454,10 +451,7 @@ func TestScopedAbstractSocket(t *testing.T) {
 	lltest.RunInSubprocess(t, func() {
 		requireABIOrFail(t, landlock.ScopedIPCABI)
 		report := landlock.Check()
-		abi := report.KernelABI
-		if abi > landlock.MaxABI {
-			abi = landlock.MaxABI
-		}
+		abi := min(report.KernelABI, landlock.MaxABI)
 
 		// Spawn the out-of-domain abstract-socket owner before the
 		// sandbox is applied, then read the socket name it printed.

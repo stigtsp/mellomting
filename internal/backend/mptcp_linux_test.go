@@ -48,7 +48,7 @@ func assertNotMPTCP(t *testing.T, conn interface {
 }
 
 // PLAN §83 MPTCP regression, behavioural form: a connection made through
-// the policyDial dialer must be plain TCP, never MPTCP. This replaces the
+// the DialContext dialer must be plain TCP, never MPTCP. This replaces the
 // former source grep with a socket-level assertion.
 func TestDialerConnectionIsPlainTCP(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -62,10 +62,10 @@ func TestDialerConnectionIsPlainTCP(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	dialer := policyDial(Policy{Mode: "loopback-only"}, time.Second, net.DefaultResolver)
+	dialer := DialContext(Policy{Mode: "loopback-only"}, time.Second, net.DefaultResolver)
 	conn, err := dialer(context.Background(), "tcp", ln.Addr().String())
 	if err != nil {
-		t.Fatalf("dial through policyDial: %v", err)
+		t.Fatalf("dial through DialContext: %v", err)
 	}
 	defer conn.Close()
 	tcp, ok := conn.(*net.TCPConn)

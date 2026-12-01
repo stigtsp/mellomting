@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"mellomting/internal/accounting"
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
 	"mellomting/internal/inflight"
@@ -66,7 +68,11 @@ func TestUntrustedTokensScaledToCharge(t *testing.T) {
 	})
 	st, later := steppedStore()
 	p.SetStats(st)
-	run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[]}`, labKey())
+	p.quota = accounting.NewQuota()
+	key := labKey()
+	const payload = `{"model":"lab/m","messages":[]}`
+	run(t, p, http.MethodPost, "/v1/chat/completions", payload, key)
+	fullCharge, _, _, _ := p.quota.Usage(key.ID, time.Now())
 	later()
 	b := st.Since(0, 1<<20).Global.Buckets[0]
 	if moved := b.BytesIn + b.BytesOut; b.TokensIn+b.TokensOut > moved || b.TokensIn+b.TokensOut == 0 {
@@ -74,6 +80,13 @@ func TestUntrustedTokensScaledToCharge(t *testing.T) {
 	}
 	if b.TokensIn <= b.TokensOut {
 		t.Fatalf("scaling lost the reported split: in=%d out=%d", b.TokensIn, b.TokensOut)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+	r.Header.Set("Content-Type", "application/json")
+	p.ChatCompletions(&Req{W: partialWriter{httptest.NewRecorder()}, R: r, Key: key})
+	total, _, _, _ := p.quota.Usage(key.ID, time.Now())
+	if fullCharge <= int64(len(payload)+3) || total != 2*fullCharge {
+		t.Fatalf("full delivery charged %d, partial delivery charged %d", fullCharge, total-fullCharge)
 	}
 }
 
@@ -273,6 +286,47 @@ func TestServerName(t *testing.T) {
 	for in, want := range map[string]string{"auto-gpu1-6a1d0c3e9b27": "gpu1", "b1": "b1", "agent-lab-6": "agent-lab-6"} {
 		if got := p.serverName(in); got != want {
 			t.Errorf("serverName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+type partialWriter struct{ *httptest.ResponseRecorder }
+
+func (w partialWriter) Write([]byte) (int, error) { return 3, io.ErrClosedPipe }
+
+func TestBufferedDeliveryRecordsPartialWrite(t *testing.T) {
+	p := newProxy(t, newFakeVLLM(t, okJSON))
+	p.inflight = inflight.New()
+	st, later := steppedStore()
+	p.SetStats(st)
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gen-1"}`))
+	r.Header.Set("Content-Type", "application/json")
+	p.ChatCompletions(&Req{W: partialWriter{httptest.NewRecorder()}, R: r, Key: testKey("gen-1")})
+	got := p.inflight.Recent()
+	if len(got) != 1 || got[0].BytesOut != 3 || got[0].ErrorClass != "client_write_error" {
+		t.Fatalf("recent = %+v", got)
+	}
+	later()
+	b := st.Since(0, 1<<20).Global.Buckets[0]
+	if b.OK != 1 || b.Broken != 1 || b.BytesOut != 3 {
+		t.Fatalf("partial delivery stats = %+v", b)
+	}
+}
+
+func TestResponseIDRoutesRecordOwningModel(t *testing.T) {
+	p := newProxy(t, newFakeVLLM(t, okJSON))
+	p.inflight = inflight.New()
+	key := testKey("gen-1")
+	p.affinity.Put(key.ID, "resp-1", "b1", "gen-1")
+	run(t, p, http.MethodGet, "/v1/responses/resp-1", "", key)
+	run(t, p, http.MethodPost, "/v1/responses/resp-1/cancel", "", key)
+	got := p.inflight.Recent()
+	if len(got) != 2 {
+		t.Fatalf("recent = %+v", got)
+	}
+	for _, req := range got {
+		if req.Model != "gen-1" || req.Status != 200 {
+			t.Errorf("finished = %+v", req)
 		}
 	}
 }

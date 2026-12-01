@@ -75,9 +75,16 @@ func TestWatcherPicksUpModelInfoChanges(t *testing.T) {
 	}
 	watch := func() (endEvent, bool) {
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
 		out := make(chan endEvent, 1)
-		go watchBackend(ctx, o, models, served, &stats{}, out)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchBackend(ctx, o, models, served, &stats{}, out)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
 		select {
 		case ev := <-out:
 			return ev, true
@@ -123,5 +130,28 @@ func TestModelListJSONParsesAtTheEdge(t *testing.T) {
 	got, err := readModelList(bytes.NewReader(b), 16)
 	if err != nil || !slices.Equal(got, ms) {
 		t.Fatalf("got %+v, %v from %s", got, err, b)
+	}
+}
+
+func TestAuthenticatedProbesStopAtRedirect(t *testing.T) {
+	server := testsupport.NewPipeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected" {
+			t.Error("probe followed backend redirect")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Error("probe missing backend credential")
+		}
+		http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
+	}))
+	o := withFake(t, server.Transport)
+	o.BackendKey = "test-key"
+	if _, err := probeBackend(t.Context(), o); err == nil {
+		t.Error("redirect accepted as model list")
+	}
+	status, _, _ := localRequest(o)(t.Context(), "GET", "/api/ps", nil, 256)
+	if status != http.StatusTemporaryRedirect {
+		t.Errorf("metadata status = %d", status)
 	}
 }

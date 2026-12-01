@@ -110,8 +110,10 @@ type History struct {
 
 	// The current file's read position, and its identity to notice
 	// rotation by rename.
-	offset int64
-	info   os.FileInfo
+	offset  int64
+	info    os.FileInfo
+	rotated os.FileInfo
+	marker  string
 }
 
 // Open reads the accounting log at path and its rotations, with days in
@@ -153,6 +155,7 @@ func (h *History) load(now time.Time) error {
 	for i := range h.days {
 		h.days[i] = make(map[string]map[int32]*Row)
 	}
+	h.agentModels = make(map[string]bool)
 	h.dayTotal = make(map[int32]*Row)
 	h.hourBound = now.Add(-Span)
 	h.from, h.to, h.truncated, h.offset, h.info = time.Time{}, time.Time{}, false, 0, nil
@@ -166,22 +169,30 @@ func (h *History) load(now time.Time) error {
 		return err
 	}
 	bound := h.dayBound(now)
+	h.rotated, err = firstRotation(h.path)
+	if err != nil {
+		return err
+	}
 	left := h.budget
 	// A live file larger than the budget is read from its tail, so what
 	// the cut loses is its oldest records.
 	var start int64
 	if size := h.info.Size(); size > int64(left) {
 		start = size - int64(left)
-		if start, err = skipToLine(f, start); err != nil {
+		if start, err = skipToLine(f, start, size); err != nil {
 			return err
 		}
 		h.truncated = true
 	}
-	n, _, _, err := h.scan(f, bound, -1, true)
+	n, _, _, err := h.scan(io.LimitReader(f, h.info.Size()-start), bound, -1, true)
 	if err != nil {
 		return err
 	}
 	h.offset = start + n
+	h.marker, err = cursorMarker(f, h.offset)
+	if err != nil {
+		return err
+	}
 	left -= int(n)
 	cut := h.truncated
 	for i := 1; i <= maxFiles && !cut && left > 0; i++ {
@@ -222,18 +233,23 @@ func (h *History) load(now time.Time) error {
 
 // skipToLine positions f at the first line that starts at or after off
 // and returns that offset.
-func skipToLine(f *os.File, off int64) (int64, error) {
+func skipToLine(f *os.File, off, end int64) (int64, error) {
 	if _, err := f.Seek(off-1, io.SeekStart); err != nil {
 		return 0, err
 	}
-	br := bufio.NewReader(f)
-	skipped, err := br.ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return 0, err
+	pos := off - 1
+	br := bufio.NewReader(io.LimitReader(f, end-pos))
+	for {
+		part, err := br.ReadSlice('\n')
+		pos += int64(len(part))
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		return f.Seek(pos, io.SeekStart)
 	}
-	pos := off - 1 + int64(len(skipped))
-	_, err = f.Seek(pos, io.SeekStart)
-	return pos, err
 }
 
 func openRotated(path string, i int) (*os.File, bool, error) {
@@ -338,84 +354,53 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		row.Unknown = 1
 	}
 	ids := [3]string{rec.KeyID, rec.Model, Server(rec.Backend)}
-	if strings.HasPrefix(rec.Backend, agentPrefix) && rec.Model != "" && len(h.agentModels) < maxIDs {
-		if h.agentModels == nil {
-			h.agentModels = map[string]bool{}
-		}
-		h.agentModels[rec.Model] = true
-	}
 	day := h.dayKey(rec.Time)
 	addAt(h.dayTotal, day, row)
-	for d, id := range ids {
-		if id == "" {
-			continue
-		}
-		m := h.days[d]
-		days, ok := m[id]
-		if !ok {
-			if len(m) >= maxIDs {
-				id = OtherID
-				days = m[id]
-			}
-			if days == nil {
-				days = make(map[int32]*Row)
-				m[id] = days
-			}
-		}
-		addAt(days, day, row)
-	}
 	if h.from.IsZero() || rec.Time.Before(h.from) {
 		h.from = rec.Time
 	}
 	if rec.Time.After(h.to) {
 		h.to = rec.Time
 	}
-	if rec.Time.Before(h.hourBound) {
-		return rec.Time, true
-	}
+	hourly := !rec.Time.Before(h.hourBound)
 	hour := rec.Time.Unix() / 3600
 	for d, id := range ids {
 		if id == "" {
 			continue
 		}
-		m := h.dims[d]
-		hours, ok := m[id]
-		if !ok {
-			if len(m) >= maxIDs {
-				id = OtherID
-				hours = m[id]
-			}
-			if hours == nil {
-				hours = make(map[int64]*Row)
-				m[id] = hours
-			}
+		dailyID := addGroup(h.days[d], id, OtherID, maxIDs, day, row)
+		visible := dailyID == id
+		if hourly {
+			ids[d] = addGroup(h.dims[d], id, OtherID, maxIDs, hour, row)
+			visible = visible || ids[d] == id
 		}
-		// The pairs below use the folded name, which keeps their
-		// first half within maxIDs.
-		ids[d] = id
-		addAt(hours, hour, row)
+		if Dim(d) == ByModel && visible && id != OtherID && strings.HasPrefix(rec.Backend, agentPrefix) {
+			h.agentModels[id] = true
+		}
+	}
+	if !hourly {
+		return rec.Time, true
 	}
 	for p, dims := range pairDims {
 		a, b := ids[dims[0]], ids[dims[1]]
-		if a == "" || b == "" {
-			continue
+		if a != "" && b != "" {
+			addGroup(h.pairs[p], [2]string{a, b}, [2]string{a, OtherID}, maxPairs, hour, row)
 		}
-		m := h.pairs[p]
-		k := [2]string{a, b}
-		hours, ok := m[k]
-		if !ok {
-			if len(m) >= maxPairs {
-				k[1] = OtherID
-				hours = m[k]
-			}
-			if hours == nil {
-				hours = make(map[int64]*Row)
-				m[k] = hours
-			}
-		}
-		addAt(hours, hour, row)
 	}
 	return rec.Time, true
+}
+
+// addGroup returns the retained key so breakdowns and redaction use the
+// same identity as the count. Existing groups stay separate past the limit.
+func addGroup[K comparable, T comparable](groups map[K]map[T]*Row, key, overflow K, limit int, period T, row Row) K {
+	if groups[key] == nil && len(groups) >= limit {
+		key = overflow
+	}
+	if groups[key] == nil {
+		groups[key] = make(map[T]*Row)
+	}
+	addAt(groups[key], period, row)
+	return key
 }
 
 // addAt adds row to the bucket of one hour or day.
@@ -455,34 +440,71 @@ func Server(backend string) string {
 	return backend
 }
 
+// copytruncate keeps the active inode. A new .1 identifies a rotation even
+// when the writer has already grown past the previous cursor.
+func firstRotation(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path + ".1")
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = os.Stat(path + ".1.gz")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+	}
+	return info, err
+}
+
+// An in-place rewrite without a numbered archive can keep both inode and
+// size. Remember up to one record immediately before the next read.
+func cursorMarker(f *os.File, offset int64) (string, error) {
+	n := min(offset, int64(maxLine))
+	b := make([]byte, n)
+	_, err := f.ReadAt(b, offset-n)
+	return string(b), err
+}
+
 // Refresh reads what was appended since the last read. When the file
 // was truncated (copytruncate) or replaced (rename rotation), it reads
 // everything again, so a rotated record is counted once.
 func (h *History) Refresh(now time.Time) error {
-	info, err := os.Stat(h.path)
-	if err != nil {
-		return err
-	}
-	if h.info == nil || !os.SameFile(info, h.info) || info.Size() < h.offset {
-		return h.load(now)
-	}
-	if info.Size() == h.offset {
-		h.prune(now)
-		return nil
-	}
 	f, err := os.Open(h.path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	rotated, err := firstRotation(h.path)
+	if err != nil {
+		return err
+	}
+	changed := (rotated != nil || h.rotated != nil) && !os.SameFile(rotated, h.rotated)
+	delta := info.Size() - h.offset
+	if changed || h.info == nil || !os.SameFile(info, h.info) || delta < 0 || delta > int64(h.budget) {
+		return h.load(now)
+	}
+	marker, err := cursorMarker(f, h.offset)
+	if err != nil {
+		return err
+	}
+	if marker != h.marker {
+		return h.load(now)
+	}
+	h.prune(now)
+	if delta == 0 {
+		return nil
+	}
 	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
 		return err
 	}
 	h.hourBound = now.Add(-Span)
-	n, _, _, err := h.scan(f, h.dayBound(now), -1, true)
+	n, _, _, err := h.scan(io.LimitReader(f, delta), h.dayBound(now), -1, true)
 	h.offset += n
 	h.info = info
-	h.prune(now)
+	if err == nil && n > 0 {
+		h.marker, err = cursorMarker(f, h.offset)
+	}
 	return err
 }
 
@@ -512,6 +534,11 @@ func (h *History) prune(now time.Time) {
 	}
 	for _, m := range h.pairs {
 		pruneHours(m, first)
+	}
+	for id := range h.agentModels {
+		if h.days[ByModel][id] == nil && h.dims[ByModel][id] == nil {
+			delete(h.agentModels, id)
+		}
 	}
 }
 

@@ -117,7 +117,7 @@ func TestRootText(t *testing.T) {
 
 func TestRootNotCountedAgainstKeys(t *testing.T) {
 	e := staticEnv(t, &config.Root{Text: "hi"})
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		doStatic(e, http.MethodGet, "/")
 		doStatic(e, http.MethodGet, "/robots.txt")
 	}

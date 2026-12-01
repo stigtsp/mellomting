@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -307,6 +307,31 @@ func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) 
 	return writeFileAtomic(dir, fileMeta, mb)
 }
 
+// Preserve the serving pair before a future-dated renewal replaces it on disk.
+func (s *Store) saveFallback(domain string, c *tls.Certificate) error {
+	key, err := encodeKey(c.PrivateKey)
+	if err != nil {
+		return err
+	}
+	bundle := key
+	for _, der := range c.Certificate {
+		bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+	return writeFileAtomic(s.domainDir(domain), "previous.pem", bundle)
+}
+
+func (s *Store) fallback(domain string, now time.Time) *tls.Certificate {
+	b, err := readPrivate(filepath.Join(s.domainDir(domain), "previous.pem"))
+	if err != nil {
+		return nil
+	}
+	c, err := loadPair(domain, b, b)
+	if err != nil || now.Before(c.Leaf.NotBefore) || !now.Before(c.Leaf.NotAfter) {
+		return nil
+	}
+	return c
+}
+
 // SaveMeta replaces certificate.json alone, for a renewal window that moved.
 func (s *Store) SaveMeta(domain string, meta CertMeta) error {
 	mb, err := json.Marshal(meta)
@@ -506,7 +531,7 @@ func (s *Store) PreviousIssuerCerts(domains []string, now time.Time) map[string]
 	if err != nil {
 		return out
 	}
-	slices.SortFunc(ents, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+
 	for _, e := range ents {
 		if !e.IsDir() || e.Name() == s.issuer {
 			continue
@@ -517,7 +542,7 @@ func (s *Store) PreviousIssuerCerts(domains []string, now time.Time) map[string]
 				continue
 			}
 			cert, _, _, err := loadCertFrom(dir, d)
-			if err != nil || !cert.Leaf.NotAfter.After(now) {
+			if err != nil || now.Before(cert.Leaf.NotBefore) || !cert.Leaf.NotAfter.After(now) {
 				continue
 			}
 			if cur := out[d]; cur == nil || cert.Leaf.NotAfter.After(cur.Leaf.NotAfter) {

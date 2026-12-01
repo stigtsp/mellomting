@@ -428,3 +428,105 @@ func TestDaily(t *testing.T) {
 		t.Fatalf("names %+v", names)
 	}
 }
+
+func TestRefreshAfterCopytruncateRegrows(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	a := line(now, "k", "m", "s", 1, 1, 2, "exact")
+	write(t, p, a)
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, p+".1", a)
+	write(t, p, a, a)
+	if err := h.Refresh(now); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(h.Totals(ByKey, time.Hour, now), "k").Requests; got != 3 {
+		t.Fatalf("count after rotation = %d, want 3", got)
+	}
+}
+
+func TestRefreshAfterLargeAppend(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	a := line(now, "k", "m", "s", 1, 1, 2, "exact")
+	write(t, p, a)
+	h, err := open(p, now, len(a)*2, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, p, strings.Repeat(a, 5))
+	if err := h.Refresh(now); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(h.Totals(ByKey, time.Hour, now), "k").Requests; got != 2 || !h.Truncated() {
+		t.Fatalf("count = %d, truncated = %v", got, h.Truncated())
+	}
+}
+
+func TestAgentModelRetention(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	var rows strings.Builder
+	for i := range maxIDs {
+		rows.WriteString(line(now, "k", fmt.Sprintf("old/model%d", i), "agent-old-1", 1, 1, 2, "exact"))
+	}
+	write(t, p, rows.String())
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.AddDate(0, 0, Days+1)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(f, line(later, "k", "new/model", "agent-new-1", 1, 1, 2, "exact"))
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Refresh(later); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.AgentModels(); len(got) != 1 || got[0] != "new/model" {
+		t.Fatalf("retained models = %v", got)
+	}
+}
+
+func TestRefreshAfterCompressedRotation(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	a := line(now, "k", "m", "s", 1, 1, 2, "exact")
+	write(t, p, a)
+	h, err := Open(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGz(t, p+".1.gz", a)
+	write(t, p, a, a)
+	if err := h.Refresh(now); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(h.Totals(ByKey, time.Hour, now), "k").Requests; got != 3 {
+		t.Fatalf("count after compressed rotation = %d, want 3", got)
+	}
+}
+
+func TestRefreshAfterUnarchivedRewrite(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "usage.jsonl")
+			write(t, p, line(now, "a", "m", "s", 1, 1, 2, "exact"))
+			h, err := Open(p, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, p, strings.Repeat(line(now, "b", "m", "s", 1, 1, 2, "exact"), count))
+			if err := h.Refresh(now); err != nil {
+				t.Fatal(err)
+			}
+			if rows := h.Totals(ByKey, time.Hour, now); len(rows) != 1 || rows[0].ID != "b" || rows[0].Requests != int64(count) {
+				t.Fatalf("after rewrite: %+v", rows)
+			}
+		})
+	}
+}

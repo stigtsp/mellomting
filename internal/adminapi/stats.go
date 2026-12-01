@@ -1,6 +1,8 @@
 package adminapi
 
 import (
+	"encoding/json"
+
 	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/inflight"
@@ -11,6 +13,7 @@ import (
 // MaxStatsBytes bounds the history in a /stats reply and MaxLogBytes its
 // log records; top reads at most 4.5 MiB, which leaves room for the rest.
 const (
+	MaxStatsReply = 9 << 19
 	MaxStatsBytes = 3 << 20
 	MaxLogBytes   = 256 << 10
 )
@@ -37,8 +40,9 @@ type Stats struct {
 	// LogsFirst is the oldest record the daemon still holds, so a reader
 	// further behind knows it missed some. Both are empty from a daemon
 	// without the log ring.
-	Logs      []logging.Entry `json:"logs,omitempty"`
-	LogsFirst uint64          `json:"logs_first,omitempty"`
+	Logs        []logging.Entry `json:"logs,omitempty"`
+	OmittedRows []string        `json:"omitted_rows,omitempty"`
+	LogsFirst   uint64          `json:"logs_first,omitempty"`
 }
 
 // GlobalInfo is the daemon-wide limits and their live use.
@@ -102,4 +106,44 @@ type HealthInfo struct {
 type StatsSource interface {
 	// logsAfter < 0 asks for no log records.
 	Stats(since, logsAfter int64) Stats
+}
+
+// marshalStats keeps ordered prefixes of the live collections. The history
+// and log ring already budget their own output.
+func marshalStats(st Stats) ([]byte, error) {
+	base := st
+	base.Stats.Series, base.Recent, base.Logs = nil, nil, nil
+	base.Keys, base.Servers, base.Agents, base.Requests = nil, nil, nil, nil
+	envelope, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	// Reserve space for omitted_rows and array delimiters.
+	left := MaxStatsReply - len(envelope) - 256
+	st.Stats.Series = fitRows(st.Stats.Series, "series", &left, &st.OmittedRows)
+	st.Recent = fitRows(st.Recent, "recent", &left, &st.OmittedRows)
+	st.Logs = fitRows(st.Logs, "logs", &left, &st.OmittedRows)
+	st.Requests = fitRows(st.Requests, "requests", &left, &st.OmittedRows)
+	st.Keys = fitRows(st.Keys, "keys", &left, &st.OmittedRows)
+	st.Servers = fitRows(st.Servers, "servers", &left, &st.OmittedRows)
+	st.Agents = fitRows(st.Agents, "agents", &left, &st.OmittedRows)
+	if len(st.OmittedRows) > 0 {
+		st.Stats.Truncated = true
+	}
+	return json.Marshal(st)
+}
+
+func fitRows[T any](rows []T, name string, left *int, omitted *[]string) []T {
+	for i := range rows {
+		b, err := json.Marshal(rows[i])
+		if err != nil {
+			return rows // marshalStats propagates the encoding error.
+		}
+		if len(b)+1 > *left {
+			*omitted = append(*omitted, name)
+			return rows[:i]
+		}
+		*left -= len(b) + 1
+	}
+	return rows
 }

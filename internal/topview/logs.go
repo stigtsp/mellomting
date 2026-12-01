@@ -2,6 +2,7 @@ package topview
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func (l *logState) apply(st adminapi.Stats) {
 		l.seq = int64(e.Seq)
 	}
 	if n := len(l.entries) - logCap; n > 0 {
-		l.entries = append(l.entries[:0], l.entries[n:]...)
+		l.entries = slices.Delete(l.entries, 0, n)
 	}
 }
 
@@ -48,8 +49,7 @@ func (l *logState) apply(st adminapi.Stats) {
 // auth rejections aside, with the latest message of each.
 func (m *Model) logProblems(d time.Duration) (errs, warns int, lastErr, lastWarn string) {
 	from := m.now().Add(-d).UnixMilli()
-	for i := len(m.logs.entries) - 1; i >= 0; i-- {
-		e := &m.logs.entries[i]
+	for _, e := range slices.Backward(m.logs.entries) {
 		if e.TimeMillis < from {
 			break
 		}
@@ -298,8 +298,8 @@ func (m *Model) logEntry(id string) *logging.Entry {
 	if err != nil {
 		return nil
 	}
-	for i := len(m.logs.entries) - 1; i >= 0; i-- {
-		if m.logs.entries[i].Seq == seq {
+	for i, e := range slices.Backward(m.logs.entries) {
+		if e.Seq == seq {
 			return &m.logs.entries[i]
 		}
 	}

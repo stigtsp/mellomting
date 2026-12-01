@@ -2907,13 +2907,14 @@ disable ACME). Validation fails closed:
   `/var/lib/mellomting`, which the unit's `ProtectSystem=strict` leaves
   read-only, and fails on a Linux cgo build (§57 step 4a).
 - `storage_dir` must not be, or be above, the directory of the users
-  file, pepper, EAB MAC key, CA roots, accounting log, configuration file
-  or executable: the sandbox grants it write and remove. Validation
+  file, pepper, backend API keys, EAB MAC key, CA roots, accounting log,
+  configuration file or executable: the sandbox grants it write and remove. Validation
   compares paths; serve, once the directory exists and before the sandbox,
   and `config check` where it exists, compare each protected file's
   resolved directory and its ancestors with the resolved `storage_dir` by
-  `os.SameFile`, and refuse any symlink under `storage_dir`; the confined
-  daemon can create neither a symlink nor a directory there, so no lookup
+  `os.SameFile`. They reject every symlink under `storage_dir` and any
+  hard link there to a protected file. The confined daemon can create
+  neither a symlink nor a directory there, so no lookup
   can later be redirected through it. `config check` run by a user who
   cannot read `storage_dir` (a group member on a system install) warns
   instead: serve repeats the check as the daemon user and still refuses.
@@ -3025,7 +3026,8 @@ Encrypt's limits:
   CA's `Retry-After` are capped at seven days.
 - **Schedule.** After a failure: 10 minutes, 1 hour, 6 hours, then daily.
 - **Ceilings.** Per domain at most 3 orders in any rolling hour and 10 in
-  any rolling day; across all domains at most 10 an hour. Reaching one logs
+  any rolling day; across all domains at most 10 an hour, including orders
+  for hosts since removed from the configuration. Reaching one logs
   an error and waits. The ceilings count recorded orders, so each recorded
   order lets exactly one newOrder request reach the CA: acmez's own resend
   after a lost response or a 5xx is stopped locally, and only a 4xx, which
@@ -3076,6 +3078,7 @@ address must work. `security.backend_network` governs backends only.
       certificate.pem    chain
       certificate.key    PEM
       certificate.json   not-after, ARI window, chosen renewal time
+      previous.pem       serving chain and key saved before a future-dated renewal
       order.json         in-flight order URL and its new key, while one exists
       attempts.json
 ```

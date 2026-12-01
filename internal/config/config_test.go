@@ -2012,7 +2012,7 @@ func TestParseWildcardListener(t *testing.T) {
 
 // A trailing colon splits into a host and an empty port, so
 // net.SplitHostPort alone accepts it. config check must reject what
-// backend.parseBaseURL rejects, or an operator gets "valid" from the
+// backend.ParseBaseURL rejects, or an operator gets "valid" from the
 // pre-flight and a refusal from serve.
 func TestBaseURLEmptyPortRejected(t *testing.T) {
 	t.Parallel()

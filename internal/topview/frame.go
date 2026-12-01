@@ -143,7 +143,7 @@ func (f *frame) header() int {
 
 	// Tabs, right-aligned; a narrow terminal shows only the current one.
 	var tabs []string
-	for v := Overview; v < numViews; v++ {
+	for v := range numViews {
 		tabs = append(tabs, fmt.Sprintf(" %d %s ", v+1, v))
 	}
 	full := 0
@@ -290,7 +290,7 @@ func (f *frame) hints() {
 			break
 		}
 		i := len(items) - keep - 1
-		items = append(items[:i], items[i+1:]...)
+		items = slices.Delete(items, i, i+1)
 	}
 	s := strings.Join(items, "  ")
 	f.s.Set(1, f.h-1, '┤', borderSt)
@@ -553,7 +553,7 @@ func (f *frame) tableTitle(n int) string {
 // layout fits columns into w cells: it drops columns in their drop
 // order until the rest fit, and gives the flexible column what is left.
 func layout(cols []col, w int) ([]col, []int) {
-	keep := append([]col(nil), cols...)
+	keep := slices.Clone(cols)
 	width := func(cs []col) int {
 		n := 2 // selection marker
 		for _, c := range cs {
@@ -571,7 +571,7 @@ func layout(cols []col, w int) ([]col, []int) {
 		if worst < 0 {
 			break
 		}
-		keep = append(keep[:worst], keep[worst+1:]...)
+		keep = slices.Delete(keep, worst, worst+1)
 	}
 	ws := make([]int, len(keep))
 	extra := w - width(keep)

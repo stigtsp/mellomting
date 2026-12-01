@@ -93,8 +93,8 @@ export function withPlugin(config, list, source) {
 }
 
 // opencodeEdges is the edge list in opencode's config, if any.
-export function opencodeEdges(config) {
-  const entry = (Array.isArray(config.plugins) ? config.plugins : []).find((p) => ours(p))
+export function opencodeEdges(config, source) {
+  const entry = (Array.isArray(config.plugins) ? config.plugins : []).find((p) => ours(p, source))
   return edgeList(typeof entry === "object" ? entry.options : undefined)
 }
 
@@ -172,12 +172,12 @@ export function makiFiles(list) {
 }
 
 function readJSON(file) {
-  if (!existsSync(file)) return { value: {}, exists: false }
+  if (!existsSync(file)) return {}
   const text = readFileSync(file, "utf8")
   try {
-    return { value: JSON.parse(text), exists: true }
+    return JSON.parse(text)
   } catch {
-    return { value: undefined, exists: true }
+    return undefined
   }
 }
 
@@ -193,12 +193,12 @@ const json = (value) => JSON.stringify(value, null, 2) + "\n"
 // to do next. read returns undefined for a file that is not plain JSON.
 const agents = {
   opencode: {
-    read(p) {
-      const { value } = readJSON(p.opencode)
-      return value === undefined ? undefined : opencodeEdges(value)
+    read(p, source) {
+      const value = readJSON(p.opencode)
+      return value === undefined ? undefined : opencodeEdges(value, source)
     },
     write(p, list, source) {
-      const { value } = readJSON(p.opencode)
+      const value = readJSON(p.opencode)
       writeKeepingCopy(p.opencode, json(withPlugin(value, list, source)))
       return [p.opencode]
     },
@@ -207,7 +207,7 @@ const agents = {
   },
   maki: {
     read(p) {
-      const { value } = readJSON(path.join(p.maki, "edges.json"))
+      const value = readJSON(path.join(p.maki, "edges.json"))
       return value === undefined ? undefined : edgeList(value)
     },
     write(p, list) {
@@ -254,7 +254,7 @@ export function main(argv, env = process.env, log = console.log) {
   const { edge, explicit } = parsed
   const baseURL = edge.baseURL
   const p = paths(env)
-  const known = agent.read(p)
+  const known = agent.read(p, source)
   if (known === undefined) {
     log(`the ${agentName} settings file is not plain JSON (comments?); add this yourself:\n`)
     log(JSON.stringify(agent.manual([edge], source), null, 2))

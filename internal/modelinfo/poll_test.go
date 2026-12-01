@@ -1,7 +1,7 @@
 package modelinfo
 
 import (
-	"context"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -24,15 +24,11 @@ func TestPoll(t *testing.T) {
 	snapshot := func() map[string]discovery.Model {
 		mu.Lock()
 		defer mu.Unlock()
-		out := map[string]discovery.Model{}
-		for k, v := range got {
-			out[k] = v
-		}
-		return out
+		return maps.Clone(got)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := t.Context()
 	done := make(chan struct{})
-	defer func() { cancel(); <-done }()
+	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
 		Poll(ctx, []Server{{Name: "s", Do: f.do, Backends: map[string][]string{"qwen3.8-flash-next": {"b1", "b2"}}}}, 10*time.Millisecond, set, testsupport.DiscardLogger())

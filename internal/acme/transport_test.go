@@ -53,11 +53,9 @@ func TestTransportRateLimit(t *testing.T) {
 	p, f := newFakePinned(t, "https://ca.example/dir", 5, 5)
 	start := time.Now()
 	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 5; i++ {
+	for range 4 {
+		wg.Go(func() {
+			for range 5 {
 				resp, err := get(t, p, context.Background(), "https://ca.example/x")
 				if err != nil {
 					t.Error(err)
@@ -65,7 +63,7 @@ func TestTransportRateLimit(t *testing.T) {
 				}
 				resp.Body.Close()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if el := time.Since(start); el < 2900*time.Millisecond {

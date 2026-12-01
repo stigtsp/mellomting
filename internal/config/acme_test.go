@@ -333,3 +333,23 @@ func TestACMEUnknownKeyRefused(t *testing.T) {
 		t.Fatalf("unknown key not refused: %v", err)
 	}
 }
+
+func TestACMEStorageProtectsBackendKey(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "backend.key")
+	if err := os.WriteFile(key, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{Backends: map[string]Backend{"local": {APIKeyFile: key}}}
+	c.Server.TLS.ACME = &ACME{StorageDir: dir}
+	if len(ACMEStorageConflicts(c)) == 0 {
+		t.Fatal("accepted credential in writable storage")
+	}
+	c.Server.TLS.ACME.StorageDir = t.TempDir()
+	if err := os.Link(key, filepath.Join(c.Server.TLS.ACME.StorageDir, "backup")); err != nil {
+		t.Fatal(err)
+	}
+	if len(ACMEStorageOverlaps(c)) == 0 {
+		t.Fatal("accepted hard link to credential")
+	}
+}

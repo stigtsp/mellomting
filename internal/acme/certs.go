@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
@@ -56,9 +57,7 @@ func (m *Manager) setCert(domain string, e certEntry) {
 	defer m.swapMu.Unlock()
 	old := *m.certs.Load()
 	t := make(certTable, len(old)+1)
-	for k, v := range old {
-		t[k] = v
-	}
+	maps.Copy(t, old)
 	t[domain] = e
 	m.certs.Store(&t)
 }

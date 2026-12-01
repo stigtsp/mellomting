@@ -65,25 +65,26 @@ func (t trustedPeers) clientIP(r *http.Request) string {
 		}
 	}
 	hops := 0
-	values := r.Header.Values("X-Forwarded-For")
-	for i := len(values) - 1; i >= 0; i-- {
-		rest := values[i]
+	for _, rest := range slices.Backward(r.Header.Values("X-Forwarded-For")) {
 		for {
-			cut := strings.LastIndexByte(rest, ',')
+			before, hop, more := strings.CutLast(rest, ",")
+			if !more {
+				hop = rest
+			}
 			if hops++; hops > maxForwardedHops {
 				return peer
 			}
-			addr, ok := forwardedAddr(rest[cut+1:])
+			addr, ok := forwardedAddr(hop)
 			if !ok {
 				return peer
 			}
 			if !t.trusts(addr) {
 				return addr.String()
 			}
-			if cut < 0 {
+			if !more {
 				break
 			}
-			rest = rest[:cut]
+			rest = before
 		}
 	}
 	return peer

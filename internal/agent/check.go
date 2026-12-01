@@ -18,7 +18,7 @@ import (
 func CheckEdge(ctx context.Context, o Options) error {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	u := *o.Edge
+	u := o.Edge.Clone()
 	u.Path = path.Join("/", o.Edge.Path, AttachPath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

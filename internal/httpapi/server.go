@@ -418,16 +418,14 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 	// /v1/responses/{id}/cancel. The /cancel suffix is POST-only, so a
 	// GET on it falls through to the 405 below rather than retrieving
 	// (T-Q10).
-	if strings.HasPrefix(r.URL.Path, "/v1/responses/") {
-		if id, cancel, ok := s.responsesID(r); ok {
-			switch {
-			case r.Method == http.MethodGet && !cancel:
-				s.proxy.ResponsesRetrieve(q, id)
-				return
-			case r.Method == http.MethodPost && cancel:
-				s.proxy.ResponsesCancel(q, id)
-				return
-			}
+	if id, cancel, ok := responsesID(r.URL.Path); ok {
+		switch {
+		case r.Method == http.MethodGet && !cancel:
+			s.proxy.ResponsesRetrieve(q, id)
+			return
+		case r.Method == http.MethodPost && cancel:
+			s.proxy.ResponsesCancel(q, id)
+			return
 		}
 	}
 
@@ -455,18 +453,8 @@ func (s *Server) allowFor(path string) string {
 		return "POST"
 	case path == "/healthz", path == "/readyz":
 		return "GET"
-	case strings.HasPrefix(path, "/v1/responses/"):
-		rest := strings.TrimPrefix(path, "/v1/responses/")
-		cancel := strings.HasSuffix(rest, "/cancel")
-		if cancel {
-			rest = strings.TrimSuffix(rest, "/cancel")
-		}
-		// Only a single safe segment is a known path; anything with a
-		// dot segment or extra separators is not allow-listed and 404s
-		// (T-M2, PLAN §11.3).
-		if !isSafeSegment(rest) {
-			return ""
-		}
+	}
+	if _, cancel, ok := responsesID(path); ok {
 		if cancel {
 			return "POST"
 		}
@@ -559,16 +547,16 @@ func classifyAuthError(err error) string {
 // responsesID extracts a safe {id} from a /v1/responses/... path and
 // whether the path targeted the POST-only /cancel suffix (T-Q10): the
 // suffix must govern routing so a GET on it 405s instead of retrieving.
-func (s *Server) responsesID(r *http.Request) (id string, cancel, ok bool) {
-	rest := strings.TrimPrefix(r.URL.Path, "/v1/responses/")
-	if before, ok0 := strings.CutSuffix(rest, "/cancel"); ok0 {
-		rest = before
-		cancel = true
-	}
-	if !isSafeSegment(rest) {
+func responsesID(path string) (id string, cancel, ok bool) {
+	rest, found := strings.CutPrefix(path, "/v1/responses/")
+	if !found {
 		return "", false, false
 	}
-	return rest, cancel, true
+	id, cancel = strings.CutSuffix(rest, "/cancel")
+	if !isSafeSegment(id) {
+		return "", false, false
+	}
+	return id, cancel, true
 }
 
 // isSafeSegment restricts one path segment to the same alphabet the
@@ -596,11 +584,7 @@ func isSafeSegment(seg string) bool {
 // chance of them influencing security decisions.
 func newRequestID() string {
 	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// Fall back to a fixed-but-distinct value; never fail the
-		// request because a log field cannot be named.
-		return "req_0000000000000000"
-	}
+	rand.Read(b[:])
 	return "req_" + hex.EncodeToString(b[:])
 }
 

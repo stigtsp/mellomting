@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1556,30 +1555,27 @@ func TestCompletionsAndEmbeddingsRoutes(t *testing.T) {
 // suffix, and the unsafe forms: dot segments, separators, oversized ids).
 func TestResponsesIDAndSafeSegment(t *testing.T) {
 	t.Parallel()
-	s := &Server{}
-	newReq := func(path string) *http.Request {
-		return &http.Request{URL: &url.URL{Path: path}}
-	}
 
 	// responsesID: a plain safe id is a retrieve; the /cancel suffix flags
 	// a cancel; an unsafe segment yields ok=false.
-	rec, cancel, ok := s.responsesID(newReq("/v1/responses/resp_AbC123_x"))
+	rec, cancel, ok := responsesID("/v1/responses/resp_AbC123_x")
 	if !ok || cancel || rec != "resp_AbC123_x" {
 		t.Fatalf("plain id: rec=%q cancel=%v ok=%v", rec, cancel, ok)
 	}
-	rec, cancel, ok = s.responsesID(newReq("/v1/responses/resp_123/cancel"))
+	rec, cancel, ok = responsesID("/v1/responses/resp_123/cancel")
 	if !ok || !cancel || rec != "resp_123" {
 		t.Fatalf("cancel: rec=%q cancel=%v ok=%v", rec, cancel, ok)
 	}
 	for _, bad := range []string{
 		"/v1/responses/",
+		"resp",
 		"/v1/responses/resp.x",
 		"/v1/responses/a/../b",
 		"/v1/responses/%2e%2e/cancel",
 		"/v1/responses/" + strings.Repeat("a", 257),
 		"/v1/responses/resp id",
 	} {
-		if _, _, ok := s.responsesID(newReq(bad)); ok {
+		if _, _, ok := responsesID(bad); ok {
 			t.Fatalf("responsesID accepted unsafe path %q", bad)
 		}
 	}

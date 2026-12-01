@@ -56,7 +56,7 @@ func lines(s *term.Screen) []string { return strings.Split(strings.TrimRight(s.S
 func TestGoldenFrames(t *testing.T) {
 	m, _ := simModel(t)
 	for _, size := range [][2]int{{120, 40}, {80, 24}} {
-		for v := Overview; v < numViews; v++ {
+		for v := range numViews {
 			ui := NewUI(Options{})
 			ui.View = v
 			if v == Keys {
@@ -301,7 +301,7 @@ func TestResizeRelayout(t *testing.T) {
 	m, _ := simModel(t)
 	for _, size := range [][2]int{{80, 24}, {120, 40}, {97, 31}, {200, 60}} {
 		w, h := size[0], size[1]
-		for v := Overview; v < numViews; v++ {
+		for v := range numViews {
 			for _, detail := range []bool{false, true} {
 				ui := NewUI(Options{})
 				ui.View, ui.Detail = v, detail
@@ -555,7 +555,7 @@ func TestAtLimitShareOfWindow(t *testing.T) {
 	m := NewModel(time.UTC)
 	m.seq = 1000
 	h := &hist{}
-	for i := int64(0); i < 30; i++ {
+	for i := range int64(30) {
 		b := &h.ring[(m.seq-i)%int64(window)]
 		*b = stats.BucketExport{Seq: m.seq - i, Gauged: true, AtLimit: i < 15}
 	}

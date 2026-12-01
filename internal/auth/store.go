@@ -359,8 +359,7 @@ func NewStore(uf *UsersFile, pepper []byte) (*Store, error) {
 		pepper: pepper,
 		now:    time.Now,
 	}
-	for i := range uf.Keys {
-		k := uf.Keys[i] // copy: normalization must not rewrite the on-disk file
+	for _, k := range uf.Keys {
 		if k.Limits.ConcurrentRequests == 0 {
 			// Defaulted here (PLAN §35, T-X8): the store is the boundary
 			// between the file and enforcement, so every caller sees it.
@@ -371,9 +370,7 @@ func NewStore(uf *UsersFile, pepper []byte) (*Store, error) {
 	// A per-process random dummy hash equalises timing for unknown key
 	// IDs (PLAN §27 step: "perform a dummy HMAC operation").
 	s.dummyHash = make([]byte, 32)
-	if _, err := rand.Read(s.dummyHash); err != nil {
-		return nil, err
-	}
+	rand.Read(s.dummyHash)
 	return s, nil
 }
 

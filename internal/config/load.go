@@ -50,8 +50,7 @@ func dirOf(path string) string {
 // does. os returns "open /etc/x.yaml: no such file or directory", and
 // prefixing that again reads as two different files.
 func withPath(path string, err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
 		return err
 	}
 	return fmt.Errorf("%s: %w", path, err)

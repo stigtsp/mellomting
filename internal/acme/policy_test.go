@@ -105,7 +105,7 @@ func TestCeilings(t *testing.T) {
 	})
 	t.Run("per domain day", func(t *testing.T) {
 		var d Attempts
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			d.Orders = append(d.Orders, t0.Add(-time.Duration(2+i*2)*time.Hour))
 		}
 		// oldest is 20h old: frees at 24h.
@@ -116,7 +116,7 @@ func TestCeilings(t *testing.T) {
 	})
 	t.Run("across domains", func(t *testing.T) {
 		var all []Attempts
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			all = append(all, Attempts{Orders: ago(time.Duration(5+i) * m)})
 		}
 		mine := Attempts{}

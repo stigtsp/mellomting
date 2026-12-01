@@ -982,8 +982,8 @@ func TestBaseURLValidation(t *testing.T) {
 		"http://",                   // no host
 	}
 	for _, raw := range cases {
-		if _, err := parseBaseURL(raw); err == nil {
-			t.Fatalf("parseBaseURL(%q) succeeded", raw)
+		if _, err := ParseBaseURL(raw); err == nil {
+			t.Fatalf("ParseBaseURL(%q) succeeded", raw)
 		}
 	}
 }
@@ -1029,7 +1029,7 @@ func TestMPTCPDisabledOnDialer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	dialer := policyDial(Policy{Mode: "loopback-only"}, time.Second, net.DefaultResolver)
+	dialer := DialContext(Policy{Mode: "loopback-only"}, time.Second, net.DefaultResolver)
 	go func() {
 		conn, err := ln.Accept()
 		if err == nil {
@@ -1038,7 +1038,7 @@ func TestMPTCPDisabledOnDialer(t *testing.T) {
 	}()
 	conn, err := dialer(context.Background(), "tcp", ln.Addr().String())
 	if err != nil {
-		t.Fatalf("dial through policyDialer: %v", err)
+		t.Fatalf("dial through DialContexter: %v", err)
 	}
 	defer conn.Close()
 }

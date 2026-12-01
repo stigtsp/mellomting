@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"mellomting/internal/discovery"
@@ -110,15 +111,8 @@ func capsText(c discovery.Capabilities) string {
 	if !c.Known {
 		return "unknown"
 	}
-	out := ""
-	for _, s := range append(c.Parameters(), c.InputModalities()...) {
-		if out != "" {
-			out += " "
-		}
-		out += s
-	}
 	if c.Embedding {
-		out = "embeddings"
+		return "embeddings"
 	}
-	return out
+	return strings.Join(append(c.Parameters(), c.InputModalities()...), " ")
 }

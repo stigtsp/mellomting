@@ -793,6 +793,9 @@ func commitInitArtifacts(args initArguments, artifacts initArtifacts, ops commit
 // names the others) only after the rest are durable.
 func commitFiles(files []commitFile, ops commitOps) error {
 	if ops == nil {
+		if !initCommitSupported {
+			return errors.New("open destination directory: local init commit needs Linux or macOS")
+		}
 		ops = defaultCommitOps()
 	}
 	dir := filepath.Dir(files[0].path)

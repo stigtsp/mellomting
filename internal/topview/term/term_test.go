@@ -71,7 +71,7 @@ func TestSanitizeAndWidth(t *testing.T) {
 		t.Errorf("cut: %q", got)
 	}
 	for _, s := range []string{"漢字漢字", "abcdef", "a漢b", ""} {
-		for c := 0; c < 8; c++ {
+		for c := range 8 {
 			if got := Pad(s, c); Width(got) != c {
 				t.Errorf("Pad(%q, %d) = %q width %d", s, c, got, Width(got))
 			}

@@ -129,3 +129,9 @@ test("makiSlug gives names maki's slugify keeps, and keeps them apart", () => {
   assert.equal(new Set(ids.map(makiSlug)).size, ids.length)
   assert.equal(makiSlug("a-b"), makiSlug("a-b"))
 })
+
+test("reinstalling from the same fork keeps earlier edges", (t) => {
+  const { p, install, read } = sandbox(t)
+  for (const host of ["one", "two"]) install("--agent", "opencode", "https://" + host, "--source", "github:example/fork")
+  assert.deepEqual(read(p.opencode).plugins[0].options.edges.map(e => e.baseURL), ["https://one", "https://two"])
+})

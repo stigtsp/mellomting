@@ -32,9 +32,6 @@ import (
 // screen.
 const maxTopUserAgent = 28
 
-// maxStatsReply bounds a /stats reply; the daemon caps it lower.
-const maxStatsReply = 9 << 19 // 4.5 MiB; see adminapi.MaxStatsBytes
-
 // topCmd runs `mellomting top`: the interactive viewer of the daemon's
 // admin socket (PLAN §43.2), plain text on a pipe or with --once.
 //
@@ -248,7 +245,7 @@ func (a *adminSource) Stats(ctx context.Context, since, logsAfter int64) (admina
 	if resp.StatusCode != http.StatusOK {
 		return st, fmt.Errorf("admin socket returned %s", resp.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxStatsReply)).Decode(&st); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, adminapi.MaxStatsReply)).Decode(&st); err != nil {
 		return st, fmt.Errorf("invalid admin response: %w", err)
 	}
 	return st, nil
@@ -295,8 +292,8 @@ func simUsage(s *sim.Sim) (string, func(), error) {
 // there, or nothing accepting, means no daemon with this configuration
 // is running.
 func adminReachError(err error) error {
-	var op *net.OpError
-	if !errors.As(err, &op) || op.Op != "dial" {
+	op, ok := errors.AsType[*net.OpError](err)
+	if !ok || op == nil || op.Op != "dial" {
 		return fmt.Errorf("cannot reach the admin socket: %w", err)
 	}
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {

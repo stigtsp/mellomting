@@ -449,7 +449,7 @@ func serverRows(m *Model) []row {
 	for _, s := range servers(m) {
 		h := m.get("server", s.name)
 		rps, errMin := m.rate(h, attempted), m.perMin(h, failed)
-		slots := txt(fmt.Sprintf("%d", s.admitted))
+		slots := txt(strconv.Itoa(s.admitted))
 		load := 0.0
 		if s.max > 0 {
 			load = float64(s.admitted) / float64(s.max)

@@ -21,12 +21,12 @@ func FuzzBaseURLValidation(f *testing.F) {
 	f.Add(strings.Repeat("http://x/", 100))
 	f.Add("http://\x7f")
 	f.Fuzz(func(t *testing.T, raw string) {
-		u, err := parseBaseURL(raw)
+		u, err := ParseBaseURL(raw)
 		if err != nil {
 			return
 		}
 		if u.Hostname() == "" {
-			t.Fatal("parseBaseURL accepted a URL with no host")
+			t.Fatal("ParseBaseURL accepted a URL with no host")
 		}
 		splitHostPort(u)
 	})
@@ -43,10 +43,10 @@ func FuzzSplitHostPort(f *testing.F) {
 	f.Add(strings.Repeat("http://x:", 50))
 	f.Fuzz(func(t *testing.T, raw string) {
 		// splitHostPort is only ever called on URLs that passed
-		// parseBaseURL (http/https scheme plus a host), so enforce that
+		// ParseBaseURL (http/https scheme plus a host), so enforce that
 		// precondition: for every valid base URL the resolved port must
 		// be non-empty (PLAN §15.1, T-Q6).
-		u, err := parseBaseURL(raw)
+		u, err := ParseBaseURL(raw)
 		if err != nil {
 			return
 		}

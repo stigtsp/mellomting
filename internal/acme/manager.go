@@ -17,6 +17,8 @@ import (
 	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,9 +113,10 @@ type Manager struct {
 	certs  atomic.Pointer[certTable]
 	swapMu sync.Mutex
 
-	mu    sync.Mutex
-	state map[string]*domainState
-	chal  map[chalKey]string
+	mu      sync.Mutex
+	state   map[string]*domainState
+	retired Attempts
+	chal    map[chalKey]string
 
 	wake chan struct{}
 
@@ -190,23 +193,7 @@ func NewManager(cfg Config) (*Manager, error) {
 	for _, d := range cfg.Domains {
 		st := &domainState{}
 		m.state[d] = st
-		a, err := cfg.Store.LoadAttempts(d, now)
-		save := err != nil
-		if err != nil {
-			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now and the hourly ceiling as reached", "domain", d, "error", err)
-		}
-		if b, changed := a.Bounded(now); changed {
-			m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)
-			a, save = b, true
-		}
-		// Saved now: an unreadable record rebuilt at every start would
-		// restart its hour each time, and a bounded one would warn again.
-		if save {
-			if err := cfg.Store.SaveAttempts(d, a); err != nil {
-				m.log.Warn("acme attempt record not saved", "domain", d, "error", err)
-			}
-		}
-		st.attempts = a
+		st.attempts = m.loadAttempts(d, now)
 		cert, meta, recovered, err := cfg.Store.LoadCert(d)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -231,10 +218,34 @@ func NewManager(cfg Config) (*Manager, error) {
 		}
 		st.cert, st.meta = cert, meta
 		if cert.Leaf.NotBefore.After(now) {
-			table[d] = certEntry{next: cert}
-			missing = append(missing, d)
+			cur := cfg.Store.fallback(d, now)
+			table[d] = certEntry{cur: cur, next: cert}
+			if cur == nil {
+				missing = append(missing, d)
+			}
 		} else {
 			table[d] = certEntry{cur: cert}
+		}
+	}
+	// Keep the latest hourlyTotal orders from removed hosts. Their existing
+	// per-domain records remain the source of truth across configuration changes.
+	entries, err := os.ReadDir(cfg.Store.root)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || m.state[e.Name()] != nil {
+			continue
+		}
+		a := m.loadAttempts(e.Name(), now)
+		for _, order := range a.Orders {
+			if order.After(now.Add(-time.Hour)) {
+				m.retired.Orders = append(m.retired.Orders, order)
+			}
+		}
+		slices.SortFunc(m.retired.Orders, time.Time.Compare)
+		if n := len(m.retired.Orders); n > hourlyTotal {
+			m.retired.Orders = slices.Clone(m.retired.Orders[n-hourlyTotal:])
 		}
 	}
 	for d, c := range cfg.Store.PreviousIssuerCerts(missing, now) {
@@ -244,6 +255,26 @@ func NewManager(cfg Config) (*Manager, error) {
 	}
 	m.certs.Store(&table)
 	return m, nil
+}
+
+func (m *Manager) loadAttempts(d string, now time.Time) Attempts {
+	a, err := m.store.LoadAttempts(d, now)
+	save := err != nil
+	if err != nil {
+		m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now and the hourly ceiling as reached", "domain", d, "error", err)
+	}
+	if b, changed := a.Bounded(now); changed {
+		m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)
+		a, save = b, true
+	}
+	// Saved now: an unreadable record rebuilt at every start would
+	// restart its hour each time, and a bounded one would warn again.
+	if save {
+		if err := m.store.SaveAttempts(d, a); err != nil {
+			m.log.Warn("acme attempt record not saved", "domain", d, "error", err)
+		}
+	}
+	return a
 }
 
 func randN(d time.Duration) time.Duration {
@@ -388,7 +419,7 @@ func (m *Manager) due(d string) bool {
 }
 
 func (m *Manager) allAttemptsLocked() []Attempts {
-	all := make([]Attempts, 0, len(m.state))
+	all := []Attempts{m.retired}
 	for _, d := range m.domains {
 		all = append(all, m.state[d].attempts)
 	}
@@ -845,7 +876,14 @@ func (m *Manager) install(d string, res *issued) {
 	now := m.now()
 	leaf := res.cert.Leaf
 	meta := CertMeta{NotAfter: leaf.NotAfter, ARI: res.ari, RenewAt: RenewalTime(leaf.NotBefore, leaf.NotAfter, res.ari, m.rnd)}
-	if err := m.store.SaveCert(d, res.chain, res.key, meta); err != nil {
+	var err error
+	if cur := m.entry(d).pick(now); leaf.NotBefore.After(now) && cur != nil {
+		err = m.store.saveFallback(d, cur)
+	}
+	if err == nil {
+		err = m.store.SaveCert(d, res.chain, res.key, meta)
+	}
+	if err != nil {
 		m.log.Error("acme certificate not saved; serving it from memory", "domain", d, "error", err)
 	} else {
 		m.clearOrder(d)
@@ -988,17 +1026,12 @@ func (m *Manager) checkSkew() {
 }
 
 func problemOf(err error) (acme.Problem, bool) {
-	if err == nil {
-		return acme.Problem{}, false
-	}
-	var p acme.Problem
-	if errors.As(err, &p) {
+	if p, ok := errors.AsType[acme.Problem](err); ok {
 		return p, true
 	}
 	// FinalizeOrder wraps the order's *Problem.
-	var pp *acme.Problem
-	if errors.As(err, &pp) && pp != nil {
-		return *pp, true
+	if p, ok := errors.AsType[*acme.Problem](err); ok && p != nil {
+		return *p, true
 	}
 	return acme.Problem{}, false
 }
@@ -1045,7 +1078,7 @@ func (m *Manager) classify(err error) errClass {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return classTransient
 	}
-	if errors.As(err, new(localError)) {
+	if _, ok := errors.AsType[localError](err); ok {
 		return classDefinitive
 	}
 	var status int

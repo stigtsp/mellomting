@@ -149,7 +149,7 @@ func printACME(ctx context.Context, w io.Writer, client *http.Client) {
 // is CA problem text.
 func sanitizeLines(s string) string {
 	var b strings.Builder
-	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(s, "\n"), "\n") {
 		b.WriteString(term.Sanitize(line))
 		b.WriteByte('\n')
 	}

@@ -121,7 +121,7 @@ func validToken(t string) bool {
 	if t == "" || len(t) > maxTokenLen {
 		return false
 	}
-	for i := 0; i < len(t); i++ {
+	for i := range len(t) {
 		c := t[i]
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 			return false

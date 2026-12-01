@@ -203,7 +203,7 @@ func (t *tee) Handle(ctx context.Context, rec slog.Record) error {
 
 func (t *tee) WithAttrs(as []slog.Attr) slog.Handler {
 	n := &tee{next: t.next.WithAttrs(as), ring: t.ring, prefix: t.prefix}
-	n.attrs = append([]Attr(nil), t.attrs...)
+	n.attrs = slices.Clone(t.attrs)
 	for _, a := range as {
 		n.attrs = flatten(n.attrs, t.prefix, a)
 	}

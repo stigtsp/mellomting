@@ -89,7 +89,7 @@ func Handler(live *inflight.Registry, agents Agents, st StatsSource, certs CertS
 				}
 				logsAfter = n
 			}
-			body, err := json.Marshal(st.Stats(since, logsAfter))
+			body, err := marshalStats(st.Stats(since, logsAfter))
 			if err != nil {
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return

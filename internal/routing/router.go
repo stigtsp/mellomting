@@ -216,7 +216,7 @@ func (r *Router) RemoveDynamic(backendName string) {
 	r.dynMu.Lock()
 	defer r.dynMu.Unlock()
 	for name, m := range r.dyn {
-		m.replicas = slices.DeleteFunc(slices.Clone(m.replicas), func(rep replica) bool { return rep.name == backendName })
+		m.replicas = slices.DeleteFunc(m.replicas, func(rep replica) bool { return rep.name == backendName })
 		if len(m.replicas) == 0 {
 			delete(r.dyn, name)
 		} else {

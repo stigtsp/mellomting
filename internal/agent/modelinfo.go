@@ -24,6 +24,13 @@ import (
 // and lookups. A variable only so tests can replace it.
 var localTransport = func(o Options) http.RoundTripper { return backendTransport(o) }
 
+func localProbeClient(o Options) *http.Client {
+	return &http.Client{
+		Transport: localTransport(o), Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // withInfo is models with what modelinfo finds filled in. The list it
 // is given is not changed: the backend watcher compares the server's own
 // lists, and a lookup that fails must not look like a model change.
@@ -34,9 +41,9 @@ func withInfo(ctx context.Context, o Options, models []discovery.Model) []discov
 // localRequest makes modelinfo's requests to the local server, with the
 // backend key when one is configured.
 func localRequest(o Options) modelinfo.Request {
-	client := &http.Client{Transport: localTransport(o), Timeout: 10 * time.Second}
+	client := localProbeClient(o)
 	return func(ctx context.Context, method, route string, body []byte, limit int64) (int, []byte, error) {
-		u := *o.Backend
+		u := o.Backend.Clone()
 		u.Path = path.Join("/", o.Backend.Path, route)
 		u.RawQuery = ""
 		var rd io.Reader

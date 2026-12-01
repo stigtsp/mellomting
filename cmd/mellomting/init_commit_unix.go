@@ -30,15 +30,15 @@ func (productionCommitOps) openParent(path string) (int, commitFileIdentity, err
 	if err != nil {
 		return 0, commitFileIdentity{}, err
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	id, err := statIdentity(fd)
+	if err != nil {
 		_ = unix.Close(fd)
 		return 0, commitFileIdentity{}, err
 	}
-	return fd, commitIdentity(&st), nil
+	return fd, id, nil
 }
 
-func (productionCommitOps) fstatParent(fd int) (commitFileIdentity, error) {
+func statIdentity(fd int) (commitFileIdentity, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return commitFileIdentity{}, err
@@ -59,12 +59,12 @@ func (productionCommitOps) createInDir(fd int, name string, mode uint32) (int, c
 	if err != nil {
 		return 0, commitFileIdentity{}, err
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(f, &st); err != nil {
+	id, err := statIdentity(f)
+	if err != nil {
 		_ = unix.Close(f)
 		return 0, commitFileIdentity{}, err
 	}
-	return f, commitIdentity(&st), nil
+	return f, id, nil
 }
 
 func (productionCommitOps) fchownFile(fd int, name string, gid int) error {
@@ -102,12 +102,12 @@ func (productionCommitOps) fsyncFile(fd int, name string) error {
 	return nil
 }
 
-func (productionCommitOps) fstatFile(fd int, name string) (commitFileIdentity, error) {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return commitFileIdentity{}, err
-	}
-	return commitIdentity(&st), nil
+func (productionCommitOps) fstatParent(fd int) (commitFileIdentity, error) {
+	return statIdentity(fd)
+}
+
+func (productionCommitOps) fstatFile(fd int, _ string) (commitFileIdentity, error) {
+	return statIdentity(fd)
 }
 
 func (productionCommitOps) closeFile(fd int, name string) error {

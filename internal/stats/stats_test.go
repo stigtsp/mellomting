@@ -354,3 +354,25 @@ func TestBrokenStreamCountsAsFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldedServerGauges(t *testing.T) {
+	s, c := newTestStore()
+	for i := range MaxSeries {
+		s.Record(ok("k", "m", fmt.Sprint(i)))
+	}
+	g := Gauges{Servers: map[string]ServerGauge{
+		"a": {Admitted: 2, Queued: 1, Running: 3, Waiting: 4, HasMetrics: true, KVPercent: 99},
+		"b": {Admitted: 1, Queued: 5, Running: 2, Waiting: 1, HasMetrics: true},
+	}}
+	s.Sample(g)
+	s.Sample(g)
+	c.add(time.Second)
+	other := find(s.Since(0, 1<<20), "server", OtherID)
+	if other == nil || len(other.Buckets) != 1 {
+		t.Fatalf("missing folded gauge: %+v", other)
+	}
+	b := other.Buckets[0]
+	if b.Admitted != 3 || b.Queued != 6 || b.Running != 5 || b.Waiting != 5 || b.KV != 0 {
+		t.Fatal(b)
+	}
+}

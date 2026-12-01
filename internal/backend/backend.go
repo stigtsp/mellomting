@@ -227,7 +227,7 @@ func New(o Options) (*Client, error) {
 		resolver = net.DefaultResolver
 	}
 
-	u, err := parseBaseURL(o.Cfg.BaseURL)
+	u, err := ParseBaseURL(o.Cfg.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("backend %s: %w", o.Name, err)
 	}
@@ -281,7 +281,7 @@ func New(o Options) (*Client, error) {
 		MaxIdleConnsPerHost: maxConc,
 		MaxConnsPerHost:     maxConc,
 		IdleConnTimeout:     90 * time.Second,
-		DialContext:         policyDial(policy, o.Cfg.ConnectTimeout.Duration(), resolver),
+		DialContext:         DialContext(policy, o.Cfg.ConnectTimeout.Duration(), resolver),
 		// PLAN §9.2 SHOULD: the proxy passes response bodies through
 		// byte-identical; transparent gzip decoding would corrupt the
 		// accounting byte count and SSE framing (T-L7).
@@ -338,22 +338,6 @@ func New(o Options) (*Client, error) {
 	}, nil
 }
 
-// ParsePolicy validates a policy (fail closed). Discovery uses it to apply
-// the production egress rules without copying them.
-func ParsePolicy(p Policy) (Policy, error) {
-	return parsePolicy(p)
-}
-
-// ParseBaseURL applies the production base-URL validation rules.
-func ParseBaseURL(raw string) (*url.URL, error) {
-	return parseBaseURL(raw)
-}
-
-// DialContext returns the production policy-checked, MPTCP-off dialer.
-func DialContext(p Policy, connectTimeout time.Duration, resolver Resolver) func(context.Context, string, string) (net.Conn, error) {
-	return policyDial(p, connectTimeout, resolver)
-}
-
 // parsePolicy validates a policy at startup (fail closed).
 func parsePolicy(p Policy) (Policy, error) {
 	switch p.Mode {
@@ -369,8 +353,8 @@ func parsePolicy(p Policy) (Policy, error) {
 	}
 }
 
-// parseBaseURL applies PLAN §15.1 URL validation.
-func parseBaseURL(raw string) (*url.URL, error) {
+// ParseBaseURL applies PLAN §15.1 URL validation.
+func ParseBaseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("malformed base_url: %w", err)
@@ -415,14 +399,14 @@ func splitHostPort(u *url.URL) (string, string) {
 	return host, port
 }
 
-// policyDial returns a DialContext that enforces the egress policy on
+// DialContext returns a DialContext that enforces the egress policy on
 // every new connection (PLAN §16.2: revalidate each new connection) and
 // disables MPTCP (PLAN §61). The whole dial — DNS resolution included —
 // is bounded by the connect timeout (T-M14): a silent resolver must not
 // pin an admission slot indefinitely, and a slow resolver must surface
 // as a dial timeout (never a plain ErrConnect that would misclassify the
 // failure and feed passive-health poisoning).
-func policyDial(p Policy, connectTimeout time.Duration, resolver Resolver) func(context.Context, string, string) (net.Conn, error) {
+func DialContext(p Policy, connectTimeout time.Duration, resolver Resolver) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if network != "tcp" && network != "tcp4" && network != "tcp6" {
 			return nil, fmt.Errorf("unexpected network %q", network)
@@ -483,13 +467,12 @@ func isTimeout(err error) bool {
 	if de, ok := errors.AsType[*net.DNSError](err); ok {
 		return de.IsTimeout || de.IsTemporary
 	}
-	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
+	ne, ok := errors.AsType[net.Error](err)
+	return ok && ne.Timeout()
 }
 
 func dialError(err error) error {
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
 		return ErrDialTimeout
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -803,8 +786,7 @@ func bodyReadError(err error) error {
 	if ue, ok := errors.AsType[*url.Error](err); ok {
 		err = ue.Err
 	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
 		return ErrTimeout
 	}
 	return ErrConnect
@@ -920,7 +902,7 @@ func (c *Client) Probe(ctx context.Context, path string, limit int64) (int, []by
 // Ask is Probe with a method and, when body is not nil, a JSON body: the
 // form Ollama's /api/show takes.
 func (c *Client) Ask(ctx context.Context, method, path string, body []byte, limit int64) (int, []byte, error) {
-	u := *c.base
+	u := c.base.Clone()
 	u.Path = path
 	var rd io.Reader
 	if body != nil {

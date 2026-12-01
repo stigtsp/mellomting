@@ -215,8 +215,8 @@ func jitter(d time.Duration) time.Duration {
 
 // probeBackend asks the local server for its models.
 func probeBackend(ctx context.Context, o Options) ([]discovery.Model, error) {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: localTransport(o)}
-	u := *o.Backend
+	client := localProbeClient(o)
+	u := o.Backend.Clone()
 	u.Path = path.Join("/", o.Backend.Path, "/v1/models")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -516,7 +516,7 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 		discovered: make(chan struct{}),
 		served:     withCtx,
 	}
-	var discoveredOnce sync.Once
+	markDiscovered := sync.OnceFunc(func() { close(a.discovered) })
 	a.srv = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == refusedPath {
@@ -534,7 +534,7 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 			if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write(served)
-				discoveredOnce.Do(func() { close(a.discovered) })
+				markDiscovered()
 				return
 			}
 			handler.ServeHTTP(w, r)
@@ -702,7 +702,7 @@ func handshake(ctx context.Context, o Options) (net.Conn, *bufio.Reader, error) 
 		_ = conn.SetDeadline(dl)
 	}
 
-	u := *o.Edge
+	u := o.Edge.Clone()
 	u.Path = path.Join("/", o.Edge.Path, AttachPath)
 	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {

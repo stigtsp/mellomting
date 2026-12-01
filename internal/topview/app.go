@@ -1,6 +1,7 @@
 package topview
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -183,7 +184,7 @@ func readInput(in io.Reader, out chan<- []byte) {
 	for {
 		n, err := in.Read(buf)
 		if n > 0 {
-			out <- append([]byte(nil), buf[:n]...)
+			out <- bytes.Clone(buf[:n])
 		}
 		if err != nil {
 			return

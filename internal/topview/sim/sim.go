@@ -16,7 +16,8 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
-	"strings"
+	"net"
+	"strconv"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -345,7 +346,7 @@ func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 	var out []inflight.Record
 	add := func(k key, model, server string, phase inflight.Phase, age time.Duration) {
 		rec := inflight.Record{RequestID: fmt.Sprintf("req-%04x%04x", s.now.Unix()&0xffff, len(out)), KeyID: k.id, KeyName: k.name,
-			Remote: fmt.Sprintf("%s:%d", bracket(k.remote), 40000+r.IntN(20000)), UserAgent: k.ua, Endpoint: "/v1/chat/completions",
+			Remote: net.JoinHostPort(k.remote, strconv.Itoa(40000+r.IntN(20000))), UserAgent: k.ua, Endpoint: "/v1/chat/completions",
 			Model: model, Backend: server, Phase: phase, AgeMillis: age.Milliseconds(), BytesIn: int64(2000 + r.IntN(30000))}
 		rec.PhaseMillis = rec.AgeMillis
 		switch phase {
@@ -377,13 +378,6 @@ func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 	add(keys[4], "embed-small", "edge2", inflight.PhaseSending, 300*time.Millisecond)
 	add(keys[3], "local-30b", "ollama1", inflight.PhaseReading, 80*time.Millisecond)
 	return out
-}
-
-func bracket(ip string) string {
-	if strings.Contains(ip, ":") {
-		return "[" + ip + "]"
-	}
-	return ip
 }
 
 var usageBackend = map[string][]string{

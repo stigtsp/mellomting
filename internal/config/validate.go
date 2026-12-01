@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -504,6 +505,11 @@ func acmeProtected(c *Config) []NamedPath {
 		{"auth.users_file", c.Auth.UsersFile},
 		{"auth.pepper_file", c.Auth.PepperFile},
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Backends)) {
+		if path := c.Backends[name].APIKeyFile; path != "" {
+			ps = append(ps, NamedPath{"backend " + name + " api_key_file", path})
+		}
+	}
 	if a.EAB != nil {
 		ps = append(ps, NamedPath{"server.tls.acme.eab.mac_key_file", a.EAB.MACKeyFile})
 	}
@@ -553,7 +559,7 @@ func ACMEStorageConflicts(c *Config) []string {
 //  1. each protected file, symlinks resolved, lies neither in the resolved
 //     storage_dir nor below it, compared by identity (os.SameFile) so a bind
 //     mount or another spelling on a case-insensitive file system is caught;
-//  2. nothing under storage_dir is a symlink.
+//  2. no entry under storage_dir is a symlink or aliases a protected inode.
 //
 // Together they are complete: a lookup that passes through an entry under
 // storage_dir either follows a symlink there (rule 2) or ends there (rule
@@ -581,6 +587,8 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []error {
 		return []error{fmt.Errorf("server.tls.acme.storage_dir: %w", err)}
 	}
 	var errs []error
+	var protected []os.FileInfo
+paths:
 	for _, o := range append(acmeProtected(c), extra...) {
 		if o.Path == "" {
 			continue
@@ -593,13 +601,29 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []error {
 		for d := dir; d != ""; d = parentDir(d) {
 			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
 				errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
-				break
+				continue paths
 			}
+		}
+		if fi, err := os.Stat(o.Path); err == nil {
+			protected = append(protected, fi)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
 		}
 	}
 	err = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if e.Type().IsRegular() {
+			fi, err := e.Info()
+			if err != nil {
+				return err
+			}
+			for _, orig := range protected {
+				if os.SameFile(fi, orig) {
+					return fmt.Errorf("%s aliases protected file %s", p, orig.Name())
+				}
+			}
 		}
 		if e.Type()&fs.ModeSymlink != 0 {
 			errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %s is a symlink; nothing under storage_dir may be one", p))
@@ -956,7 +980,7 @@ func ValidAgentModelID(id string) bool {
 	if id == "" || len(id) > maxAgentModelIDBytes {
 		return false
 	}
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		c := id[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':

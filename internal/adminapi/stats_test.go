@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"mellomting/internal/inflight"
@@ -75,5 +76,31 @@ func TestInflightUnchanged(t *testing.T) {
 	}
 	if len(m) != 2 || m["requests"] == nil || m["agents"] == nil {
 		t.Fatalf("inflight keys %v", m)
+	}
+}
+
+func TestStatsWireBudget(t *testing.T) {
+	var st Stats
+	name := strings.Repeat("<", 256)
+	models := make([]string, 256)
+	for i := range models {
+		models[i] = name
+	}
+	for range 20 {
+		st.Servers = append(st.Servers, ServerInfo{Models: models})
+	}
+	b, err := marshalStats(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > MaxStatsReply {
+		t.Fatal(len(b))
+	}
+	var got Stats
+	if err = json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Stats.Truncated || len(got.Servers) == 0 || len(got.OmittedRows) != 1 || got.OmittedRows[0] != "servers" {
+		t.Fatal("missing partial server list or truncation marker")
 	}
 }

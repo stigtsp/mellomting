@@ -424,6 +424,10 @@ func TestFutureNotBefore(t *testing.T) {
 	if string(served(t, m, "api.example.net")) != string(oldRaw) {
 		t.Fatal("future certificate served before its start time")
 	}
+	m, _ = e.manager("api.example.net")
+	if string(served(t, m, "api.example.net")) != string(oldRaw) {
+		t.Fatal("restart lost the current certificate")
+	}
 	e.clock.Advance(5 * time.Minute)
 	if string(served(t, m, "api.example.net")) != string(stored.Certificate[0]) {
 		t.Fatal("new certificate not served at its start time")
@@ -1355,5 +1359,26 @@ func TestLostRecordSaved(t *testing.T) {
 	e.clock.Advance(31 * time.Minute)
 	if at := statusOf(t, m, "api.example.net").NextAttempt; at.After(e.clock.Now()) {
 		t.Fatalf("next attempt %v, want an order allowed now, an hour after %v: the restart restarted the hour", at, start)
+	}
+}
+
+func TestRemovedHostsCountTowardIssuerCeiling(t *testing.T) {
+	e := newEnv(t)
+	for i := range hourlyTotal {
+		host := fmt.Sprintf("old-%d.example.net", i)
+		s := e.store(host)
+		if err := s.SaveAttempts(host, Attempts{}.Ordered(e.clock.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := e.manager("new.example.net")
+	m.cycle(context.Background())
+	if e.ca.orderCount() != 0 {
+		t.Fatal("changing hosts reset the issuer ceiling")
+	}
+	e.clock.Advance(time.Hour)
+	m.cycle(context.Background())
+	if e.ca.orderCount() != 1 {
+		t.Fatal("expired orders still block issuance")
 	}
 }

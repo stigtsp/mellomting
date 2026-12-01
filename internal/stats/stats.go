@@ -15,7 +15,8 @@
 package stats
 
 import (
-	"strings"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -325,13 +326,13 @@ func (s *Store) Record(smp Sample) {
 		}
 		return
 	}
-	// A 2xx with an error class is a stream that broke after its
+	// A 2xx with an error class is a response that broke after its
 	// headers: it counts under ok, which is the status the client got,
 	// and under broken, so a reader can tell it from a success. A client
-	// that hung up or stopped reading is not a failure of the server:
+	// that canceled its request is not a failure of the server:
 	// pressing stop mid-answer would otherwise read as an error rate.
 	broken := smp.Status < 400 && smp.ErrorClass != "" && smp.ErrorClass != "ok" &&
-		!strings.HasPrefix(smp.ErrorClass, "client_")
+		smp.ErrorClass != "client_canceled"
 	ttfb, dur := smp.TTFB.Milliseconds(), smp.Duration.Milliseconds()
 	for _, se := range targets {
 		if se == nil {
@@ -411,9 +412,23 @@ func (s *Store) Sample(g Gauges) {
 			b.atLimit = b.atLimit || kg.AtLimit
 		}
 	}
-	for name, sg := range g.Servers {
+	var folded ServerGauge
+	var other *bucket
+	for _, name := range slices.Sorted(maps.Keys(g.Servers)) {
+		sg := g.Servers[name]
 		if se := s.lookup(dimServer, name, name); se != nil {
 			b := se.slot(sec)
+			if se.id == OtherID {
+				other = b
+				folded.Admitted += int(clampU32(sg.Admitted))
+				folded.Queued += int(clampU32(sg.Queued))
+				if sg.HasMetrics {
+					folded.HasMetrics = true
+					folded.Running += int(clampU32(sg.Running))
+					folded.Waiting += int(clampU32(sg.Waiting))
+				}
+				continue
+			}
 			b.gauged = true
 			b.admitted, b.queued = clampU32(sg.Admitted), clampU32(sg.Queued)
 			if sg.HasMetrics {
@@ -422,6 +437,11 @@ func (s *Store) Sample(g Gauges) {
 				b.kv = float32(sg.KVPercent)
 			}
 		}
+	}
+	if other != nil {
+		other.gauged, other.metrics = true, folded.HasMetrics
+		other.admitted, other.queued = clampU32(folded.Admitted), clampU32(folded.Queued)
+		other.running, other.waiting = clampU32(folded.Running), clampU32(folded.Waiting)
 	}
 	s.pruneLocked(sec)
 }

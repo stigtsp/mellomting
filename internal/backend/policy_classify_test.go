@@ -242,14 +242,14 @@ func TestAcquireQueueTimeoutAndCancel(t *testing.T) {
 	}
 }
 
-// TestPolicyDialRejectsNonTCPNetwork pins the policyDial guard: only
+// TestPolicyDialRejectsNonTCPNetwork pins the DialContext guard: only
 // tcp-family networks are dialed; anything else fails closed before any
 // resolution or connection.
 func TestPolicyDialRejectsNonTCPNetwork(t *testing.T) {
 	t.Parallel()
-	dialer := policyDial(Policy{Mode: "any"}, time.Second, net.DefaultResolver)
+	dialer := DialContext(Policy{Mode: "any"}, time.Second, net.DefaultResolver)
 	if _, err := dialer(context.Background(), "udp", "127.0.0.1:8000"); err == nil {
-		t.Fatal("policyDial accepted a non-tcp network")
+		t.Fatal("DialContext accepted a non-tcp network")
 	}
 }
 
@@ -277,14 +277,14 @@ func TestPolicyDialAllowedCIDRs(t *testing.T) {
 		}
 	}()
 
-	allowed := policyDial(Policy{Mode: "allowed-cidrs", CIDRs: []*net.IPNet{v4loop}}, time.Second, net.DefaultResolver)
+	allowed := DialContext(Policy{Mode: "allowed-cidrs", CIDRs: []*net.IPNet{v4loop}}, time.Second, net.DefaultResolver)
 	conn, err := allowed(context.Background(), "tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("dial in-range address: %v", err)
 	}
 	_ = conn.Close()
 
-	denied := policyDial(Policy{Mode: "allowed-cidrs", CIDRs: []*net.IPNet{}}, time.Second, net.DefaultResolver)
+	denied := DialContext(Policy{Mode: "allowed-cidrs", CIDRs: []*net.IPNet{}}, time.Second, net.DefaultResolver)
 	if _, err := denied(context.Background(), "tcp", ln.Addr().String()); !errors.Is(err, ErrPolicy) {
 		t.Fatalf("dial out-of-range address = %v, want ErrPolicy", err)
 	}
@@ -316,7 +316,7 @@ func TestPolicyDialDNSResolvesToAllowed(t *testing.T) {
 	// stubResolver returns a fixed address set for the host, standing in
 	// for DNS so the test never touches the process-global resolver.
 	stub := &staticResolver{ips: []net.IP{net.ParseIP("192.168.1.99"), net.ParseIP("127.0.0.1")}}
-	allowed := policyDial(Policy{Mode: "loopback-only"}, time.Second, stub)
+	allowed := DialContext(Policy{Mode: "loopback-only"}, time.Second, stub)
 	conn, err := allowed(context.Background(), "tcp", "name.test:"+port)
 	if err != nil {
 		t.Fatalf("dial via DNS resolving to loopback: %v", err)
@@ -324,7 +324,7 @@ func TestPolicyDialDNSResolvesToAllowed(t *testing.T) {
 	_ = conn.Close()
 
 	stubOnlyPrivate := &staticResolver{ips: []net.IP{net.ParseIP("192.168.1.99")}}
-	denied := policyDial(Policy{Mode: "loopback-only"}, time.Second, stubOnlyPrivate)
+	denied := DialContext(Policy{Mode: "loopback-only"}, time.Second, stubOnlyPrivate)
 	if _, err := denied(context.Background(), "tcp", "name.test:"+port); !errors.Is(err, ErrPolicy) {
 		t.Fatalf("dial via DNS resolving outside policy = %v, want ErrPolicy", err)
 	}

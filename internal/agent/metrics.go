@@ -80,12 +80,9 @@ const metricsDetailQuery = "detail=1"
 // localFetch reads the local server's own endpoints with its bearer
 // token, never the edge's.
 func localFetch(o Options) backendmetrics.Fetch {
-	client := &http.Client{
-		Transport:     backendTransport(o),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := localProbeClient(o)
 	return func(ctx context.Context, path string, limit int64) (int, []byte, error) {
-		u := *o.Backend
+		u := o.Backend.Clone()
 		u.Path = path
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {

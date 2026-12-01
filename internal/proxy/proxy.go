@@ -285,6 +285,8 @@ type result struct {
 	untrusted bool
 	// quotaCeiling is agents.max_quota_tokens, for an untrusted one.
 	quotaCeiling int64
+	// bufferedBytes includes the full backend reply even if delivery to the client failed.
+	bufferedBytes int
 	// modelKnown is whether a route knew the model when the request was
 	// routed. Decided then: an agent detaching mid-stream must not cost
 	// its model's name in the record.
@@ -634,10 +636,9 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		}
 		res.Close()
 		live.Phase(inflight.PhaseSending)
-		live.Wrote(len(res.BodyBytes))
 		out.status = res.Status
+		out.bufferedBytes = len(res.BodyBytes)
 		out.class = "ok"
-		out.bytesOut = len(res.BodyBytes)
 
 		if o.consumesUsage() {
 			usage := accounting.ParseUsage(res.BodyBytes, o.endpoint)
@@ -650,7 +651,10 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		}
 		q.W.Header().Set("Content-Type", ct)
 		q.W.WriteHeader(res.Status)
-		p.writeBuffered(q.W, res.BodyBytes)
+		out.bytesOut, err = p.writeBuffered(q.W, res.BodyBytes, live)
+		if err != nil {
+			out.class = deliveryError(q.R.Context())
+		}
 		if o.capture {
 			if id := topLevelID(res.BodyBytes); isValidResponseID(id) {
 				p.affinity.Put(q.Key.ID, id, backendName, publicModel)
@@ -702,18 +706,27 @@ func goneResponse(o operation) apiError {
 // (FIX-19/N5), so a large response is bounded by idleness rather than
 // total time: a slow-but-steady client is never cut off for reading too
 // long, while a fully stalled one still is.
-func (p *Proxy) writeBuffered(w http.ResponseWriter, body []byte) {
+func (p *Proxy) writeBuffered(w http.ResponseWriter, body []byte, live *inflight.Request) (int, error) {
 	const writeChunk = 32 << 10
 	ctrl := http.NewResponseController(w)
 	clientIdle := p.cfg.Server.StreamWriteTimeout.Duration()
 	deadlineOK := ctrl.SetWriteDeadline(time.Now().Add(clientIdle)) == nil
 
-	var werr error
-	for off := 0; off < len(body) && werr == nil; off += writeChunk {
+	written := 0
+	for written < len(body) {
 		if deadlineOK {
 			deadlineOK = ctrl.SetWriteDeadline(time.Now().Add(clientIdle)) == nil
 		}
-		_, werr = w.Write(body[off:min(off+writeChunk, len(body))])
+		chunk := body[written:min(written+writeChunk, len(body))]
+		n, err := w.Write(chunk)
+		written += n
+		live.Wrote(n)
+		if err != nil {
+			return written, err
+		}
+		if n != len(chunk) {
+			return written, io.ErrShortWrite
+		}
 	}
 	// Clear the deadline only when the write completed, so it cannot leak
 	// into the next keep-alive request on this connection. When the write
@@ -721,9 +734,10 @@ func (p *Proxy) writeBuffered(w http.ResponseWriter, body []byte) {
 	// expired: net/http's finishRequest flush then fails fast and the
 	// connection is closed instead of blocking forever on a full socket
 	// buffer, which would leak a goroutine and fd per stalled client (X9).
-	if deadlineOK && werr == nil {
+	if deadlineOK {
 		_ = ctrl.SetWriteDeadline(time.Time{})
 	}
+	return written, nil
 }
 
 // target is what phase 3 resolves: which model's policy governs the
@@ -807,7 +821,7 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 	if !ok || !q.Key.Allows(m) {
 		return t, &errRespNotFound
 	}
-	t.backend = b
+	t.backend, t.model = b, m
 
 	// The ID is restricted to a safe charset here as defense in depth
 	// (the route layer also validates it) so it can never inject a path
@@ -1146,15 +1160,23 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 		if budget := p.cfg.Server.MaxResponseBytes; budget > 0 && bytesOut+len(ev) > budget {
 			return 200, bytesOut, "backend_stream_error"
 		}
-		if _, werr := w.Write(ev); werr != nil {
-			return 200, bytesOut, "client_write_error"
+		n, werr := w.Write(ev)
+		bytesOut += n
+		live.Wrote(n)
+		if werr != nil || n != len(ev) {
+			return 200, bytesOut, deliveryError(q.R.Context())
 		}
-		bytesOut += len(ev)
-		live.Wrote(len(ev))
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
+}
+
+func deliveryError(ctx context.Context) string {
+	if ctx.Err() != nil {
+		return "client_canceled"
+	}
+	return "client_write_error"
 }
 
 // shallowParse inspects the routing/policy fields of a JSON body and
@@ -1617,7 +1639,7 @@ func charged(out result) int64 {
 	// no more than the bytes that moved (PLAN §104.6). The JSONL keeps
 	// the claimed total next to the charge.
 	if out.untrusted {
-		total = min(total, int64(max(out.bytesIn, 0))+int64(max(out.bytesOut, 0)))
+		total = min(total, int64(max(out.bytesIn, 0))+int64(max(out.bytesOut, out.bufferedBytes)))
 		// The agent also chooses its response bytes, so padding one
 		// answer could still count up to max_response_bytes against the
 		// client key's quota and lock it out.

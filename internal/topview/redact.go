@@ -21,14 +21,13 @@ import (
 // from outside whose fields top cannot classify (a user agent, an
 // unfamiliar log field), every name it has learned.
 type Redactor struct {
-	names  map[string]bool // key ids and names, namespaces
-	agents map[string]bool // attached agents' names
-	ns     map[string]bool // agent namespaces
+	names map[string]bool // key ids and names, namespaces
+	ns    map[string]bool // agent namespaces
 }
 
 // NewRedactor knows no names yet.
 func NewRedactor() *Redactor {
-	return &Redactor{names: map[string]bool{}, agents: map[string]bool{}, ns: map[string]bool{}}
+	return &Redactor{names: map[string]bool{}, ns: map[string]bool{}}
 }
 
 var (
@@ -40,8 +39,7 @@ var (
 	seqSuffix = regexp.MustCompile(`-[0-9]+$`)
 )
 
-// Learn records every key's id, name and namespace and every attached
-// agent's name, key and namespace.
+// Learn records key ids, names and agent namespaces.
 func (r *Redactor) Learn(keys []adminapi.KeyInfo, agents []agent.Record) {
 	for _, k := range keys {
 		r.Key(k.ID, k.Name)
@@ -50,9 +48,6 @@ func (r *Redactor) Learn(keys []adminapi.KeyInfo, agents []agent.Record) {
 	for _, a := range agents {
 		r.Key(a.KeyName)
 		r.Namespace(a.Namespace)
-		if a.Name != "" {
-			r.agents[a.Name] = true
-		}
 	}
 }
 
@@ -74,14 +69,10 @@ func (r *Redactor) Namespace(ns string) {
 	}
 }
 
-// agentName reports whether s names an agent: one it has seen, or
-// agent-<key>-<n> or usage history's fold of it, agent-<key>, for a key
-// it knows. Both readings are checked, so a key name that itself ends
+// agentName recognizes agent-<key>-<n> and usage history's agent-<key>
+// for a known key. Both readings are checked, so a key name that itself ends
 // in -<digits> cannot hide behind the sequence number.
 func (r *Redactor) agentName(s string) bool {
-	if r.agents[s] {
-		return true
-	}
 	rest, ok := strings.CutPrefix(s, "agent-")
 	return ok && (r.names[rest] || r.names[seqSuffix.ReplaceAllString(rest, "")])
 }

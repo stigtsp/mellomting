@@ -53,15 +53,11 @@ func Generate(username string) (key, id string, err error) {
 		return "", "", fmt.Errorf("invalid username")
 	}
 	idb := make([]byte, keyIDBytes)
-	if _, err := rand.Read(idb); err != nil {
-		return "", "", fmt.Errorf("generate key ID: %w", err)
-	}
+	rand.Read(idb)
 	id = hex.EncodeToString(idb)
 
 	sb := make([]byte, secretBytes)
-	if _, err := rand.Read(sb); err != nil {
-		return "", "", fmt.Errorf("generate key secret: %w", err)
-	}
+	rand.Read(sb)
 	secret := hex.EncodeToString(sb)
 	return fmt.Sprintf("%s-%s-%s-%s", Prefix, username, id, secret), id, nil
 }
@@ -117,11 +113,11 @@ func Hash(pepper []byte, fullKey string) []byte {
 
 // ParseHashValue decodes a stored "hmac-sha256:<base64>" secret hash.
 func ParseHashValue(stored string) ([]byte, error) {
-	const prefix = "hmac-sha256:"
-	if !strings.HasPrefix(stored, prefix) {
+	encoded, ok := strings.CutPrefix(stored, "hmac-sha256:")
+	if !ok {
 		return nil, fmt.Errorf("unsupported secret_hash encoding")
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(stored, prefix))
+	raw, err := base64.RawStdEncoding.DecodeString(encoded)
 	if err != nil || len(raw) != sha256.Size {
 		return nil, fmt.Errorf("malformed secret_hash")
 	}

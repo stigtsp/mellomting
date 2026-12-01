@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -625,7 +626,7 @@ func agentAccess(ns string, reg []auth.AgentModel) string {
 // Neither ids nor aliases may contain "," or "=" (ValidAgentModelID).
 func parseRegister(s string) ([]auth.AgentModel, error) {
 	var out []auth.AgentModel
-	for _, p := range strings.Split(s, ",") {
+	for p := range strings.SplitSeq(s, ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -685,7 +686,7 @@ func setEnabled(uf *auth.UsersFile, id string, enable bool) error {
 func revoke(uf *auth.UsersFile, id string) error {
 	for i := range uf.Keys {
 		if uf.Keys[i].ID == id {
-			uf.Keys = append(uf.Keys[:i], uf.Keys[i+1:]...)
+			uf.Keys = slices.Delete(uf.Keys, i, i+1)
 			return nil
 		}
 	}
@@ -696,10 +697,9 @@ func revoke(uf *auth.UsersFile, id string) error {
 // its own: a list that mixes it with names is ambiguous about what the
 // operator meant to grant.
 func splitModels(s string) ([]string, error) {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
+	var out []string
 	wildcard := false
-	for _, p := range parts {
+	for p := range strings.SplitSeq(s, ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
