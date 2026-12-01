@@ -2470,13 +2470,19 @@ With `tls.acme` (§68) the sequence gains four steps:
 13a. bind port 80 on the ingress host (MPTCP off), after the ingress
 13b. on Linux, clear the permitted, effective, inheritable and ambient
      capability sets on every thread
+13c. on Linux, a serve not running as root that still holds a permitted
+     or ambient capability, ACME or not, clears them the same way (a cgo
+     build warns instead)
 ```
 
 Step 13b exists because `CAP_NET_BIND_SERVICE` is needed only for the two
 binds, and Landlock cannot be relied on to forbid later binds: `best-effort`
 mode and ABIs below 4 have no network rules, and Landlock never covers UDP.
 It goes through `syscall.AllThreadsSyscall`, which the Go runtime refuses
-when cgo is linked; hence 4a. Without `tls.acme` neither runs. At step 19
+when cgo is linked; hence 4a. Without `tls.acme` neither runs; 13c covers
+a setcap'd binary, an attach-only daemon or a drop-in that outlived
+`tls.acme`. Root is left alone: it is outside the supported deployments,
+and dropping its DAC capabilities could break reloads. At step 19
 the port-80 server starts first, then the ingress, then the issuance
 goroutine, whose first order needs port 80 answering. Issuance never blocks
 startup.
@@ -2872,12 +2878,13 @@ The unit keeps `CapabilityBoundingSet=` empty. The drop-in
 `/etc/systemd/system/mellomting.service.d/acme.conf`, adds
 `CAP_NET_BIND_SERVICE` to the bounding and ambient sets. `install
 --systemd` writes it when the configuration has `tls.acme`, and never
-removes it; serve without `tls.acme` warns when it starts with
-`CAP_NET_BIND_SERVICE` in its ambient set. The Debian package does not
+removes it; serve without `tls.acme` drops a capability it starts with
+(§57 step 13c) and logs a warning naming the drop-in. The Debian package does not
 install it.
 
 serve binds the ingress and port 80 on the ingress's host (all
-addresses, both families, when the ingress has none; MPTCP off), then clears every capability set on every thread (§57 step 13b), so
+addresses, both families, when the ingress has none; MPTCP off), then
+clears every capability set on every thread (§57 step 13b), so
 the confined process holds none whatever the sandbox mode or ABI. A
 permission error on either bind names the drop-in, or for a per-user
 install the sysctl `net.ipv4.ip_unprivileged_port_start`. macOS lets an

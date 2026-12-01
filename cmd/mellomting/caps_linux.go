@@ -44,7 +44,11 @@ func capsError(op string, errno syscall.Errno) error {
 	return fmt.Errorf("drop capabilities: %s: %w", op, errno)
 }
 
-func holdsAmbientBindService() bool {
-	b, err := os.ReadFile("/proc/self/status")
-	return err == nil && ambientBindService(string(b))
+// capsPlatform is whether this platform has capabilities to drop.
+const capsPlatform = true
+
+// procStatus is /proc/self/status, empty when unreadable.
+func procStatus() string {
+	b, _ := os.ReadFile("/proc/self/status")
+	return string(b)
 }

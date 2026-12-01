@@ -7,4 +7,6 @@ package main
 // after startup.
 func dropCapabilities() error { return nil }
 
-func holdsAmbientBindService() bool { return false }
+const capsPlatform = false
+
+func procStatus() string { return "" }

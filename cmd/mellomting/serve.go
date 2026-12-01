@@ -122,8 +122,6 @@ func serveCmd(args []string) int {
 	}
 	log.Info("configuration loaded", "path", resolved, "origin", origin)
 
-	warnLeftoverCapabilities(cfg, log)
-
 	if cfg.Attach != nil {
 		logs.Disable() // an attach-only daemon has no admin socket
 		return serveAttach(cfg, log)
@@ -241,7 +239,11 @@ func serveCmd(args []string) int {
 	// request may be processed. No config/secret file descriptors are
 	// open here (auth.LoadUsers/LoadPepper and securefile.Read close
 	// their own FDs), so the open-file caveat (PLAN §59) is satisfied.
-	if err := applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), log); err != nil {
+	err = dropLeftoverCapabilities(cfg, log)
+	if err == nil {
+		err = applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), log)
+	}
+	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
 		_ = ln.Close()
 		if adminLn != nil {
@@ -491,7 +493,11 @@ func serveAttach(cfg *config.Config, log *slog.Logger) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
-	if err := applySandbox(cfg, nil, log); err != nil {
+	err = dropLeftoverCapabilities(cfg, log)
+	if err == nil {
+		err = applySandbox(cfg, nil, log)
+	}
+	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1

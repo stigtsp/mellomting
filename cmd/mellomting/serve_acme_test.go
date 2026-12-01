@@ -502,3 +502,28 @@ func TestHTTP01Address(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilitiesToDrop(t *testing.T) {
+	const status = "Name:\tmellomting\nCapInh:\t0000000000000000\n" +
+		"CapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t000001ffffffffff\nCapAmb:\t%s\nNoNewPrivs:\t1\n"
+	const none, bind = "0000000000000000", "0000000000000400"
+	for _, tc := range []struct {
+		name, prm, amb string
+		euid           int
+		want           bool
+	}{
+		{"nothing held", none, none, 1000, false},
+		{"drop-in", bind, bind, 1000, true},
+		{"setcap binary", bind, none, 1000, true},
+		{"root", "000001ffffffffff", none, 0, false},
+		{"root with the drop-in", bind, bind, 0, false},
+		{"unreadable set", "garbage", none, 1000, true},
+	} {
+		if got := capabilitiesToDrop(fmt.Sprintf(status, tc.prm, tc.prm, tc.amb), tc.euid); got != tc.want {
+			t.Errorf("%s: capabilitiesToDrop = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if !capabilitiesToDrop("", 1000) {
+		t.Error("an unreadable status counted as holding nothing")
+	}
+}

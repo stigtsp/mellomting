@@ -123,16 +123,66 @@ func acmeStorageOverlaps(cfg *config.Config, configPath string) []string {
 	return config.ACMEStorageOverlaps(cfg, extra...)
 }
 
-// warnLeftoverCapabilities warns when serve starts with the ACME drop-in's
-// grant but without tls.acme. Such a process drops nothing, so the
-// capability stays with it under the sandbox. The usual cause is the drop-in
-// outliving the configuration that needed it; the installer does not
-// remove it, so this warning is the one place that notices.
-func warnLeftoverCapabilities(cfg *config.Config, log *slog.Logger) {
-	if cfg.Server.TLS.ACME == nil && holdsAmbientBindService() {
-		log.Warn("process holds CAP_NET_BIND_SERVICE, which only server.tls.acme uses; a leftover systemd drop-in is the likely cause",
-			"drop_in", systemd.ACMEDropInPath)
+// dropLeftoverCapabilities clears capabilities a non-root serve still holds
+// once every bind is done, before the sandbox, ACME or not: a setcap'd
+// binary, an attach-only daemon or a drop-in that outlived tls.acme would
+// otherwise carry them under the sandbox. ACME has already dropped by now,
+// so this finds nothing there. Root is left alone: running serve as root is
+// outside the supported deployments, and dropping its DAC capabilities
+// could break reloading files it reads by capability. A cgo build cannot
+// change every thread, so it warns instead.
+func dropLeftoverCapabilities(cfg *config.Config, log *slog.Logger) error {
+	if !capsPlatform {
+		return nil
 	}
+	status := procStatus()
+	if !capabilitiesToDrop(status, os.Geteuid()) {
+		return nil
+	}
+	var hint []any
+	if cfg.Server.TLS.ACME == nil && ambientBindService(status) {
+		// The installer does not remove the drop-in, so this is the one
+		// place that notices it outliving the configuration.
+		hint = []any{"cause", "a leftover systemd drop-in granting CAP_NET_BIND_SERVICE, which only server.tls.acme uses", "drop_in", systemd.ACMEDropInPath}
+	}
+	if cgoEnabled {
+		log.Warn("process holds capabilities, and a cgo build cannot drop them from every thread; they stay with it under the sandbox", hint...)
+		return nil
+	}
+	if err := dropCapabilities(); err != nil {
+		return err
+	}
+	log.Warn("process held capabilities it does not use; dropped them before the sandbox", hint...)
+	return nil
+}
+
+// capabilitiesToDrop reports whether a /proc/<pid>/status text shows a
+// capability in the permitted or ambient set of a process that is not root.
+// A set that cannot be read counts as held: dropping needs no privilege and
+// costs a process that holds nothing nothing.
+func capabilitiesToDrop(status string, euid int) bool {
+	if euid == 0 {
+		return false
+	}
+	for _, name := range []string{"CapPrm", "CapAmb"} {
+		v, ok := capField(status, name)
+		if !ok || v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func capField(status, name string) (uint64, bool) {
+	for line := range strings.SplitSeq(status, "\n") {
+		n, val, ok := strings.Cut(line, ":")
+		if !ok || n != name {
+			continue
+		}
+		v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64)
+		return v, err == nil
+	}
+	return 0, false
 }
 
 // capNetBindService is CAP_NET_BIND_SERVICE's bit (linux/capability.h).
@@ -143,15 +193,8 @@ const capNetBindService = 10
 // what root without it does not have, so root alone is not warned about.
 // Anything unreadable counts as absent: the answer only decides a warning.
 func ambientBindService(status string) bool {
-	for line := range strings.SplitSeq(status, "\n") {
-		name, val, ok := strings.Cut(line, ":")
-		if !ok || name != "CapAmb" {
-			continue
-		}
-		v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64)
-		return err == nil && v&(1<<capNetBindService) != 0
-	}
-	return false
+	v, ok := capField(status, "CapAmb")
+	return ok && v&(1<<capNetBindService) != 0
 }
 
 // privilegedBindError explains a permission error binding port 80 or 443.
