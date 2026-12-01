@@ -16,6 +16,7 @@ import (
 
 	"mellomting/internal/acme"
 	"mellomting/internal/config"
+	"mellomting/internal/topview/term"
 )
 
 // maxACMEReply bounds an /acme reply: at most ten domains, each with an
@@ -95,12 +96,12 @@ func acmeRetry(ctx context.Context, client *http.Client, domain string, out, err
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxACMEReply))
 	switch resp.StatusCode {
 	case http.StatusOK:
-		_, _ = out.Write(body)
+		fmt.Fprint(out, sanitizeLines(string(body)))
 		return 0
 	case http.StatusNotFound:
 		fmt.Fprintln(errw, "mellomting: acme retry: the daemon does not manage ACME certificates (it runs without server.tls.acme, or predates it)")
 	default:
-		fmt.Fprintf(errw, "mellomting: acme retry: %s\n", strings.TrimSpace(string(body)))
+		fmt.Fprintf(errw, "mellomting: acme retry: %s\n", term.Sanitize(strings.TrimSpace(string(body))))
 	}
 	return 1
 }
@@ -135,7 +136,19 @@ func printACME(ctx context.Context, w io.Writer, client *http.Client) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "CERTIFICATE\tVALID UNTIL\tRENEWS\tLAST ERROR")
 	for _, s := range sts {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Domain, stamp(s.NotAfter), stamp(s.RenewAt), orDash(s.LastError))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", term.Sanitize(s.Domain), stamp(s.NotAfter), stamp(s.RenewAt), orDash(term.Sanitize(s.LastError)))
 	}
 	_ = tw.Flush()
+}
+
+// sanitizeLines makes the daemon's answer safe for a terminal line by
+// line, keeping the line breaks Sanitize would drop. The last error in it
+// is CA problem text.
+func sanitizeLines(s string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		b.WriteString(term.Sanitize(line))
+		b.WriteByte('\n')
+	}
+	return b.String()
 }

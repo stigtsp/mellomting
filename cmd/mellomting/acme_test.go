@@ -81,3 +81,30 @@ func TestTopACMELines(t *testing.T) {
 		t.Fatalf("output without ACME: %q", out.String())
 	}
 }
+
+type hostileCerts struct{ stubCerts }
+
+func (hostileCerts) Status() []acme.DomainStatus {
+	return []acme.DomainStatus{{Domain: "a.example.net\x1b[2J", LastError: "bad\x1b]0;owned\x07 detail\r\x9b31m"}}
+}
+
+func (hostileCerts) Retry(string) error {
+	return fmt.Errorf("acme: \"x\x1b[31m\" is not a configured domain")
+}
+
+// LastError carries CA problem text and the daemon's answers are printed
+// to a terminal, so no escape or control sequence reaches it raw.
+func TestACMEOutputSanitized(t *testing.T) {
+	c := handlerClient(adminapi.Handler(inflight.New(), nil, nil, hostileCerts{}))
+	var out, errw bytes.Buffer
+	printACME(context.Background(), &out, c)
+	acmeRetry(context.Background(), c, "x", &out, &errw)
+	for name, s := range map[string]string{"stdout": out.String(), "stderr": errw.String()} {
+		if strings.ContainsAny(s, "\x1b\x07\r\u009b") {
+			t.Fatalf("%s carries a control sequence: %q", name, s)
+		}
+	}
+	if !strings.Contains(out.String(), "bad detail") || !strings.Contains(errw.String(), "not a configured domain") {
+		t.Fatalf("text lost: %q / %q", out.String(), errw.String())
+	}
+}
