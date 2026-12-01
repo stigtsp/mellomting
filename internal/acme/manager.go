@@ -416,6 +416,12 @@ func (m *Manager) attempt(parent context.Context, d string) {
 
 	res, err := m.obtain(ctx, parent, d, old, run)
 	m.checkSkew()
+	if err != nil && errors.Is(err, context.Canceled) && parent.Err() != nil {
+		// A shutdown, not a failure: the order already counts toward the
+		// ceilings, and restarts must not climb the backoff.
+		m.log.Info("acme attempt interrupted by shutdown", "domain", d)
+		return
+	}
 	if err != nil {
 		m.fail(d, err, run)
 		return

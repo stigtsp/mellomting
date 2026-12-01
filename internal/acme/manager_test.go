@@ -1117,6 +1117,34 @@ func TestRetryDuringFailingAttempt(t *testing.T) {
 	<-done
 }
 
+// A shutdown during an attempt is not a failure: the order counts toward
+// the ceilings, but the backoff does not climb, so restarts during first
+// issuance cannot push it to a day.
+func TestShutdownDuringAttemptNotAFailure(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	block := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	e.ca.set(func() { e.ca.blockOrder, e.ca.enteredOrder = block, entered })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.attempt(ctx, "api.example.net"); close(done) }()
+	<-entered
+	cancel()
+	close(block)
+	<-done
+	a, err := s.LoadAttempts("api.example.net", e.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Failures != 0 || !a.NextAttempt.IsZero() || len(a.Orders) != 1 {
+		t.Fatalf("attempts = %+v, want the order recorded and no failure", a)
+	}
+	if st := statusOf(t, m, "api.example.net"); st.LastError != "" {
+		t.Fatalf("last error = %q, want none", st.LastError)
+	}
+}
+
 func TestResumeRateLimitedKeepsOrder(t *testing.T) {
 	e := newEnv(t)
 	m, s := e.manager("api.example.net")
