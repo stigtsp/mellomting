@@ -208,7 +208,8 @@ func OperatorClass(problemType string) bool {
 	}
 	switch s {
 	case "unauthorized", "rejectedIdentifier", "caa", "badCSR",
-		"externalAccountRequired", "accountDeactivated":
+		"externalAccountRequired", "accountDeactivated",
+		"invalidContact", "unsupportedContact":
 		return true
 	}
 	return false

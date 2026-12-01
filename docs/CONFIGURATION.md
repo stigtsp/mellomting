@@ -194,7 +194,7 @@ server:
   tls:
     acme:
       domains: [llm.example.net]           # required
-      email: ops@example.net                # optional
+      email: ops@example.net                # optional; a plain address
       directory_url: https://acme-staging-v02.api.letsencrypt.org/directory
       storage_dir: /var/lib/mellomting/acme
       # eab:                                # only for a CA that requires account binding
@@ -212,7 +212,8 @@ server:
   system configuration, else `acme` under the per-user state directory
   (`~/.local/state/mellomting`). `config check` warns when a system install
   names a directory outside `/var/lib/mellomting`, which the unit leaves
-  read-only.
+  read-only. It may not be `/` or overlap the directory of the users file,
+  the pepper or the accounting log.
 - `eab`: `key_id` and `mac_key_file` together. The file holds the
   base64url MAC key and follows the same permission rules as the pepper.
 - `ca_root_file`: a PEM bundle that replaces the system roots when

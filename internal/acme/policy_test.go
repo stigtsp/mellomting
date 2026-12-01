@@ -175,7 +175,7 @@ func TestOperatorClassDaily(t *testing.T) {
 
 func TestOperatorClass(t *testing.T) {
 	const p = "urn:ietf:params:acme:error:"
-	for _, s := range []string{"unauthorized", "rejectedIdentifier", "caa", "badCSR", "externalAccountRequired", "accountDeactivated"} {
+	for _, s := range []string{"unauthorized", "rejectedIdentifier", "caa", "badCSR", "externalAccountRequired", "accountDeactivated", "invalidContact", "unsupportedContact"} {
 		if !OperatorClass(p + s) {
 			t.Errorf("%s should be operator class", s)
 		}

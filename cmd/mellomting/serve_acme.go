@@ -76,6 +76,9 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 			return err
 		}
 		a.StorageDir = dir
+		if errs := config.ACMEStorageConflicts(cfg); len(errs) > 0 {
+			return errors.New(strings.Join(errs, "; "))
+		}
 	}
 	return nil
 }

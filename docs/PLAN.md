@@ -2965,8 +2965,8 @@ Encrypt's limits:
   seven days. It is persisted apart from the backoff, and `acme retry` never
   clears it.
 - **Operator-class errors** (`unauthorized`, `rejectedIdentifier`, `caa`,
-  `badCSR`, `externalAccountRequired`, `accountDeactivated`) go straight to
-  the daily retry.
+  `badCSR`, `externalAccountRequired`, `accountDeactivated`,
+  `invalidContact`, `unsupportedContact`) go straight to the daily retry.
 - **Account.** The key is written before registering, and registration
   counts as an attempt. `accountDoesNotExist` (a reset private CA)
   re-registers once, inside the ceilings.

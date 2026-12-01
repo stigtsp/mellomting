@@ -78,6 +78,10 @@ func TestACMEValidation(t *testing.T) {
 		{"with cert_file", "", "    cert_file: /etc/c.pem\n    key_file: /etc/k.pem\n    acme:\n      domains: [a.example.net]\n", "tls.acme"},
 		{"unix listener", "  listen:\n    network: unix\n    address: /run/mellomting/m.sock\n    mode: '0660'\n", "    acme:\n      domains: [a.example.net]\n", "tls"},
 		{"port 80", "  listen:\n    network: tcp\n    address: \":80\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
+		{"port 0080", "  listen:\n    network: tcp\n    address: \":0080\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
+		{"port http", "  listen:\n    network: tcp\n    address: \":http\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
+		{"email display name", "", "    acme:\n      domains: [a.example.net]\n      email: 'Ops <ops@example.net>'\n", "tls.acme.email"},
+		{"email not an address", "", "    acme:\n      domains: [a.example.net]\n      email: ops\n", "tls.acme.email"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,6 +147,41 @@ func TestRootValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := Parse(acmeYAML("  listen:\n    network: tcp\n    address: 127.0.0.1:8080\n  root:\n" + tt.root))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error %v does not name %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestACMEStorageOverlap(t *testing.T) {
+	t.Parallel()
+
+	const auth = "auth:\n  users_file: /srv/m/keys/users.yaml\n  pepper_file: /srv/m/secret/auth.pepper\n"
+	const accounting = "accounting:\n  enabled: true\n  path: /srv/m/log/usage.jsonl\n"
+	tests := []struct {
+		name, storage, wantErr string
+	}{
+		{"root", "/", "would let the daemon write anywhere"},
+		{"users dir", "/srv/m/keys", "auth.users_file"},
+		{"under users dir", "/srv/m/keys/acme", "auth.users_file"},
+		{"above pepper dir", "/srv/m", "auth.pepper_file"},
+		{"pepper dir unclean", "/srv/m/secret/./", "auth.pepper_file"},
+		{"under accounting dir", "/srv/m/log/acme", "accounting.path"},
+		{"disjoint", "/srv/m/acme", ""},
+		{"sibling prefix", "/srv/m/keys2", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := string(acmeYAML(acmeListen+"  tls:\n    acme:\n      domains: [a.example.net]\n      storage_dir: "+tt.storage+"\n")) + auth + accounting
+			_, err := Parse([]byte(cfg))
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("Parse: %v", err)

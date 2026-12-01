@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -238,6 +239,7 @@ func validate(c *Config) error {
 	if c.ServesClients() {
 		errs = append(errs, validateServer(&c.Server)...)
 		errs = append(errs, validateAuth(&c.Auth)...)
+		errs = append(errs, ACMEStorageConflicts(c)...)
 	}
 	errs = append(errs, validateAttach(c.Attach)...)
 	errs = append(errs, validateSecurity(&c.Security)...)
@@ -408,8 +410,10 @@ func validateACME(s *Server) []string {
 	}
 	if s.Listen.Network == "tcp" {
 		// The HTTP-01 listener takes port 80, so the ingress cannot.
-		if _, port, err := net.SplitHostPort(s.Listen.Address); err == nil && (port == "80" || port == "http") {
-			errs = append(errs, "server.tls.acme: the listen address cannot use port 80, which serves HTTP-01 challenges")
+		if _, port, err := net.SplitHostPort(s.Listen.Address); err == nil {
+			if n, err := net.LookupPort("tcp", port); err == nil && n == 80 {
+				errs = append(errs, "server.tls.acme: the listen address cannot use port 80, which serves HTTP-01 challenges")
+			}
 		}
 	}
 
@@ -425,6 +429,13 @@ func validateACME(s *Server) []string {
 			errs = append(errs, fmt.Sprintf("server.tls.acme.domains: %q is listed twice", d))
 		}
 		seen[d] = true
+	}
+
+	if a.Email != "" {
+		// The bare address only: it becomes a mailto: contact URL.
+		if addr, err := mail.ParseAddress(a.Email); err != nil || addr.Name != "" || addr.Address != a.Email {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.email: %q must be a plain email address", a.Email))
+		}
 	}
 
 	if u, err := url.Parse(a.DirectoryURL); err != nil || u.Scheme != "https" || u.Host == "" ||
@@ -448,6 +459,46 @@ func validateACME(s *Server) []string {
 		}
 	}
 	return errs
+}
+
+// ACMEStorageConflicts refuses a storage_dir that overlaps the directory of
+// the users file, the pepper or the accounting log, in either direction.
+// The sandbox grants storage_dir read, write, create and remove, which must
+// not reach those files, and they must not share a tree with state the
+// daemon rewrites. serve calls it again once it has filled in the default.
+func ACMEStorageConflicts(c *Config) []string {
+	a := c.Server.TLS.ACME
+	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
+		return nil
+	}
+	dir := filepath.Clean(a.StorageDir)
+	if dir == "/" {
+		return []string{`server.tls.acme.storage_dir: "/" would let the daemon write anywhere`}
+	}
+	others := []struct{ name, path string }{
+		{"auth.users_file", c.Auth.UsersFile},
+		{"auth.pepper_file", c.Auth.PepperFile},
+	}
+	if c.Accounting.Enabled {
+		others = append(others, struct{ name, path string }{"accounting.path", c.Accounting.Path})
+	}
+	var errs []string
+	for _, o := range others {
+		if !filepath.IsAbs(o.path) {
+			continue
+		}
+		od := filepath.Dir(filepath.Clean(o.path))
+		if within(dir, od) || within(od, dir) {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s overlaps %s, the directory of %s; give it a directory of its own", dir, od, o.name))
+		}
+	}
+	return errs
+}
+
+// within reports whether p is base or below it; both are clean and absolute.
+func within(base, p string) bool {
+	rel, err := filepath.Rel(base, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // validACMEDomain accepts a lower-case LDH hostname. Upper case is refused
