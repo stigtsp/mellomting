@@ -520,11 +520,11 @@ func TestKeyFilesRefuseGroupBits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := s.LoadCert("a.example"); err == nil {
-		t.Error("0640 certificate.key accepted")
+	if _, _, err := s.LoadCert("a.example"); err == nil || !strings.Contains(err.Error(), "mode 0640") {
+		t.Errorf("0640 certificate.key: %v", err)
 	}
-	if _, _, err := s.LoadAccount(); err == nil {
-		t.Error("0640 account.key accepted")
+	if _, _, err := s.LoadAccount(); err == nil || !strings.Contains(err.Error(), "mode 0640") {
+		t.Errorf("0640 account.key: %v", err)
 	}
 	if _, _, ok := s.LoadOrder("a.example"); ok {
 		t.Error("0640 order.json accepted")
@@ -538,18 +538,25 @@ func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
 	if err := s.SaveCert("a.example", old.chain, old.key, CertMeta{NotAfter: old.notAfter}); err != nil {
 		t.Fatal(err)
 	}
-	// Crash after the key rename, before the chain rename.
-	if err := writeFileAtomic(filepath.Join(s.root, "a.example"), "certificate.key", next.key); err != nil {
+	if err := s.SaveOrder("a.example", "https://ca.example/o/1", next.key); err != nil {
+		t.Fatal(err)
+	}
+	// Crash after the chain rename, before the key rename.
+	if err := writeFileAtomic(filepath.Join(s.root, "a.example"), "certificate.pem", next.chain); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := s.LoadCert("a.example")
+	if err != nil {
+		t.Fatalf("order key not tried: %v", err)
+	}
+	if !cert.Leaf.NotAfter.Equal(next.notAfter) {
+		t.Errorf("got the old certificate")
+	}
+	if err := s.ClearOrder("a.example"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.LoadCert("a.example"); err == nil {
-		t.Fatal("mismatched key accepted")
-	}
-	if err := s.SaveOrder("a.example", "https://ca.example/o/1", old.key); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.LoadCert("a.example"); err != nil {
-		t.Fatalf("order key not tried: %v", err)
+		t.Error("mismatched pair accepted without the order key")
 	}
 }
 

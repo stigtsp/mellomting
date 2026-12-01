@@ -225,20 +225,23 @@ func parseCertMeta(b []byte) (CertMeta, error) {
 	return m, nil
 }
 
-// SaveCert stores the key, the chain and the metadata, in that order, each
-// by rename. A crash between renames can leave a new key beside the old chain
-// (LoadCert recovers the key from order.json) or a new chain beside the old
-// metadata (LoadCert ignores metadata whose expiry is not the chain's).
+// SaveCert stores the chain, the key and the metadata, in that order, each
+// by rename. A crash before the chain rename leaves the old pair intact. A
+// crash between the chain and key renames leaves the new chain beside the old
+// key; LoadCert recovers by trying the new key saved in order.json, so the
+// caller must clear the order only after SaveCert returns nil. A crash before
+// the metadata rename leaves metadata LoadCert ignores because its expiry is
+// not the chain's.
 func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) error {
 	dir := s.domainDir(domain)
 	mb, err := json.Marshal(meta)
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(dir, fileKey, keyPEM); err != nil {
+	if err := writeFileAtomic(dir, fileCert, chainPEM); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(dir, fileCert, chainPEM); err != nil {
+	if err := writeFileAtomic(dir, fileKey, keyPEM); err != nil {
 		return err
 	}
 	return writeFileAtomic(dir, fileMeta, mb)
@@ -250,7 +253,7 @@ func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) 
 // the metadata falls back to the leaf's expiry with no ARI window and no
 // renewal time, so the scheduler uses its default rule rather than a stale
 // renewal time. If the stored key does not match the chain, the key saved in
-// order.json is tried, which covers a crash between the key and chain writes.
+// order.json is tried, which covers a crash between the chain and key writes.
 func (s *Store) LoadCert(domain string) (*tls.Certificate, CertMeta, error) {
 	return loadCertFrom(s.domainDir(domain), domain)
 }
