@@ -565,9 +565,9 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 		}
 	}
 	placed, err := m.client.NewOrder(ctx, acct, o)
-	if p, ok := problemOf(err); ok && o.Replaces != "" &&
-		(p.Type == acme.ProblemTypeAlreadyReplaced || p.Status == http.StatusConflict) {
-		m.log.Warn("acme CA refused the replacement; ordering once without it", "domain", d, "problem", p.Type)
+	if o.Replaces != "" && m.refusesReplacement(err) {
+		p, _ := problemOf(err)
+		m.log.Warn("acme CA refused the replacement; ordering once without it", "domain", d, "problem", p.Type, "status", p.Status)
 		// Read now: the refusal's Retry-After must outlive a ceiling that
 		// stops the second order.
 		ra := m.headers.retryAfter(m.now())
@@ -610,6 +610,22 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 	return m.finalize(ctx, parent, d, acct, placed, key, keyPEM)
 }
 
+// refusesReplacement reports whether a newOrder carrying replaces failed in
+// a way an order without it may not. CAs disagree on how they say no: 409
+// alreadyReplaced, 403 unauthorized when another account (or this one before
+// it was registered again) issued the old certificate, 404 when a reset
+// private CA has never seen it. So any 4xx counts except those that say
+// "later", which the second order would only repeat sooner, and an unknown
+// account, which obtain answers by registering again.
+func (m *Manager) refusesReplacement(err error) bool {
+	p, ok := problemOf(err)
+	if !ok || p.Type == acme.ProblemTypeAccountDoesNotExist {
+		return false
+	}
+	return p.Type == acme.ProblemTypeAlreadyReplaced ||
+		(p.Status >= 400 && p.Status < 500 && !m.saysLater(err))
+}
+
 // finalize sends the CSR and downloads the certificate. Finalize gets at
 // least a minute even late in the attempt.
 func (m *Manager) finalize(ctx, parent context.Context, d string, acct acme.Account, o acme.Order, key *ecdsa.PrivateKey, keyPEM []byte) (*issued, error) {
@@ -641,8 +657,9 @@ var errNotResumable = errors.New("stored order cannot be resumed")
 // keeping (it is cleared) and a new order follows within the same attempt;
 // when true the attempt ends with res and err. Only a definite answer from
 // the CA clears the order: without one, a new order could be a duplicate.
-// An order that keeps failing, or is older than a week, is given up so it
-// cannot block renewal for good.
+// An order that keeps failing in a way that is neither transient nor a rate
+// limit, or that is older than a week, is given up so it cannot block
+// renewal for good.
 func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account) (res *issued, err error, done bool) {
 	so, ok := m.store.LoadOrder(d)
 	if !ok {
@@ -676,6 +693,12 @@ func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certifi
 		// that the CA wants a pause, which the persisted Retry-After
 		// already gives; counting either could abandon a good order and
 		// cost a duplicate. The age limit still applies.
+		return nil, err, true
+	}
+	if m.transient(err) {
+		// A CA outage or a lost connection says nothing about the order
+		// either, and an outage of a few hours would otherwise use up the
+		// count and reorder an order that may hold a certificate.
 		return nil, err, true
 	}
 	so.ResumeFailures++
@@ -1027,6 +1050,22 @@ func (m *Manager) definitive(err error) bool {
 	}
 	s := m.headers.lastStatus()
 	return s >= 400 && s < 500
+}
+
+// transient reports whether err is a timeout, a 5xx or a failure with no
+// response at all: the CA could not answer, rather than answered badly.
+func (m *Manager) transient(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if errors.As(err, new(localError)) {
+		return false
+	}
+	if p, ok := problemOf(err); ok {
+		return p.Status >= 500
+	}
+	s := m.headers.lastStatus()
+	return s == 0 || s >= 500
 }
 
 // saysLater reports whether the CA answered "not now": rate limiting, a

@@ -269,6 +269,64 @@ func TestReplacesFallback(t *testing.T) {
 	}
 }
 
+// A CA refuses a replacement in other words than alreadyReplaced: 403 when
+// another account issued the old certificate, 404 when a reset private CA
+// never saw it. Either gets exactly one order without replaces.
+func TestReplacesFallbackOnOtherRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		typ    string
+	}{
+		{http.StatusForbidden, "unauthorized"},
+		{http.StatusNotFound, "malformed"},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			e := newEnv(t)
+			s := e.store("api.example.net")
+			now := e.clock.Now()
+			oldRaw := e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+			m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+			e.ca.set(func() { e.ca.refuseReplaces, e.ca.refuseStatus, e.ca.refuseType = 1, tc.status, tc.typ })
+			m.cycle(context.Background())
+
+			e.ca.mu.Lock()
+			reps := append([]string(nil), e.ca.replaces...)
+			e.ca.mu.Unlock()
+			if len(reps) != 2 || reps[0] == "" || reps[1] != "" {
+				t.Fatalf("replaces sent = %q, want one with and one without", reps)
+			}
+			if n := orderRequests(e.ca); n != 2 {
+				t.Fatalf("order requests = %d, want 2", n)
+			}
+			if string(served(t, m, "api.example.net")) == string(oldRaw) {
+				t.Fatal("still serving the old certificate")
+			}
+		})
+	}
+}
+
+// A rate limit on an order with replaces says "later", not "not this
+// replacement": ordering again without it would only hit the limit sooner.
+func TestReplacesRateLimitedNoFallback(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.ca.set(func() {
+		e.ca.refuseReplaces, e.ca.refuseStatus, e.ca.refuseType = 1, http.StatusTooManyRequests, "rateLimited"
+		e.ca.replacesRA = "3600"
+	})
+	m.cycle(context.Background())
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: no fallback after a rate limit", n)
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if want := e.clock.Now().Add(time.Hour); !a.RetryAfter.Equal(want) {
+		t.Fatalf("RetryAfter = %v, want %v", a.RetryAfter, want)
+	}
+}
+
 func TestReplacesSentOnRenewal(t *testing.T) {
 	e := newEnv(t)
 	s := e.store("api.example.net")
@@ -856,10 +914,12 @@ func TestResumePlain404IsDefinitive(t *testing.T) {
 	}
 }
 
+// A CA that answers the order with something unreadable, again and again,
+// gets three tries before the order is given up.
 func TestResumeGivesUpAfterThreeFailures(t *testing.T) {
 	e := newEnv(t)
 	m, s := e.manager("api.example.net")
-	e.interrupt(m, func() { e.ca.orderGetErrors = 1 })
+	e.interrupt(m, func() { e.ca.orderGetGarbage = 1 })
 	for i := 1; i <= 3; i++ {
 		e.clock.Advance(25 * time.Hour)
 		m.cycle(context.Background())
@@ -874,6 +934,33 @@ func TestResumeGivesUpAfterThreeFailures(t *testing.T) {
 	m.cycle(context.Background())
 	if n := e.ca.orderCount(); n != 2 {
 		t.Fatalf("orders = %d, want 2 after giving up", n)
+	}
+}
+
+// An outage longer than three attempts must not give up an order that may
+// already hold a certificate: only the age limit applies to 5xx answers.
+func TestResumeOutageKeepsOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.interrupt(m, func() { e.ca.orderGetErrors = 1 })
+	for i := 1; i <= 4; i++ {
+		e.clock.Advance(25 * time.Hour)
+		m.cycle(context.Background())
+	}
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: an outage abandoned the stored order", n)
+	}
+	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
+		t.Fatalf("stored order %+v %v, want kept with no resume failures", o, ok)
+	}
+	e.ca.set(func() { e.ca.orderGetErrors = 0 })
+	e.clock.Advance(25 * time.Hour)
+	m.cycle(context.Background())
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: the stored order resumed", n)
+	}
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("not issued: %v", err)
 	}
 }
 

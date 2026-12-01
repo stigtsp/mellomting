@@ -105,6 +105,7 @@ type fakeCA struct {
 	failType        string        // problem type of a failed validation; connection when empty
 	orderGetErrors  int           // answer order fetches with 503 while positive
 	orderGetPlain   bool          // answer order fetches with a plain-text 404
+	orderGetGarbage int           // answer order fetches with 200 and a body that is not JSON while positive
 	orderGetRA      string        // answer order fetches with 429 rateLimited and this Retry-After
 	processingPolls int           // a finalized order reports processing this many times
 	dropFinalize    bool          // drop finalize unprocessed, then every request until down is cleared
@@ -113,6 +114,8 @@ type fakeCA struct {
 	notBeforeOffset time.Duration // issued certificates start this far from now
 	lifetime        time.Duration
 	refuseReplaces  int    // refuse this many orders that carry replaces, with alreadyReplaced
+	refuseStatus    int    // status of a refused replaces instead of 409
+	refuseType      string // problem type of a refused replaces instead of alreadyReplaced
 	orderRetryAfter string // answer newOrder with 429 rateLimited and this Retry-After
 	dropAfterFinal  bool   // process finalize, then drop every request until down is cleared
 	down            bool
@@ -404,6 +407,12 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusServiceUnavailable, "serverInternal", "try later")
 			return
 		}
+		if ca.count(func() int { return ca.orderGetGarbage }) > 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("<html>"))
+			return
+		}
 		ca.mu.Lock()
 		ra := ca.orderGetRA
 		ca.mu.Unlock()
@@ -488,7 +497,11 @@ func (ca *fakeCA) newOrder(w http.ResponseWriter, acct string, payload []byte) {
 		if ca.replacesRA != "" {
 			w.Header().Set("Retry-After", ca.replacesRA)
 		}
-		problem(w, http.StatusConflict, "alreadyReplaced", "certificate already replaced")
+		status, typ := http.StatusConflict, "alreadyReplaced"
+		if ca.refuseStatus != 0 {
+			status, typ = ca.refuseStatus, ca.refuseType
+		}
+		problem(w, status, typ, "replacement refused")
 		return
 	}
 	ca.newOrders++
