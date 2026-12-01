@@ -655,6 +655,39 @@ func stateDirWriteRename(t *testing.T, abi int) {
 	if err := bindTCP(t, reservePort(t)); err != nil {
 		t.Fatalf("control: pre-sandbox TCP bind expected, got %v", err)
 	}
+	foreign := filepath.Join(dir, "foreign.pepper")
+	if err := os.WriteFile(foreign, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(state, "scratch")
+	if err := os.WriteFile(scratch, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := truncOpen(scratch); err != nil {
+		t.Fatalf("control: pre-sandbox O_TRUNC open expected, got %v", err)
+	}
+	if _, err := os.ReadDir(state); err != nil {
+		t.Fatalf("control: pre-sandbox directory listing expected, got %v", err)
+	}
+	if err := os.Rename(scratch, outside); err != nil {
+		t.Fatalf("control: pre-sandbox rename out of the directory expected, got %v", err)
+	}
+	if err := os.Remove(outside); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(state, "linked.pem")
+	if err := os.Symlink(foreign, link); err != nil {
+		t.Fatalf("control: pre-sandbox symlink expected, got %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(foreign, link); err != nil {
+		t.Fatalf("control: pre-sandbox hard link expected, got %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := landlock.Apply(abi, sandbox.Policy{StateDirs: []string{state}}); err != nil {
 		t.Fatalf("apply at ABI %d: %v", abi, err)
@@ -683,6 +716,33 @@ func stateDirWriteRename(t *testing.T, abi int) {
 	if err := os.Mkdir(filepath.Join(state, "sub"), 0o700); !isLandlockDenial(err) {
 		t.Fatalf("ABI %d: mkdir in the state directory: expected Landlock denial, got %v", abi, err)
 	}
+	// Truncate is handled from ABI 3 and granted to nothing.
+	if abi >= 3 {
+		if err := truncOpen(final); !isLandlockDenial(err) {
+			t.Fatalf("ABI %d: O_TRUNC open in the state directory: expected Landlock denial, got %v", abi, err)
+		}
+	}
+	if _, err := os.ReadDir(state); !isLandlockDenial(err) {
+		t.Fatalf("ABI %d: listing the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	if err := os.Symlink(foreign, link); !isLandlockDenial(err) {
+		t.Fatalf("ABI %d: symlink in the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	// Moving a name across directories is denied at every ABI: ABI 1
+	// refuses all reparenting, later ABIs want Refer, which nothing is
+	// granted. Landlock reports a missing Refer as EXDEV, so callers can
+	// fall back to a copy.
+	if err := os.Rename(final, outside); !isReparentDenial(err) {
+		t.Fatalf("ABI %d: rename out of the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	if err := os.Link(foreign, link); !isReparentDenial(err) {
+		t.Fatalf("ABI %d: hard link from outside into the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	for _, p := range []string{outside, link} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Fatalf("ABI %d: %s exists after a refused operation", abi, p)
+		}
+	}
 	// TCP bind is handled from ABI 4; below it the kernel cannot be
 	// asked to refuse it.
 	if abi >= 4 {
@@ -690,6 +750,22 @@ func stateDirWriteRename(t *testing.T, abi int) {
 			t.Fatalf("ABI %d: bind TCP: expected Landlock denial, got %v", abi, err)
 		}
 	}
+}
+
+// truncOpen opens an existing file for writing with O_TRUNC.
+func truncOpen(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// isReparentDenial reports a Landlock refusal of a rename or link
+// across directories: EXDEV when only Refer is missing, EACCES when a
+// destination right is missing too.
+func isReparentDenial(err error) bool {
+	return isLandlockDenial(err) || errors.Is(err, unix.EXDEV)
 }
 
 // writeAndRename is the certificate store's write pattern. It opens

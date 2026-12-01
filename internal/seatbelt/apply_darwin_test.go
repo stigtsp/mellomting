@@ -4,6 +4,7 @@ package seatbelt
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -526,24 +528,29 @@ func confinedStateChild() {
 		}
 	}
 
-	if f, err := os.OpenFile(outside, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
-		fmt.Println("OUTSIDE-CREATE denied")
-	} else {
+	f, err := os.OpenFile(outside, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
 		f.Close()
-		fmt.Println("OUTSIDE-CREATE LEAKED")
 	}
+	reportDenial("OUTSIDE-CREATE", err)
 
 	// The grant is for regular files only: no directory, and no hard
 	// link naming an inode from outside the directory.
-	if err := os.Mkdir(filepath.Join(state, "sub"), 0o700); err != nil {
-		fmt.Println("STATE-MKDIR denied")
-	} else {
-		fmt.Println("STATE-MKDIR LEAKED")
-	}
-	if err := os.Link(os.Getenv("SB_FOREIGN_FILE"), filepath.Join(state, "linked.pem")); err != nil {
-		fmt.Println("STATE-LINK denied")
-	} else {
-		fmt.Println("STATE-LINK LEAKED")
+	reportDenial("STATE-MKDIR", os.Mkdir(filepath.Join(state, "sub"), 0o700))
+	reportDenial("STATE-LINK", os.Link(os.Getenv("SB_FOREIGN_FILE"), filepath.Join(state, "linked.pem")))
+}
+
+// reportDenial prints "<what> denied" only for the error Seatbelt
+// returns, EPERM, so an unrelated failure (a missing file, a typo in a
+// path) cannot pass for confinement.
+func reportDenial(what string, err error) {
+	switch {
+	case err == nil:
+		fmt.Println(what, "LEAKED")
+	case errors.Is(err, syscall.EPERM):
+		fmt.Println(what, "denied")
+	default:
+		fmt.Println(what, "FAILED for another reason:", err)
 	}
 }
 
