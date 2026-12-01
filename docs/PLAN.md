@@ -474,8 +474,11 @@ Do not use a normal short global `WriteTimeout` that breaks long LLM streams. In
 `max_connections` bounds accepted connections. At the cap a new
 connection displaces the longest-idle keep-alive connection and is refused
 only when none is idle, so idle sockets cannot hold every slot. One source
-(an IPv4 address or IPv6 /64) may hold an eighth of the cap; trusted
-proxies and a Unix socket are exempt.
+(an IPv4 address or IPv6 /64) may hold an eighth of the cap, but at least
+16 and at most the cap; trusted proxies and a Unix socket are exempt. The
+per-source count includes in-flight requests and SSE streams, not only
+idle sockets: only an agent attach hijacks its connection and stops
+counting.
 
 ## 9.2 Request compression
 

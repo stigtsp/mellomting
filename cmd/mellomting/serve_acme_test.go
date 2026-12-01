@@ -504,8 +504,11 @@ func TestIngressPerSource(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Server.MaxConnections = 1024
 	cfg.Server.Listen.Network = "tcp"
-	if got := ingressPerSource(cfg); got != 1024/ingressSourceShare {
-		t.Errorf("tcp: %d", got)
+	for maxConns, want := range map[int]int{1024: 128, 64: 16, 16: 16, 4: 4} {
+		cfg.Server.MaxConnections = maxConns
+		if got := ingressPerSource(cfg); got != want {
+			t.Errorf("max_connections %d: per source %d, want %d", maxConns, got, want)
+		}
 	}
 	cfg.Server.Listen.Network = "unix"
 	if got := ingressPerSource(cfg); got != 0 {

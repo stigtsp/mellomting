@@ -829,19 +829,26 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 	return srv
 }
 
-// ingressSourceShare sets the ingress's per-source connection cap as a
-// share of max_connections: a NAT'd office or a CI fleet behind one address
-// holds far fewer connections than an eighth of the cap, while one host can
-// no longer hold all of it. Trusted proxies, which carry everyone, are
-// exempt, and so is a Unix socket, whose peers have no address.
-const ingressSourceShare = 8
+// The ingress's per-source connection cap is an eighth of max_connections,
+// but never under ingressSourceFloor or over max_connections. It counts
+// in-flight requests and SSE streams as well as idle sockets, since only an
+// agent attach hijacks its connection: the floor keeps a host's parallel
+// streams under a small max_connections from being cut off at accept,
+// while one host can no longer hold the whole cap. Trusted proxies, which
+// carry everyone, are exempt, and so is a Unix socket, whose peers have no
+// address.
+const (
+	ingressSourceShare = 8
+	ingressSourceFloor = 16
+)
 
 // ingressPerSource is the ingress's per-source connection cap, 0 for none.
 func ingressPerSource(cfg *config.Config) int {
 	if cfg.Server.Listen.Network == "unix" {
 		return 0
 	}
-	return max(1, cfg.Server.MaxConnections/ingressSourceShare)
+	m := cfg.Server.MaxConnections
+	return min(m, max(m/ingressSourceShare, ingressSourceFloor))
 }
 
 // connLimit bounds a server's accepted connections (T-L15, PLAN §9.1): at
@@ -851,9 +858,9 @@ func ingressPerSource(cfg *config.Config) int {
 // sockets cannot hold every slot; only when none is idle is it refused,
 // and a source over its own cap is always refused. A refused connection is
 // closed at accept time, so a flood of idle sockets cannot exhaust fds.
-// StateHijacked releases a slot like StateClosed: net/http fires it as soon
-// as a handler hijacks the connection (SSE streaming, agent attach), which
-// then no longer counts.
+// StateHijacked releases a slot like StateClosed: net/http fires it when
+// a handler hijacks the connection (only agent attach does; SSE streams
+// flush over the connection and keep counting).
 type connLimit struct {
 	max, perSource int
 	exempt         []netip.Prefix
