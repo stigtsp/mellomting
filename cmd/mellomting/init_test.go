@@ -1414,8 +1414,8 @@ func TestInitEndToEnd(t *testing.T) {
 			"beta: a, b",
 			"gamma: b",
 			"initialized " + cfg,
-			"mellomting key create local --config " + cfg,
-			"mellomting serve --config " + cfg,
+			"mellomting key create local --config-dir " + filepath.Dir(cfg),
+			"mellomting serve --config-dir " + filepath.Dir(cfg),
 		} {
 			if !strings.Contains(stdout, want) {
 				t.Fatalf("stdout missing %q:\n%s", want, stdout)
@@ -1682,8 +1682,10 @@ func TestInitUser(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("dry run: code = %d stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stdout, filepath.Join(dir, "users.yaml")) || !strings.Contains(stdout, "admin_socket: "+sock) {
-		t.Fatalf("dry run did not name the per-user paths:\n%s", stdout)
+	// The users file and pepper are not named: they default to the
+	// configuration's directory.
+	if !strings.Contains(stdout, "admin_socket: "+sock) || strings.Contains(stdout, "users_file") {
+		t.Fatalf("dry run did not name the per-user admin socket, or named the auth files:\n%s", stdout)
 	}
 	if _, err := os.Lstat(xdg + "/config"); !os.IsNotExist(err) {
 		t.Fatalf("dry run created a directory: %v", err)
