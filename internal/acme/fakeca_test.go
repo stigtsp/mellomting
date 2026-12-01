@@ -60,6 +60,9 @@ type inProcess struct{ h http.Handler }
 const dropHeader = "X-Fake-Drop"
 
 func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	rec := httptest.NewRecorder()
 	t.h.ServeHTTP(rec, r)
 	if rec.Header().Get(dropHeader) != "" {
@@ -102,6 +105,7 @@ type fakeCA struct {
 	failType        string        // problem type of a failed validation; connection when empty
 	orderGetErrors  int           // answer order fetches with 503 while positive
 	orderGetPlain   bool          // answer order fetches with a plain-text 404
+	orderGetRA      string        // answer order fetches with 429 rateLimited and this Retry-After
 	processingPolls int           // a finalized order reports processing this many times
 	dropFinalize    bool          // drop finalize unprocessed, then every request until down is cleared
 	replacesRA      string        // Retry-After sent with a refused replaces
@@ -398,6 +402,14 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/order/"):
 		if ca.count(func() int { return ca.orderGetErrors }) > 0 {
 			problem(w, http.StatusServiceUnavailable, "serverInternal", "try later")
+			return
+		}
+		ca.mu.Lock()
+		ra := ca.orderGetRA
+		ca.mu.Unlock()
+		if ra != "" {
+			w.Header().Set("Retry-After", ra)
+			problem(w, http.StatusTooManyRequests, "rateLimited", "slow down")
 			return
 		}
 		if ca.count(func() int { return b2i(ca.orderGetPlain) }) > 0 {

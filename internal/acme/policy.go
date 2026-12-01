@@ -125,8 +125,8 @@ func (a Attempts) Succeeded() Attempts {
 // Allowed reports whether an order may be placed for domain now and, when it
 // may not, the earliest time every rule would permit it: the backoff
 // schedule, the CA's Retry-After, 3 orders an hour and 10 a day for the
-// domain, and 10 an hour across all domains. all holds every domain's record, including domain's own.
-// When allowed, the returned time is now.
+// domain, and 10 an hour across all domains. all holds every domain's
+// record, including domain's own. When allowed, the returned time is now.
 func Allowed(now time.Time, domain Attempts, all []Attempts) (time.Time, bool) {
 	at := later(domain.NextAttempt, domain.RetryAfter)
 	at = later(at, ceiling(domain.Orders, now, time.Hour, hourlyPerDomain))

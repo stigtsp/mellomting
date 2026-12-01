@@ -1019,3 +1019,50 @@ func TestRetryDuringFailingAttempt(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestResumeRateLimitedKeepsOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.interrupt(m, func() { e.ca.orderGetRA = "3600" })
+	e.clock.Advance(Backoff(1))
+	m.cycle(context.Background())
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: a rate-limited resume must not reorder", n)
+	}
+	o, ok := s.LoadOrder("api.example.net")
+	if !ok || o.ResumeFailures != 1 {
+		t.Fatalf("stored order %+v %v, want kept with one resume failure", o, ok)
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if want := e.clock.Now().Add(time.Hour); !a.RetryAfter.Equal(want) {
+		t.Fatalf("RetryAfter = %v, want %v", a.RetryAfter, want)
+	}
+}
+
+func TestResumeCanceledNotCounted(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.interrupt(m, func() {})
+	e.clock.Advance(Backoff(1))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.attempt(ctx, "api.example.net")
+	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
+		t.Fatalf("stored order %+v %v, want kept with no resume failure", o, ok)
+	}
+}
+
+func TestReplacesRefusalRetryAfterKeptWhenCeilingStops(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+	e.seedOrders(s, "api.example.net", 40*time.Minute, 20*time.Minute)
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.ca.set(func() { e.ca.refuseReplaces, e.ca.replacesRA = 1, "7200" })
+	m.cycle(context.Background())
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if want := e.clock.Now().Add(2 * time.Hour); !a.RetryAfter.Equal(want) {
+		t.Fatalf("RetryAfter = %v, want %v from the refusal", a.RetryAfter, want)
+	}
+}

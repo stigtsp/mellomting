@@ -568,7 +568,15 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 	if p, ok := problemOf(err); ok && o.Replaces != "" &&
 		(p.Type == acme.ProblemTypeAlreadyReplaced || p.Status == http.StatusConflict) {
 		m.log.Warn("acme CA refused the replacement; ordering once without it", "domain", d, "problem", p.Type)
+		// Read now: the refusal's Retry-After must outlive a ceiling that
+		// stops the second order.
+		ra := m.headers.retryAfter(m.now())
 		if err := m.admit(d); err != nil {
+			var le localError
+			if errors.As(err, &le) {
+				le.retryAfter = ra
+				err = le
+			}
 			return nil, err
 		}
 		o.Replaces = ""
@@ -662,6 +670,10 @@ func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certifi
 		m.log.Info("acme stored order not reusable; placing a new order", "domain", d, "detail", detail)
 		m.clearOrder(d)
 		return nil, nil, false
+	}
+	if errors.Is(err, context.Canceled) {
+		// Shutdown says nothing about the order.
+		return nil, err, true
 	}
 	so.ResumeFailures++
 	if serr := m.store.SaveOrder(d, so); serr != nil {
@@ -789,7 +801,7 @@ func (m *Manager) download(ctx context.Context, d string, acct acme.Account, cer
 	c := chains[0]
 	cert, err := checkIssued(d, c.ChainPEM, keyPEM, m.now())
 	if err != nil {
-		return nil, localError{err}
+		return nil, localError{err: err}
 	}
 	res := &issued{cert: cert, chain: c.ChainPEM, key: keyPEM}
 	// acmez fetches ARI with the chain when the directory offers it.
@@ -842,7 +854,10 @@ func (m *Manager) fail(d string, err error, run *attemptRun) {
 	now := m.now()
 	typ, detail := describe(err, run.secrets)
 	var ra time.Duration
-	if !errors.As(err, new(localError)) {
+	var le localError
+	if errors.As(err, &le) {
+		ra = le.retryAfter
+	} else {
 		ra = m.headers.retryAfter(now)
 	}
 	operator := OperatorClass(typ)
@@ -974,18 +989,25 @@ func isProblemType(err error, typ string) bool {
 // localError marks a failure of Mellomting's own (storage, a certificate
 // that fails its checks, a ceiling) rather than a CA response, so no CA
 // Retry-After is attributed to it.
-type localError struct{ err error }
+// retryAfter carries a CA Retry-After that came before the local failure.
+type localError struct {
+	err        error
+	retryAfter time.Duration
+}
 
 func (e localError) Error() string { return e.err.Error() }
 func (e localError) Unwrap() error { return e.err }
 
 func localf(format string, args ...any) error {
-	return localError{fmt.Errorf(format, args...)}
+	return localError{err: fmt.Errorf(format, args...)}
 }
 
 // definitive reports whether err is an answer that retrying will not
 // change: a 4xx from the CA, with or without a problem document, or a local
-// failure. A lost connection, a 5xx or a timeout is not.
+// failure. A lost connection, a 5xx or a timeout is not, and neither is a
+// 4xx that says "later": rate limiting, a request timeout or a stale nonce.
+// Treating those as final would give up a stored order and reorder at once,
+// against the CA's Retry-After.
 func (m *Manager) definitive(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
@@ -994,11 +1016,18 @@ func (m *Manager) definitive(err error) bool {
 		return true
 	}
 	if p, ok := problemOf(err); ok {
+		if p.Type == acme.ProblemTypeRateLimited || p.Type == acme.ProblemTypeBadNonce {
+			return false
+		}
 		// Status 0: a problem carried inside an order or authorization.
-		return p.Status < 500
+		return p.Status < 500 && !retryLater(p.Status)
 	}
 	s := m.headers.lastStatus()
-	return s >= 400 && s < 500
+	return s >= 400 && s < 500 && !retryLater(s)
+}
+
+func retryLater(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
 }
 
 // describe turns an error into a problem type and a detail fit for a log
