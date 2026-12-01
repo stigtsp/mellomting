@@ -296,6 +296,11 @@ func TestPebbleRestartLoop(t *testing.T) {
 	if n < 1 {
 		t.Fatalf("no order reached Pebble; the loop proves nothing. Pebble log:\n%s", p.proc.output())
 	}
+	// A certificate issued on the first run would also keep the count
+	// low, for the wrong reason.
+	if strings.Contains(p.proc.output(), "Processing finalization") {
+		t.Fatalf("an order reached finalize, so validation did not fail. Pebble log:\n%s", p.proc.output())
+	}
 	if n > 3 {
 		t.Fatalf("%d orders in a restart loop, want at most 3", n)
 	}
