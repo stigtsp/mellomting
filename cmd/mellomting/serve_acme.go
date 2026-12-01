@@ -35,12 +35,19 @@ const http01Address = ":80"
 
 // The port-80 server answers small GETs only, so its bounds are fixed
 // rather than configured. MaxHeaderBytes also bounds the path a redirect
-// echoes into Location.
+// echoes into Location. A validator sends its request at once, so a short
+// header timeout costs it nothing and frees a slot held by a stalled
+// sender quickly. The per-source cap stops one host from holding every
+// slot; the total is raised to match, since keep-alives are off and a slot
+// lives for at most one request, while staying well inside the unit's
+// descriptor limit.
 const (
-	http01Timeout        = 10 * time.Second
-	http01IdleTimeout    = 30 * time.Second
-	http01MaxHeaderBytes = 8 << 10
-	http01MaxConnections = 64
+	http01Timeout              = 10 * time.Second
+	http01HeaderTimeout        = 2 * time.Second
+	http01IdleTimeout          = 30 * time.Second
+	http01MaxHeaderBytes       = 8 << 10
+	http01MaxConnections       = 128
+	http01MaxSourceConnections = 4
 )
 
 // acmeHandshakeLogEvery is how often a failed handshake is logged with ACME on.
@@ -218,7 +225,7 @@ func readEABKey(path string) ([]byte, error) {
 // route is reachable over plain HTTP, with short fixed timeouts, no request
 // body, and its own connection cap so idle connections there cannot use up
 // the descriptors the ingress needs.
-func newHTTP01Server(cfg *config.Config, h http.Handler, log *slog.Logger) *http.Server {
+func newHTTP01Server(h http.Handler, log *slog.Logger) *http.Server {
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Body = http.MaxBytesReader(w, r.Body, 0)
@@ -226,12 +233,12 @@ func newHTTP01Server(cfg *config.Config, h http.Handler, log *slog.Logger) *http
 		}),
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 		MaxHeaderBytes:    http01MaxHeaderBytes,
-		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
+		ReadHeaderTimeout: http01HeaderTimeout,
 		ReadTimeout:       http01Timeout,
 		WriteTimeout:      http01Timeout,
 		IdleTimeout:       http01IdleTimeout,
 	}
-	limitConnections(srv, http01MaxConnections)
+	limitConnections(srv, http01MaxConnections, http01MaxSourceConnections)
 	// A validation fetch is one request. A connection kept open after it
 	// only holds one of the capped slots, and a client that idles there
 	// could keep the CA's own fetch out.

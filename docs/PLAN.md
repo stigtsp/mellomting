@@ -2880,8 +2880,10 @@ unprivileged process bind low ports; Seatbelt refuses binds after startup.
 
 Its own `http.Server`, not the ingress mux, with fixed short timeouts, a
 small header limit, no request body and its own connection cap, so idle
-connections there cannot use up the descriptors the ingress needs. In
-order:
+connections there cannot use up the descriptors the ingress needs. A
+per-source cap (an IPv4 address, or an IPv6 /64) and a header timeout
+fixed rather than taken from `server.read_header_timeout` keep one host
+from holding every slot against the CA's validators. In order:
 
 - A target that is not origin-form (absolute-form, `CONNECT`, `OPTIONS *`),
   or that contains `#`: 400. A conforming client never sends `#`; a hostile

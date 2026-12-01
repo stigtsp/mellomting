@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -254,7 +255,7 @@ func serveCmd(args []string) int {
 		if a, ok := ln.Addr().(*net.TCPAddr); ok {
 			port = a.Port
 		}
-		httpSrv = newHTTP01Server(cfg, acme.HTTPHandler(cfg.Server.TLS.ACME.Domains, port, d.certs), d.log)
+		httpSrv = newHTTP01Server(acme.HTTPHandler(cfg.Server.TLS.ACME.Domains, port, d.certs), d.log)
 		go func() { httpErr <- httpSrv.Serve(httpLn) }()
 		defer func() { _ = httpSrv.Close() }()
 	}
@@ -812,33 +813,76 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 		ReadTimeout:       cfg.Server.ReadHeaderTimeout.Duration() + cfg.Server.ReadBodyTimeout.Duration(),
 		IdleTimeout:       cfg.Server.IdleTimeout.Duration(),
 	}
-	limitConnections(srv, int64(cfg.Server.MaxConnections))
+	limitConnections(srv, int64(cfg.Server.MaxConnections), 0)
 	return srv
 }
 
 // limitConnections bounds srv's accepted connections (T-L15, PLAN §9.1):
-// connections above max are closed at accept time so a flood of idle
-// sockets cannot exhaust fds. StateClosed and StateHijacked both release a
-// slot; net/http fires StateHijacked as soon as a handler hijacks the
-// connection (SSE streaming), so a hijacked connection no longer counts
-// against the cap.
-func limitConnections(srv *http.Server, max int64) {
+// connections above max, or above perSource from one source when perSource
+// is positive, are closed at accept time so a flood of idle sockets cannot
+// exhaust fds and one host cannot hold every slot. StateClosed and
+// StateHijacked both release a slot; net/http fires StateHijacked as soon as
+// a handler hijacks the connection (SSE streaming), so a hijacked connection
+// no longer counts against the cap.
+func limitConnections(srv *http.Server, max int64, perSource int) {
 	var active atomic.Int64
+	var mu sync.Mutex
+	// Holds only sources with a connection open, so it is no larger than
+	// the number of open connections.
+	sources := map[string]int{}
 	srv.ConnState = func(c net.Conn, s http.ConnState) {
 		switch s {
 		case http.StateNew:
-			// If the counter exceeds the cap, close the connection. We
-			// do NOT compensate here: net/http still fires StateClosed
-			// for this connection once its serve loop ends, which is
-			// what releases the slot. Compensating here too would
+			// A refused connection is NOT released here: net/http still
+			// fires StateClosed for it once its serve loop ends, which is
+			// what releases both counts. Releasing here too would
 			// double-decrement and let the effective cap drift upward.
-			if active.Add(1) > max {
+			over := active.Add(1) > max
+			if perSource > 0 {
+				k := connSource(c.RemoteAddr())
+				mu.Lock()
+				sources[k]++
+				over = over || sources[k] > perSource
+				mu.Unlock()
+			}
+			if over {
 				_ = c.Close()
 			}
 		case http.StateClosed, http.StateHijacked:
 			active.Add(-1)
+			if perSource > 0 {
+				k := connSource(c.RemoteAddr())
+				mu.Lock()
+				if sources[k]--; sources[k] <= 0 {
+					delete(sources, k)
+				}
+				mu.Unlock()
+			}
 		}
 	}
+}
+
+// connSource is the key a per-source cap counts under: the IPv4 address, or
+// the IPv6 /64, which one host commonly holds whole.
+func connSource(a net.Addr) string {
+	var ip net.IP
+	switch a := a.(type) {
+	case *net.TCPAddr:
+		ip = a.IP
+	default:
+		host, _, err := net.SplitHostPort(a.String())
+		if err != nil {
+			return a.String()
+		}
+		ip = net.ParseIP(host)
+		if ip == nil {
+			return host
+		}
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
 }
 
 // sandboxPolicy builds the post-startup policy from validated

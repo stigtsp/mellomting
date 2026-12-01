@@ -320,9 +320,8 @@ func (l *oneConnListener) Close() error {
 func (l *oneConnListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 func TestHTTP01ServerClosesAfterOneRequest(t *testing.T) {
-	cfg := &config.Config{}
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	srv := newHTTP01Server(cfg, h, slog.New(slog.DiscardHandler))
+	srv := newHTTP01Server(h, slog.New(slog.DiscardHandler))
 	client, server := net.Pipe()
 	ln := &oneConnListener{conn: make(chan net.Conn, 1), done: make(chan struct{})}
 	ln.conn <- server
@@ -343,6 +342,70 @@ func TestHTTP01ServerClosesAfterOneRequest(t *testing.T) {
 	}
 	if _, err := br.ReadByte(); err != io.EOF {
 		t.Fatalf("read after response = %v, want EOF: the connection stayed open", err)
+	}
+}
+
+// sourceConn is a pipe that claims a TCP peer, for the per-source cap.
+type sourceConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c sourceConn) RemoteAddr() net.Addr { return c.remote }
+
+// One host holding connections open without sending a request cannot use up
+// the port-80 server: its connections past the per-source cap are closed at
+// once, and another host's validation fetch is still answered.
+func TestHTTP01ServerPerSourceCap(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	srv := newHTTP01Server(h, slog.New(slog.DiscardHandler))
+	ln := &oneConnListener{conn: make(chan net.Conn), done: make(chan struct{})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	dial := func(ip string) net.Conn {
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close() })
+		ln.conn <- sourceConn{server, &net.TCPAddr{IP: net.ParseIP(ip), Port: 40000}}
+		return client
+	}
+	for range http01MaxSourceConnections {
+		dial("192.0.2.1")
+	}
+
+	// Well inside the header timeout, so only a refusal closes it this soon.
+	over := dial("192.0.2.1")
+	_ = over.SetReadDeadline(time.Now().Add(http01HeaderTimeout / 4))
+	if _, err := over.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("connection past the per-source cap: read = %v, want EOF", err)
+	}
+
+	other := dial("198.51.100.7")
+	_ = other.SetDeadline(time.Now().Add(10 * time.Second))
+	go func() { _, _ = other.Write([]byte("GET /x HTTP/1.1\r\nHost: llm.example.net\r\n\r\n")) }()
+	resp, err := http.ReadResponse(bufio.NewReader(other), nil)
+	if err != nil {
+		t.Fatalf("another source's request: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("another source's request: status %d", resp.StatusCode)
+	}
+}
+
+func TestConnSource(t *testing.T) {
+	for _, tc := range []struct {
+		addr net.Addr
+		want string
+	}{
+		{&net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}, "192.0.2.1"},
+		{&net.TCPAddr{IP: net.ParseIP("::ffff:192.0.2.1"), Port: 1}, "192.0.2.1"},
+		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 1}, "2001:db8:1:2::"},
+		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:bbbb::9"), Port: 2}, "2001:db8:1:2::"},
+	} {
+		if got := connSource(tc.addr); got != tc.want {
+			t.Errorf("connSource(%v) = %q, want %q", tc.addr, got, tc.want)
+		}
 	}
 }
 

@@ -175,9 +175,11 @@ the admin socket for `mellomting top` and in the logs.
 ## The port-80 listener
 
 A dedicated `http.Server`, not the ingress mux, so no API route is
-reachable over plain HTTP. Short timeouts, no request body accepted, and
-its own connection cap (64) so idle connections cannot starve the ingress
-of file descriptors.
+reachable over plain HTTP. Short fixed timeouts, no request body accepted,
+and its own connection cap so idle connections cannot starve the ingress
+of file descriptors, with a per-source cap (IPv4 address or IPv6 /64) so
+one host cannot hold every slot against the validators. The values are
+the `http01*` constants in `cmd/mellomting/serve_acme.go`.
 
 - Requests whose target is not origin-form (absolute-form, CONNECT,
   `OPTIONS *`) or contains `#`: 400.
