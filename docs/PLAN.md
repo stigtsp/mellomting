@@ -478,7 +478,8 @@ only when none is idle, so idle sockets cannot hold every slot. One source
 16 and at most the cap; trusted proxies and a Unix socket are exempt. The
 per-source count includes in-flight requests and SSE streams, not only
 idle sockets: only an agent attach hijacks its connection and stops
-counting.
+counting. A source at its own cap displaces its own longest-idle
+connection, and is refused only when none of its connections is idle.
 
 ## 9.2 Request compression
 

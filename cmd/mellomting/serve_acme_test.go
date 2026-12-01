@@ -506,6 +506,34 @@ func TestConnLimitClosesDisplacedSocket(t *testing.T) {
 	}
 }
 
+// A source at its own cap displaces its own longest-idle connection, never
+// another source's, and is refused only when none of its own is idle.
+func TestConnLimitPerSourceDisplacesOwnIdle(t *testing.T) {
+	l := limitConnections(&http.Server{}, 10, 2, nil)
+	clock := time.Unix(0, 0)
+	l.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	other, otherc := fakeConnFrom(t, "198.51.100.7")
+	l.state(other, http.StateNew)
+	l.state(other, http.StateIdle)
+	a1, a1c := fakeConnFrom(t, "192.0.2.1")
+	a2, a2c := fakeConnFrom(t, "192.0.2.1")
+	l.state(a1, http.StateNew)
+	l.state(a1, http.StateIdle)
+	l.state(a2, http.StateNew)
+	l.state(a2, http.StateActive)
+	a3, a3c := fakeConnFrom(t, "192.0.2.1")
+	l.state(a3, http.StateNew)
+	if closedNow(a3c) || !closedNow(a1c) || closedNow(a2c) || closedNow(otherc) {
+		t.Fatal("at its cap the source did not displace exactly its own idle connection")
+	}
+	l.state(a3, http.StateActive)
+	a4, a4c := fakeConnFrom(t, "192.0.2.1")
+	l.state(a4, http.StateNew)
+	if !closedNow(a4c) || closedNow(otherc) {
+		t.Fatal("source with none idle admitted over its cap, or displaced another source")
+	}
+}
+
 // A trusted proxy carries every client, so it is not capped per source.
 func TestConnLimitExemptsTrustedProxy(t *testing.T) {
 	l := limitConnections(&http.Server{}, 10, 1, config.TrustedProxyPrefixes([]string{"10.0.0.0/8", config.TrustedProxyUnix}))

@@ -854,9 +854,9 @@ func ingressPerSource(cfg *config.Config) int {
 // connLimit bounds a server's accepted connections (T-L15, PLAN §9.1): at
 // most max, and at most perSource from one source (limiter.SourceKey) when
 // perSource is positive, peers inside exempt aside. At the total cap a new
-// connection displaces the longest-idle keep-alive connection, so idle
-// sockets cannot hold every slot; only when none is idle is it refused,
-// and a source over its own cap is always refused. A refused connection is
+// connection displaces the longest-idle keep-alive connection, and at its
+// source's cap that source's own longest-idle one, so idle sockets cannot
+// hold the slots; only when none is idle is it refused. A refused connection is
 // closed at accept time, so a flood of idle sockets cannot exhaust fds.
 // StateHijacked releases a slot like StateClosed: net/http fires it when
 // a handler hijacks the connection (only agent attach does; SSE streams
@@ -914,11 +914,15 @@ func (l *connLimit) admit(c net.Conn) (victim net.Conn, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e := &connEntry{source: l.sourceOf(c.RemoteAddr())}
-	if e.source != "" && l.sources[e.source] >= l.perSource {
-		return nil, false
-	}
-	if len(l.conns) >= l.max {
-		if victim = l.longestIdleLocked(); victim == nil {
+	// Only a source's own idle connection makes way at its cap, so one
+	// source never displaces another's to exceed its share.
+	atSource := e.source != "" && l.sources[e.source] >= l.perSource
+	if atSource || len(l.conns) >= l.max {
+		scope := ""
+		if atSource {
+			scope = e.source
+		}
+		if victim = l.longestIdleLocked(scope); victim == nil {
 			return nil, false
 		}
 		l.releaseLocked(victim)
@@ -930,12 +934,13 @@ func (l *connLimit) admit(c net.Conn) (victim net.Conn, ok bool) {
 	return victim, true
 }
 
-// longestIdleLocked is the connection idle the longest, nil when none is.
-func (l *connLimit) longestIdleLocked() net.Conn {
+// longestIdleLocked is the connection idle the longest, from source unless
+// that is "", and nil when none is.
+func (l *connLimit) longestIdleLocked(source string) net.Conn {
 	var oldest net.Conn
 	var since time.Time
 	for c, e := range l.conns {
-		if e.idle && (oldest == nil || e.idleSince.Before(since)) {
+		if e.idle && (source == "" || e.source == source) && (oldest == nil || e.idleSince.Before(since)) {
 			oldest, since = c, e.idleSince
 		}
 	}

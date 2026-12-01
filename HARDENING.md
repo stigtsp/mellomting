@@ -59,8 +59,8 @@ is a convenience, not the hardened profile. With it:
   its own connection cap, total and per source address. The ingress caps
   connections per source too (an eighth of `max_connections`, at least 16;
   trusted proxies exempt), counting in-flight requests and streams, and at
-  its total cap displaces the longest-idle keep-alive connection before
-  refusing.
+  either cap displaces the longest-idle keep-alive connection (at a
+  source's cap, that source's own) before refusing.
 - **Capabilities:** `CAP_NET_BIND_SERVICE` comes from a unit drop-in written
   only for `tls.acme`. serve binds ports 80 and 443, then clears every
   capability set on every thread, so the confined process holds none. On
