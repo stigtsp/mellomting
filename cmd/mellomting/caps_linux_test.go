@@ -12,9 +12,9 @@ import (
 )
 
 // Dropping capabilities is irreversible for the process, so the drop runs
-// in a re-executed copy of the test binary: a test process running as root
-// must not lose its own privileges halfway through the suite.
-const capsChildEnv = "MELLOMTING_CAPS_CHILD"
+// in a re-executed copy of the test binary, marked by capsChildEnv: a test
+// process running as root must not lose its own privileges halfway through
+// the suite.
 
 // capFields are the per-thread sets the drop must leave empty. The
 // bounding set is systemd's to control and is deliberately not checked.

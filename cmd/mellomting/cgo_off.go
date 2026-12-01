@@ -2,5 +2,5 @@
 
 package main
 
-// cgoEnabled reports whether cgo is linked; see cgo_on.go.
+// cgoEnabled reports whether the binary is built with cgo; see cgo_on.go.
 const cgoEnabled = false
