@@ -96,7 +96,8 @@ are accepted. It restricts the daemon to the resources it still needs:
   truncated fails.
 - Accept requests on listeners opened at startup.
 - With `tls.acme` only: read, write, create and remove regular files in
-  `storage_dir` (no directories; on macOS it can also be listed); connect
+  `storage_dir` (no directories; it can be listed, which opening a
+  directory to fsync it needs); connect
   to the CA's port, which the TCP rule allows to any host, so the CA
   client's host check is the control; and resolve names as above, when the
   directory URL names a host, as Let's Encrypt's does.
