@@ -105,7 +105,7 @@ type fakeCA struct {
 	failType        string        // problem type of a failed validation; connection when empty
 	orderGetErrors  int           // answer order fetches with 503 while positive
 	orderGetPlain   bool          // answer order fetches with a plain-text 404
-	orderGetGarbage int           // answer order fetches with 200 and a body that is not JSON while positive
+	orderGetGarbage int           // answer this many order fetches with 200 and a body that is not JSON
 	orderGetRA      string        // answer order fetches with 429 rateLimited and this Retry-After
 	processingPolls int           // a finalized order reports processing this many times
 	dropFinalize    bool          // drop finalize unprocessed, then every request until down is cleared
@@ -407,7 +407,7 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusServiceUnavailable, "serverInternal", "try later")
 			return
 		}
-		if ca.count(func() int { return ca.orderGetGarbage }) > 0 {
+		if ca.count(func() int { ca.orderGetGarbage--; return ca.orderGetGarbage + 1 }) > 0 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("<html>"))

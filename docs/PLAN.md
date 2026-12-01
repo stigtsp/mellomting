@@ -2974,8 +2974,7 @@ Encrypt's limits:
   that order instead of placing another. A stored order is cleared only on
   a definite answer from the CA; one refused with rate limiting is kept,
   not replaced by a new order, and so is one the CA cannot answer (5xx, no
-  response). One that fails to resume 3 times otherwise, or is older than
-  7 days, is given up.
+  response). One older than 7 days is given up.
 - **No duplicates.** An order is placed only when a domain has no usable
   certificate or its renewal time has come. A certificate that cannot be
   written is served from memory and not reordered before its renewal time;

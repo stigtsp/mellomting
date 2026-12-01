@@ -44,10 +44,9 @@ const (
 
 	downloadTries = 3
 
-	// A stored order is given up after this many failed resumes or this
-	// age, so one the CA never resolves cannot block renewal for good.
-	maxResumeFailures = 3
-	maxOrderAge       = 7 * 24 * time.Hour
+	// A stored order older than this is given up, so one the CA never
+	// resolves cannot block renewal for good.
+	maxOrderAge = 7 * 24 * time.Hour
 )
 
 // Config is what the manager needs from serve.
@@ -568,15 +567,9 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 	if o.Replaces != "" && m.refusesReplacement(err) {
 		p, _ := problemOf(err)
 		m.log.Warn("acme CA refused the replacement; ordering once without it", "domain", d, "problem", p.Type, "status", p.Status)
-		// Read now: the refusal's Retry-After must outlive a ceiling that
-		// stops the second order.
-		ra := m.headers.retryAfter(m.now())
+		// A ceiling that stops the second order leaves the refusal as the
+		// last response, so fail still records its Retry-After.
 		if err := m.admit(d); err != nil {
-			var le localError
-			if errors.As(err, &le) {
-				le.retryAfter = ra
-				err = le
-			}
 			return nil, err
 		}
 		o.Replaces = ""
@@ -623,7 +616,7 @@ func (m *Manager) refusesReplacement(err error) bool {
 		return false
 	}
 	return p.Type == acme.ProblemTypeAlreadyReplaced ||
-		(p.Status >= 400 && p.Status < 500 && !m.saysLater(err))
+		(p.Status >= 400 && p.Status < 500 && m.classify(err) == classDefinitive)
 }
 
 // finalize sends the CSR and downloads the certificate. Finalize gets at
@@ -651,22 +644,21 @@ func (m *Manager) finalize(ctx, parent context.Context, d string, acct acme.Acco
 
 // errNotResumable marks a stored order the CA no longer offers a
 // certificate for.
-var errNotResumable = errors.New("stored order cannot be resumed")
+var errNotResumable = localf("stored order cannot be resumed")
 
 // resume tries the stored order. When done is false there is none worth
 // keeping (it is cleared) and a new order follows within the same attempt;
-// when true the attempt ends with res and err. Only a definite answer from
-// the CA clears the order: without one, a new order could be a duplicate.
-// An order that keeps failing in a way that is neither transient nor a rate
-// limit, or that is older than a week, is given up so it cannot block
-// renewal for good.
+// when true the attempt ends with res and err. Only a definitive answer
+// clears the order: a rate limit, an outage or a shutdown says nothing about
+// it, and a new order then could be a duplicate. An order older than
+// maxOrderAge is given up so it cannot block renewal for good.
 func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account) (res *issued, err error, done bool) {
 	so, ok := m.store.LoadOrder(d)
 	if !ok {
 		return nil, nil, false
 	}
-	if so.ResumeFailures >= maxResumeFailures || m.now().Sub(so.Created) > maxOrderAge {
-		m.log.Warn("acme giving up on a stored order", "domain", d, "resume_failures", so.ResumeFailures)
+	if m.now().Sub(so.Created) > maxOrderAge {
+		m.log.Warn("acme giving up on a stored order", "domain", d, "created", so.Created)
 		m.clearOrder(d)
 		return nil, nil, false
 	}
@@ -682,28 +674,11 @@ func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certifi
 		return res, nil, true
 	case isProblemType(err, acme.ProblemTypeAccountDoesNotExist):
 		return nil, err, true
-	case errors.Is(err, errNotResumable) || m.definitive(err):
+	case m.classify(err) == classDefinitive:
 		_, detail := describe(err, nil)
 		m.log.Info("acme stored order not reusable; placing a new order", "domain", d, "detail", detail)
 		m.clearOrder(d)
 		return nil, nil, false
-	}
-	if errors.Is(err, context.Canceled) || m.saysLater(err) {
-		// Shutdown says nothing about the order, and a rate limit only
-		// that the CA wants a pause, which the persisted Retry-After
-		// already gives; counting either could abandon a good order and
-		// cost a duplicate. The age limit still applies.
-		return nil, err, true
-	}
-	if m.transient(err) {
-		// A CA outage or a lost connection says nothing about the order
-		// either, and an outage of a few hours would otherwise use up the
-		// count and reorder an order that may hold a certificate.
-		return nil, err, true
-	}
-	so.ResumeFailures++
-	if serr := m.store.SaveOrder(d, so); serr != nil {
-		m.log.Warn("acme stored order not updated", "domain", d, "error", serr)
 	}
 	return nil, err, true
 }
@@ -817,7 +792,7 @@ func (m *Manager) download(ctx context.Context, d string, acct acme.Account, cer
 		if err == nil && len(chains) == 0 {
 			err = localf("CA returned no certificate chain")
 		}
-		if err == nil || m.definitive(err) {
+		if err == nil || m.classify(err) == classDefinitive {
 			break
 		}
 	}
@@ -879,13 +854,11 @@ func (m *Manager) install(d string, res *issued) {
 func (m *Manager) fail(d string, err error, run *attemptRun) {
 	now := m.now()
 	typ, detail := describe(err, run.secrets)
-	var ra time.Duration
-	var le localError
-	if errors.As(err, &le) {
-		ra = le.retryAfter
-	} else {
-		ra = m.headers.retryAfter(now)
-	}
+	// The recorder is reset when the attempt starts, and a local failure
+	// follows a 2xx or no CA request at all, so any Retry-After here is the
+	// failing response's. The one exception, a ceiling stopping the replaces
+	// fallback, keeps the refusal's on purpose.
+	ra := m.headers.retryAfter(now)
 	operator := OperatorClass(typ)
 	msg := detail
 	if typ != "" {
@@ -968,11 +941,7 @@ func (m *Manager) refreshARI(ctx context.Context, d string) {
 		return
 	}
 	m.log.Info("acme renewal window changed", "domain", d, "renew_at", meta.RenewAt)
-	chain, key, err := pemOf(cert)
-	if err == nil {
-		err = m.store.SaveCert(d, chain, key, meta)
-	}
-	if err != nil {
+	if err := m.store.SaveMeta(d, meta); err != nil {
 		m.log.Warn("acme renewal time not saved", "domain", d, "error", err)
 	}
 }
@@ -1013,12 +982,10 @@ func isProblemType(err error, typ string) bool {
 }
 
 // localError marks a failure of Mellomting's own (storage, a certificate
-// that fails its checks, a ceiling) rather than a CA response, so no CA
-// Retry-After is attributed to it.
-// retryAfter carries a CA Retry-After that came before the local failure.
+// that fails its checks, a ceiling) rather than a CA response, so the last
+// response's status says nothing about it.
 type localError struct {
-	err        error
-	retryAfter time.Duration
+	err error
 }
 
 func (e localError) Error() string { return e.err.Error() }
@@ -1028,56 +995,49 @@ func localf(format string, args ...any) error {
 	return localError{err: fmt.Errorf(format, args...)}
 }
 
-// definitive reports whether err is an answer that retrying will not
-// change: a 4xx from the CA, with or without a problem document, or a local
-// failure. A lost connection, a 5xx or a timeout is not, and neither is a
-// 4xx that says "later": rate limiting, a request timeout or a stale nonce.
-// Treating those as final would give up a stored order and reorder at once,
-// against the CA's Retry-After.
-func (m *Manager) definitive(err error) bool {
+// errClass is what an error says about trying again.
+type errClass int
+
+const (
+	// classDefinitive: an answer retrying will not change, a 4xx from the
+	// CA, a local failure, or a 2xx whose body could not be used.
+	classDefinitive errClass = iota
+	// classLater: the CA said "not now": rate limiting, a request timeout
+	// or a stale nonce.
+	classLater
+	// classTransient: the CA could not answer, a timeout, a 5xx, no
+	// response at all, or a shutdown.
+	classTransient
+)
+
+// classify sorts err by the problem document when there is one, else by the
+// status of the last response. Treating "later" or "transient" as final
+// would give up a stored order and reorder at once, against the CA's
+// Retry-After.
+func (m *Manager) classify(err error) errClass {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
+		return classTransient
 	}
 	if errors.As(err, new(localError)) {
-		return true
+		return classDefinitive
 	}
-	if m.saysLater(err) {
-		return false
-	}
+	var status int
 	if p, ok := problemOf(err); ok {
+		if p.Type == acme.ProblemTypeRateLimited || p.Type == acme.ProblemTypeBadNonce {
+			return classLater
+		}
 		// Status 0: a problem carried inside an order or authorization.
-		return p.Status < 500
+		status = p.Status
+	} else if status = m.headers.lastStatus(); status == 0 {
+		return classTransient
 	}
-	s := m.headers.lastStatus()
-	return s >= 400 && s < 500
-}
-
-// transient reports whether err is a timeout, a 5xx or a failure with no
-// response at all: the CA could not answer, rather than answered badly.
-func (m *Manager) transient(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
+	switch {
+	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout:
+		return classLater
+	case status >= 500:
+		return classTransient
 	}
-	if errors.As(err, new(localError)) {
-		return false
-	}
-	if p, ok := problemOf(err); ok {
-		return p.Status >= 500
-	}
-	s := m.headers.lastStatus()
-	return s == 0 || s >= 500
-}
-
-// saysLater reports whether the CA answered "not now": rate limiting, a
-// request timeout or a stale nonce.
-func (m *Manager) saysLater(err error) bool {
-	later := func(status int) bool {
-		return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
-	}
-	if p, ok := problemOf(err); ok {
-		return p.Type == acme.ProblemTypeRateLimited || p.Type == acme.ProblemTypeBadNonce || later(p.Status)
-	}
-	return err != nil && !errors.As(err, new(localError)) && later(m.headers.lastStatus())
+	return classDefinitive
 }
 
 // describe turns an error into a problem type and a detail fit for a log

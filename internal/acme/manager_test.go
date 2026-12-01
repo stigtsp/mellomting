@@ -854,7 +854,7 @@ func TestStaleOrderDoesNotBlockRenewal(t *testing.T) {
 	}
 	e.clock.Advance(meta.RenewAt.Sub(e.clock.Now()) + time.Minute)
 	// order.json left behind for the certificate already served.
-	_, keyPEM, _ := pemOf(cur)
+	keyPEM, _ := encodeKey(cur.PrivateKey)
 	if err := s.SaveOrder("api.example.net", StoredOrder{URL: e.ca.base + "/order/1", Key: keyPEM, Created: e.clock.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -914,30 +914,23 @@ func TestResumePlain404IsDefinitive(t *testing.T) {
 	}
 }
 
-// A CA that answers the order with something unreadable, again and again,
-// gets three tries before the order is given up.
-func TestResumeGivesUpAfterThreeFailures(t *testing.T) {
+// A 2xx whose body cannot be read is a definitive answer: the order is
+// given up and a new one placed in the same attempt.
+func TestResumeMalformedAnswerIsDefinitive(t *testing.T) {
 	e := newEnv(t)
 	m, s := e.manager("api.example.net")
 	e.interrupt(m, func() { e.ca.orderGetGarbage = 1 })
-	for i := 1; i <= 3; i++ {
-		e.clock.Advance(25 * time.Hour)
-		m.cycle(context.Background())
-		if n := e.ca.orderCount(); n != 1 {
-			t.Fatalf("resume %d: orders = %d, want 1", i, n)
-		}
-		if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != i {
-			t.Fatalf("resume %d: stored order %+v %v", i, o, ok)
-		}
-	}
-	e.clock.Advance(25 * time.Hour)
+	e.clock.Advance(Backoff(1))
 	m.cycle(context.Background())
 	if n := e.ca.orderCount(); n != 2 {
-		t.Fatalf("orders = %d, want 2 after giving up", n)
+		t.Fatalf("orders = %d, want 2: a new order in the same attempt", n)
+	}
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("not issued: %v", err)
 	}
 }
 
-// An outage longer than three attempts must not give up an order that may
+// An outage over several attempts must not give up an order that may
 // already hold a certificate: only the age limit applies to 5xx answers.
 func TestResumeOutageKeepsOrder(t *testing.T) {
 	e := newEnv(t)
@@ -950,8 +943,8 @@ func TestResumeOutageKeepsOrder(t *testing.T) {
 	if n := orderRequests(e.ca); n != 1 {
 		t.Fatalf("order requests = %d, want 1: an outage abandoned the stored order", n)
 	}
-	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
-		t.Fatalf("stored order %+v %v, want kept with no resume failures", o, ok)
+	if _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order not kept")
 	}
 	e.ca.set(func() { e.ca.orderGetErrors = 0 })
 	e.clock.Advance(25 * time.Hour)
@@ -1116,9 +1109,8 @@ func TestResumeRateLimitedKeepsOrder(t *testing.T) {
 	if n := orderRequests(e.ca); n != 1 {
 		t.Fatalf("order requests = %d, want 1: a rate-limited resume must not reorder", n)
 	}
-	o, ok := s.LoadOrder("api.example.net")
-	if !ok || o.ResumeFailures != 0 {
-		t.Fatalf("stored order %+v %v, want kept and not counted as a failed resume", o, ok)
+	if _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order not kept")
 	}
 	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
 	if want := e.clock.Now().Add(time.Hour); !a.RetryAfter.Equal(want) {
@@ -1126,7 +1118,7 @@ func TestResumeRateLimitedKeepsOrder(t *testing.T) {
 	}
 }
 
-func TestResumeCanceledNotCounted(t *testing.T) {
+func TestResumeCanceledKeepsOrder(t *testing.T) {
 	e := newEnv(t)
 	m, s := e.manager("api.example.net")
 	e.interrupt(m, func() {})
@@ -1134,8 +1126,8 @@ func TestResumeCanceledNotCounted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	m.attempt(ctx, "api.example.net")
-	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
-		t.Fatalf("stored order %+v %v, want kept with no resume failure", o, ok)
+	if _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order not kept")
 	}
 }
 
@@ -1165,8 +1157,8 @@ func TestRateLimitsDoNotAbandonStoredOrder(t *testing.T) {
 	if n := orderRequests(e.ca); n != 1 {
 		t.Fatalf("order requests = %d, want 1: rate limits abandoned the stored order", n)
 	}
-	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
-		t.Fatalf("stored order %+v %v, want kept with no resume failures", o, ok)
+	if _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order not kept")
 	}
 	// The CA's answer comes back: the same order is resumed.
 	e.ca.set(func() { e.ca.orderGetRA = "" })

@@ -72,11 +72,10 @@ type Store struct {
 	parent string // storage_dir
 	issuer string // IssuerDir name
 	root   string // parent/issuer
-	fresh  map[string]bool
 }
 
-// OpenStore creates storageDir/<issuer>/<domain> (0700) for every domain and
-// records which were created now. Directories are made here and nowhere
+// OpenStore creates storageDir/<issuer>/<domain> (0700) for every domain.
+// Directories are made here and nowhere
 // else: the sandbox applied afterwards denies mkdir.
 func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error) {
 	if !filepath.IsAbs(storageDir) {
@@ -87,7 +86,6 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 		parent: filepath.Clean(storageDir),
 		issuer: issuer,
 		root:   filepath.Join(filepath.Clean(storageDir), issuer),
-		fresh:  make(map[string]bool, len(domains)),
 	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, fmt.Errorf("acme storage: %w", err)
@@ -115,7 +113,6 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 			if err := s.SaveAttempts(d, Attempts{}); err != nil {
 				return nil, fmt.Errorf("acme storage: %w", err)
 			}
-			s.fresh[d] = true
 		case err != nil:
 			return nil, fmt.Errorf("acme storage: %w", err)
 		case !fi.IsDir():
@@ -139,10 +136,6 @@ func requireDir(p string) error {
 	}
 	return nil
 }
-
-// WasNew reports whether OpenStore created the domain's directory, meaning
-// it has never been attempted.
-func (s *Store) WasNew(domain string) bool { return s.fresh[domain] }
 
 func (s *Store) domainDir(domain string) string { return filepath.Join(s.root, domain) }
 
@@ -253,6 +246,15 @@ func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) 
 	return writeFileAtomic(dir, fileMeta, mb)
 }
 
+// SaveMeta replaces certificate.json alone, for a renewal window that moved.
+func (s *Store) SaveMeta(domain string, meta CertMeta) error {
+	mb, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.domainDir(domain), fileMeta, mb)
+}
+
 // LoadCert reads the domain's certificate. It refuses one whose leaf does
 // not name exactly the domain. Metadata that is unreadable, or whose expiry
 // differs from the leaf's (left over from another certificate), is ignored:
@@ -343,26 +345,24 @@ func (s *Store) SaveAttempts(domain string, a Attempts) error {
 }
 
 type orderFile struct {
-	URL            string    `json:"url"`
-	Key            string    `json:"key"`
-	Created        time.Time `json:"created,omitzero"`
-	ResumeFailures int       `json:"resume_failures,omitempty"`
+	URL     string    `json:"url"`
+	Key     string    `json:"key"`
+	Created time.Time `json:"created,omitzero"`
 }
 
 // StoredOrder is order.json: the in-flight order, the certificate key chosen
-// for it, when it was placed and how many attempts to resume it have failed,
-// so a stored order that never resolves is eventually given up.
+// for it, and when it was placed, so a stored order that never resolves is
+// eventually given up.
 type StoredOrder struct {
-	URL            string
-	Key            []byte
-	Created        time.Time
-	ResumeFailures int
+	URL     string
+	Key     []byte
+	Created time.Time
 }
 
 // SaveOrder records the in-flight order so a restart can resume rather than
 // place a second order.
 func (s *Store) SaveOrder(domain string, o StoredOrder) error {
-	b, err := json.Marshal(orderFile{URL: o.URL, Key: string(o.Key), Created: o.Created, ResumeFailures: o.ResumeFailures})
+	b, err := json.Marshal(orderFile{URL: o.URL, Key: string(o.Key), Created: o.Created})
 	if err != nil {
 		return err
 	}
@@ -378,10 +378,10 @@ func (s *Store) LoadOrder(domain string) (StoredOrder, bool) {
 		return StoredOrder{}, false
 	}
 	var o orderFile
-	if json.Unmarshal(b, &o) != nil || o.URL == "" || o.Key == "" || o.ResumeFailures < 0 {
+	if json.Unmarshal(b, &o) != nil || o.URL == "" || o.Key == "" {
 		return StoredOrder{}, false
 	}
-	return StoredOrder{URL: o.URL, Key: []byte(o.Key), Created: o.Created, ResumeFailures: o.ResumeFailures}, true
+	return StoredOrder{URL: o.URL, Key: []byte(o.Key), Created: o.Created}, true
 }
 
 // ClearOrder removes the stored order; a missing one is not an error.

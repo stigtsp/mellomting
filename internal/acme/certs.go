@@ -88,16 +88,6 @@ func checkIssued(domain string, chainPEM, keyPEM []byte, now time.Time) (*tls.Ce
 	return &c, nil
 }
 
-// pemOf re-encodes a loaded certificate, so metadata can be rewritten
-// through SaveCert, the only metadata writer the sandboxed store has.
-func pemOf(c *tls.Certificate) (chainPEM, keyPEM []byte, err error) {
-	for _, der := range c.Certificate {
-		chainPEM = append(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	}
-	keyPEM, err = encodeKey(c.PrivateKey)
-	return chainPEM, keyPEM, err
-}
-
 func encodeKey(k any) ([]byte, error) {
 	if _, ok := k.(*ecdsa.PrivateKey); !ok {
 		return nil, errors.New("certificate key is not ECDSA")

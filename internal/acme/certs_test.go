@@ -32,24 +32,6 @@ func TestCheckIssued(t *testing.T) {
 	}
 }
 
-func TestPEMRoundTrip(t *testing.T) {
-	clock := newFakeClock()
-	ca := newFakeCA(t, clock)
-	now := clock.Now()
-	chain, key, _ := ca.issue("api.example.net", now, now.Add(day90))
-	c, err := checkIssued("api.example.net", chain, key, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	chain2, key2, err := pemOf(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checkIssued("api.example.net", chain2, key2, now); err != nil {
-		t.Fatalf("re-encoded pair does not load: %v", err)
-	}
-}
-
 func TestCapDetail(t *testing.T) {
 	short := "rate limited"
 	if got := capDetail(short, 512); got != short {

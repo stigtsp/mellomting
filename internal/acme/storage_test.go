@@ -81,24 +81,14 @@ func TestIssuerDir(t *testing.T) {
 	}
 }
 
-func TestOpenStoreCreatesAndRecordsNew(t *testing.T) {
+func TestOpenStoreCreates(t *testing.T) {
 	root := t.TempDir()
-	s := openTestStore(t, root, "a.example", "b.example")
+	openTestStore(t, root, "a.example", "b.example")
 	for _, d := range []string{"a.example", "b.example"} {
 		fi, err := os.Stat(filepath.Join(root, IssuerDir(testDirectory), d))
 		if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
 			t.Fatalf("%s: %v %v", d, fi, err)
 		}
-		if !s.WasNew(d) {
-			t.Errorf("%s should be new", d)
-		}
-	}
-	s = openTestStore(t, root, "a.example", "c.example")
-	if s.WasNew("a.example") || !s.WasNew("c.example") {
-		t.Error("WasNew after reopen wrong")
-	}
-	if s.WasNew("unknown.example") {
-		t.Error("unknown domain must not be new")
 	}
 }
 
@@ -228,6 +218,25 @@ func TestCertRoundTrip(t *testing.T) {
 	fi, _ := os.Stat(filepath.Join(s.root, "a.example", "certificate.key"))
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("key mode %v", fi.Mode())
+	}
+}
+
+func TestSaveMetaKeepsPair(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(48*time.Hour), "a.example")
+	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	meta := CertMeta{NotAfter: c.notAfter, ARI: &Window{Start: t0, End: t0.Add(time.Hour)}, RenewAt: t0}
+	if err := s.SaveMeta("a.example", meta); err != nil {
+		t.Fatal(err)
+	}
+	cert, got, err := s.LoadCert("a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ARI == nil || !got.RenewAt.Equal(t0) || cert.Leaf.NotAfter.Unix() != c.notAfter.Unix() {
+		t.Errorf("after SaveMeta: %+v", got)
 	}
 }
 
@@ -367,14 +376,14 @@ func TestOrderRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	o, ok := s.LoadOrder("a.example")
-	if !ok || o.URL != "https://ca.example/order/1" || string(o.Key) != string(key) || o.ResumeFailures != 0 {
+	if !ok || o.URL != "https://ca.example/order/1" || string(o.Key) != string(key) {
 		t.Errorf("%+v %v", o, ok)
 	}
 	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	if err := s.SaveOrder("a.example", StoredOrder{URL: o.URL, Key: o.Key, Created: created, ResumeFailures: 2}); err != nil {
+	if err := s.SaveOrder("a.example", StoredOrder{URL: o.URL, Key: o.Key, Created: created}); err != nil {
 		t.Fatal(err)
 	}
-	if o, ok = s.LoadOrder("a.example"); !ok || !o.Created.Equal(created) || o.ResumeFailures != 2 {
+	if o, ok = s.LoadOrder("a.example"); !ok || !o.Created.Equal(created) {
 		t.Errorf("%+v %v", o, ok)
 	}
 	if err := s.ClearOrder("a.example"); err != nil {
