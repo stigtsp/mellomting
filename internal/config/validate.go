@@ -542,9 +542,10 @@ func ACMEStorageConflicts(c *Config) []string {
 // MakeSym; Seatbelt creates regular files only) nor remove a directory, so
 // neither rule can be undone. A relative path is taken against the working
 // directory, as serve opens it. A resolution error other than "does not
-// exist" refuses. A storage_dir that does not exist yet has nothing to
-// compare.
-func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
+// exist" refuses, wrapped so a caller can tell a check it could not run
+// (fs.ErrPermission) from a conflict. A storage_dir that does not exist yet
+// has nothing to compare.
+func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []error {
 	a := c.Server.TLS.ACME
 	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
 		return nil
@@ -558,21 +559,21 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 		sd, err = os.Stat(root)
 	}
 	if err != nil {
-		return []string{fmt.Sprintf("server.tls.acme.storage_dir: %v", err)}
+		return []error{fmt.Errorf("server.tls.acme.storage_dir: %w", err)}
 	}
-	var errs []string
+	var errs []error
 	for _, o := range append(acmeProtected(c), extra...) {
 		if o.Path == "" {
 			continue
 		}
 		dir, err := resolvedParent(o.Path)
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
+			errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %w", o.Name, o.Path, err))
 			continue
 		}
 		for d := dir; d != ""; d = parentDir(d) {
 			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
-				errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
+				errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
 				break
 			}
 		}
@@ -582,12 +583,12 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 			return err
 		}
 		if e.Type()&fs.ModeSymlink != 0 {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is a symlink; nothing under storage_dir may be one", p))
+			errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %s is a symlink; nothing under storage_dir may be one", p))
 		}
 		return nil
 	})
 	if err != nil {
-		errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %v", err))
+		errs = append(errs, fmt.Errorf("server.tls.acme.storage_dir: %w", err))
 	}
 	return errs
 }

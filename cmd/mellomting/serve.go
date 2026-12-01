@@ -164,7 +164,11 @@ func serveCmd(args []string) int {
 		// storage_dir exists now (OpenStore made it) and the sandbox, which
 		// grants it, is still to come.
 		if errs := acmeStorageOverlaps(cfg, resolved); len(errs) > 0 {
-			err = errors.New(strings.Join(errs, "; "))
+			msgs := make([]string, len(errs))
+			for i, e := range errs {
+				msgs[i] = e.Error()
+			}
+			err = errors.New(strings.Join(msgs, "; "))
 		}
 	}
 	if err != nil {

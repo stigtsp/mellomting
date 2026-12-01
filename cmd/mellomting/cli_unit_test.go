@@ -598,3 +598,29 @@ func TestConfigCheckCgoMatchesServe(t *testing.T) {
 		}
 	}
 }
+
+// A mellomting-group member cannot walk the daemon user's 0700 storage_dir:
+// config check warns that serve repeats the check rather than failing a
+// valid configuration.
+func TestACMEFindingsUnreadableStorageWarns(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a 0000 directory")
+	}
+	storage := filepath.Join(t.TempDir(), "acme")
+	if err := os.Mkdir(storage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(storage, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(storage, 0o700) })
+	c := &config.Config{}
+	c.Server.TLS.ACME = &config.ACME{StorageDir: storage}
+	warns, errs := acmeFindings(c, filepath.Join(t.TempDir(), "config.yaml"), false, false, testHome)
+	if len(errs) != 0 {
+		t.Fatalf("errs = %v, want none", errs)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "serve repeats the check") {
+		t.Fatalf("warns = %v, want the unchecked storage_dir", warns)
+	}
+}

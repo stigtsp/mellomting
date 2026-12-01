@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -43,7 +45,17 @@ func acmeFindings(cfg *config.Config, configPath string, system, cgo bool, geten
 		}
 	}
 	if effective != nil {
-		errs = append(errs, acmeStorageOverlaps(effective, configPath)...)
+		// A group member checking a system install cannot walk the daemon
+		// user's 0700 storage_dir. That is not a fault in the
+		// configuration, and serve repeats the check as the daemon user,
+		// fail-closed.
+		for _, err := range acmeStorageOverlaps(effective, configPath) {
+			if errors.Is(err, fs.ErrPermission) {
+				warns = append(warns, err.Error()+"; not checked here, serve repeats the check as the daemon user")
+			} else {
+				errs = append(errs, err.Error())
+			}
+		}
 	}
 	if system && a.StorageDir != "" {
 		rel, err := filepath.Rel(systemd.StateDir, filepath.Clean(a.StorageDir))

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,9 +225,13 @@ func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 		if errs := ACMEStorageConflicts(c); len(errs) != 0 {
 			t.Fatalf("lexical check already refuses it: %v", errs)
 		}
-		errs := strings.Join(ACMEStorageOverlaps(c, extra...), "; ")
-		if want == "" && errs != "" || !strings.Contains(errs, want) {
-			t.Errorf("storage_dir %s: errs %q, want %q", c.Server.TLS.ACME.StorageDir, errs, want)
+		errs := errors.Join(ACMEStorageOverlaps(c, extra...)...)
+		msg := ""
+		if errs != nil {
+			msg = errs.Error()
+		}
+		if want == "" && msg != "" || !strings.Contains(msg, want) {
+			t.Errorf("storage_dir %s: errs %q, want %q", c.Server.TLS.ACME.StorageDir, msg, want)
 		}
 	}
 	// Each case has its own tree, so rule 2 sees only its own links.
@@ -309,7 +314,7 @@ func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 	_, _, c = setup()
 	c.Server.TLS.ACME.StorageDir = wd
 	c.Accounting.Enabled, c.Accounting.Path = true, "usage.jsonl"
-	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "accounting.path") {
+	if errs := errors.Join(ACMEStorageOverlaps(c)...); errs == nil || !strings.Contains(errs.Error(), "accounting.path") {
 		t.Errorf("relative accounting path in storage_dir: errs = %v", errs)
 	}
 

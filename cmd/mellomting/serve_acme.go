@@ -106,10 +106,10 @@ var executablePath = os.Executable
 // acmeStorageOverlaps runs config.ACMEStorageOverlaps with what serve knows
 // beyond the configuration: the configuration file, and the executable, which
 // a user install keeps under the home directory a storage_dir could cover.
-func acmeStorageOverlaps(cfg *config.Config, configPath string) []string {
+func acmeStorageOverlaps(cfg *config.Config, configPath string) []error {
 	abs, err := filepath.Abs(configPath)
 	if err != nil {
-		return []string{fmt.Sprintf("server.tls.acme.storage_dir: locating the configuration file to check it is outside: %v", err)}
+		return []error{fmt.Errorf("server.tls.acme.storage_dir: locating the configuration file to check it is outside: %w", err)}
 	}
 	extra := []config.NamedPath{{Name: "the configuration file", Path: abs}}
 	exe, err := executablePath()
@@ -117,7 +117,7 @@ func acmeStorageOverlaps(cfg *config.Config, configPath string) []string {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
 	if err != nil {
-		return []string{fmt.Sprintf("server.tls.acme.storage_dir: locating the executable to check it is outside: %v", err)}
+		return []error{fmt.Errorf("server.tls.acme.storage_dir: locating the executable to check it is outside: %w", err)}
 	}
 	extra = append(extra, config.NamedPath{Name: "the mellomting executable", Path: exe})
 	return config.ACMEStorageOverlaps(cfg, extra...)

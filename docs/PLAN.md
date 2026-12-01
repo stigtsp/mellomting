@@ -2893,7 +2893,9 @@ server:
   resolved directory and its ancestors with the resolved `storage_dir` by
   `os.SameFile`, and refuse any symlink under `storage_dir`; the confined
   daemon can create neither a symlink nor a directory there, so no lookup
-  can later be redirected through it.
+  can later be redirected through it. `config check` run by a user who
+  cannot read `storage_dir` (a group member on a system install) warns
+  instead: serve repeats the check as the daemon user and still refuses.
 
 ## 68.2 Ports and capabilities
 

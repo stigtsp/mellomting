@@ -633,15 +633,15 @@ func TestACMEStorageOverlapsExecutableAndConfig(t *testing.T) {
 		c.Server.TLS.ACME = &config.ACME{StorageDir: filepath.Join(home, storage)}
 		return c
 	}
-	if errs := acmeStorageOverlaps(cfgFor(".local"), configPath); len(errs) != 1 || !strings.Contains(errs[0], "contains the mellomting executable") {
+	if errs := acmeStorageOverlaps(cfgFor(".local"), configPath); len(errs) != 1 || !strings.Contains(errs[0].Error(), "contains the mellomting executable") {
 		t.Fatalf("storage_dir above the executable: errs = %v", errs)
 	}
-	if errs := acmeStorageOverlaps(cfgFor(".config"), configPath); len(errs) != 1 || !strings.Contains(errs[0], "configuration file") {
+	if errs := acmeStorageOverlaps(cfgFor(".config"), configPath); len(errs) != 1 || !strings.Contains(errs[0].Error(), "configuration file") {
 		t.Fatalf("storage_dir above the configuration: errs = %v", errs)
 	}
 	// --config given relative to the working directory.
 	t.Chdir(filepath.Join(home, ".config/mellomting"))
-	if errs := acmeStorageOverlaps(cfgFor(".config"), "config.yaml"); len(errs) != 1 || !strings.Contains(errs[0], "configuration file") {
+	if errs := acmeStorageOverlaps(cfgFor(".config"), "config.yaml"); len(errs) != 1 || !strings.Contains(errs[0].Error(), "configuration file") {
 		t.Fatalf("relative configuration path above storage_dir: errs = %v", errs)
 	}
 	if errs := acmeStorageOverlaps(cfgFor(".local/state/mellomting/acme"), configPath); len(errs) != 0 {
