@@ -359,7 +359,7 @@ func TestAttemptsNewVsExisting(t *testing.T) {
 
 	// A record missing from an existing directory is a lost write: the
 	// last attempt failed just now.
-	want := Attempts{}.Failed(t0, 0, false)
+	want := Lost(t0)
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestAttemptsNewVsExisting(t *testing.T) {
 	if err == nil {
 		t.Error("missing file should report an error for logging")
 	}
-	if a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) {
+	if a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) || len(a.Orders) != hourlyPerDomain {
 		t.Errorf("missing file: %+v, want %+v", a, want)
 	}
 	if _, err := os.Stat(p); err == nil {
@@ -379,7 +379,7 @@ func TestAttemptsNewVsExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err = s.LoadAttempts("a.example", t0)
-	if err == nil || a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) {
+	if err == nil || a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) || len(a.Orders) != hourlyPerDomain {
 		t.Errorf("garbage: %+v %v", a, err)
 	}
 }

@@ -192,7 +192,7 @@ func NewManager(cfg Config) (*Manager, error) {
 		m.state[d] = st
 		a, err := cfg.Store.LoadAttempts(d, now)
 		if err != nil {
-			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now", "domain", d, "error", err)
+			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now and the hourly ceiling as reached", "domain", d, "error", err)
 		}
 		if b, changed := a.Bounded(now); changed {
 			m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)

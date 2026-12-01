@@ -2973,8 +2973,12 @@ Encrypt's limits:
   order times of the last day, the CA's `Retry-After`) is written when a
   domain's directory is created and before every order; if that write
   fails, no order is placed. A missing or unreadable record therefore means
-  a lost write and counts as a failure just now, and a restart never resets
-  the backoff.
+  a lost or damaged write and counts as a failure just now with the
+  domain's hourly ceiling full, so it waits an hour rather than forgetting
+  recent orders, and a restart never resets the backoff. Times written
+  while the clock ran ahead are bounded at startup: orders more than an
+  hour ahead move to now and still count, and the next attempt and the
+  CA's `Retry-After` are capped at seven days.
 - **Schedule.** After a failure: 10 minutes, 1 hour, 6 hours, then daily.
 - **Ceilings.** Per domain at most 3 orders in any rolling hour and 10 in
   any rolling day; across all domains at most 10 an hour. Reaching one logs

@@ -344,29 +344,28 @@ func (s *Store) saveKey(domain string, keyPEM []byte) error {
 	return writeFileAtomic(s.domainDir(domain), fileKey, keyPEM)
 }
 
-// parseAttempts decodes attempts.json. On any error it returns the "failed
-// just now" record alongside it, so a caller that only logs the error is
-// still safe.
+// parseAttempts decodes attempts.json. On any error it returns Lost(now)
+// alongside it, so a caller that only logs the error is still safe.
 func parseAttempts(b []byte, now time.Time) (Attempts, error) {
 	var a Attempts
 	if err := json.Unmarshal(b, &a); err != nil || a.Failures < 0 {
 		if err == nil {
 			err = errors.New("negative failure count")
 		}
-		return Attempts{}.Failed(now, 0, false), err
+		return Lost(now), err
 	}
 	return a, nil
 }
 
 // LoadAttempts returns the domain's record. OpenStore writes a zero record
 // with every directory it creates, so a missing or unreadable record means a
-// lost write, which is treated as the last attempt failing just now: a
-// restart never resets the backoff. The error is for logging and the value
-// is always safe to use.
+// lost or damaged write, which is read as Lost(now): a restart never resets
+// the backoff or the ceilings. The error is for logging and the value is
+// always safe to use.
 func (s *Store) LoadAttempts(domain string, now time.Time) (Attempts, error) {
 	b, err := securefile.ReadPublic(filepath.Join(s.domainDir(domain), fileAttempts), maxFileSize)
 	if err != nil {
-		return Attempts{}.Failed(now, 0, false), err
+		return Lost(now), err
 	}
 	return parseAttempts(b, now)
 }

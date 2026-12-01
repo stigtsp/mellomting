@@ -2,6 +2,7 @@ package acme
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 )
@@ -307,20 +308,43 @@ func TestRetryAfterKeptApart(t *testing.T) {
 
 func TestAttemptsBounded(t *testing.T) {
 	a := Attempts{
-		Orders:     []time.Time{t0.Add(-time.Hour), t0.Add(30 * time.Minute), t0.Add(48 * time.Hour)},
-		RetryAfter: t0.Add(30 * 24 * time.Hour),
+		Orders:      []time.Time{t0.Add(-time.Hour), t0.Add(30 * time.Minute), t0.Add(48 * time.Hour)},
+		RetryAfter:  t0.Add(30 * 24 * time.Hour),
+		NextAttempt: t0.Add(365 * 24 * time.Hour),
 	}
 	got, changed := a.Bounded(t0)
 	if !changed {
 		t.Fatal("changed = false")
 	}
-	if len(got.Orders) != 2 || !got.Orders[1].Equal(t0.Add(30*time.Minute)) {
-		t.Errorf("orders = %v, want the one two days ahead dropped", got.Orders)
+	// The order two days ahead may be real: it still counts, from now.
+	if len(got.Orders) != 3 || !got.Orders[1].Equal(t0.Add(30*time.Minute)) || !got.Orders[2].Equal(t0) {
+		t.Errorf("orders = %v, want the one two days ahead moved to now", got.Orders)
 	}
 	if !got.RetryAfter.Equal(t0.Add(maxRetryAfter)) {
 		t.Errorf("RetryAfter = %v, want clamped to %v", got.RetryAfter, t0.Add(maxRetryAfter))
 	}
+	if !got.NextAttempt.Equal(t0.Add(maxRetryAfter)) {
+		t.Errorf("NextAttempt = %v, want clamped to %v", got.NextAttempt, t0.Add(maxRetryAfter))
+	}
 	if _, changed := got.Bounded(t0); changed {
 		t.Error("a bounded record changed again")
+	}
+}
+
+func TestFailedSaturates(t *testing.T) {
+	a := Attempts{Failures: math.MaxInt32}.Failed(t0, 0, false)
+	if a.Failures != math.MaxInt32 || !a.NextAttempt.Equal(t0.Add(Backoff(len(backoffSteps)))) {
+		t.Fatalf("attempts = %+v, want the count held and the last backoff step", a)
+	}
+}
+
+// A lost record waits an hour, as if the hourly ceiling were reached.
+func TestLost(t *testing.T) {
+	a := Lost(t0)
+	if at, ok := Allowed(t0.Add(59*time.Minute), a, []Attempts{a}); ok || !at.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("allowed at %v (%v), want %v", at, ok, t0.Add(time.Hour))
+	}
+	if _, ok := Allowed(t0.Add(time.Hour), a, []Attempts{a}); !ok {
+		t.Fatal("still refused after the hour")
 	}
 }

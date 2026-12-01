@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -103,7 +104,10 @@ func (a Attempts) Ordered(now time.Time) Attempts {
 // step, or a day for errors that need the operator, and never less than the
 // CA's Retry-After (capped at maxRetryAfter).
 func (a Attempts) Failed(now time.Time, retryAfter time.Duration, operator bool) Attempts {
-	a.Failures++
+	// Saturates: past the last backoff step the count changes nothing.
+	if a.Failures < math.MaxInt32 {
+		a.Failures++
+	}
 	wait := Backoff(a.Failures)
 	if operator {
 		wait = day
@@ -126,25 +130,42 @@ func (a Attempts) Succeeded() Attempts {
 	return a
 }
 
-// Bounded drops order times later than maxFutureOrder from now and clamps
-// RetryAfter to maxRetryAfter from now, reporting whether anything changed.
-// Either, written while the clock ran ahead, would otherwise block issuance
-// once the clock is corrected, and acme retry clears neither.
+// Bounded moves order times later than maxFutureOrder from now back to now,
+// and clamps NextAttempt and RetryAfter to maxRetryAfter from now, reporting
+// whether anything changed. Each, written while the clock ran ahead, would
+// otherwise block issuance for as long as it ran ahead once the clock is
+// corrected, and acme retry clears neither the orders nor RetryAfter. The
+// orders are kept, not dropped: they may be real, and still count.
 func (a Attempts) Bounded(now time.Time) (Attempts, bool) {
 	changed := false
 	orders := make([]time.Time, 0, len(a.Orders))
 	for _, o := range a.Orders {
 		if o.After(now.Add(maxFutureOrder)) {
-			changed = true
-			continue
+			o, changed = now, true
 		}
 		orders = append(orders, o)
 	}
 	a.Orders = orders
-	if limit := now.Add(maxRetryAfter); a.RetryAfter.After(limit) {
+	limit := now.Add(maxRetryAfter)
+	if a.RetryAfter.After(limit) {
 		a.RetryAfter, changed = limit, true
 	}
+	if a.NextAttempt.After(limit) {
+		a.NextAttempt, changed = limit, true
+	}
 	return a, changed
+}
+
+// Lost is the record that stands in for one that is missing or unreadable:
+// the last attempt failed at now, and the domain's hourly ceiling is full,
+// so a record that was corrupted, or deleted and replaced, waits an hour
+// instead of forgetting the orders it held.
+func Lost(now time.Time) Attempts {
+	a := Attempts{}.Failed(now, 0, false)
+	for range hourlyPerDomain {
+		a.Orders = append(a.Orders, now)
+	}
+	return a
 }
 
 // Allowed reports whether an order may be placed for domain now and, when it

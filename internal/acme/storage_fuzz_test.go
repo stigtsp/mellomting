@@ -13,8 +13,8 @@ func FuzzLoadAttempts(f *testing.F) {
 		now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 		a, err := parseAttempts(b, now)
 		if err != nil {
-			// A refusal comes with the safe "failed just now" value.
-			if a.Failures != 1 || !a.NextAttempt.After(now) {
+			// A refusal comes with the safe Lost value.
+			if a.Failures != 1 || !a.NextAttempt.After(now) || len(a.Orders) != hourlyPerDomain {
 				t.Fatalf("unsafe value on error: %+v", a)
 			}
 		}

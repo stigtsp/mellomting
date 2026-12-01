@@ -453,7 +453,9 @@ sudo mellomting acme retry llm.example.net   # or no domain for all of them
 
 This goes over the admin socket, so it does not work with
 `server.admin_socket: disabled`. The order ceilings and any `Retry-After`
-from the CA still apply; PLAN §68 lists them.
+from the CA still apply; PLAN §68 lists them. A missing or corrupt
+`attempts.json` counts as the hourly ceiling reached, so that domain waits
+an hour whatever `acme retry` says.
 
 Let's Encrypt no longer sends expiry emails. Monitor certificate expiry from
 outside the host, as you would any other public endpoint.
