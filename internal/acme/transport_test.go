@@ -5,6 +5,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,6 +164,9 @@ func TestNewHTTPClientValidation(t *testing.T) {
 		{"bad url", "://", pool, 1, 5},
 		{"no host", "https:///dir", pool, 1, 5},
 		{"zero rate", "https://ca.example/dir", pool, 0, 5},
+		{"NaN rate", "https://ca.example/dir", pool, math.NaN(), 5},
+		{"huge rate", "https://ca.example/dir", pool, 1e9, 5},
+		{"huge burst", "https://ca.example/dir", pool, 1, 1 << 30},
 		{"zero burst", "https://ca.example/dir", pool, 1, 0},
 	}
 	for _, c := range cases {
@@ -206,14 +211,21 @@ func TestTransportPinsHost(t *testing.T) {
 	var other atomic.Int32
 	a := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer a.Close()
-	b := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { other.Add(1) }))
+	b := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { other.Add(1) }))
+	var conns atomic.Int32
+	b.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	b.StartTLS()
 	defer b.Close()
 	c := tlsClient(t, a)
 	if _, err := c.Get(b.URL + "/x"); err == nil {
 		t.Fatal("request to second server succeeded")
 	}
-	if other.Load() != 0 {
-		t.Fatal("second server saw a request")
+	if other.Load() != 0 || conns.Load() != 0 {
+		t.Fatalf("second server saw %d requests, %d connections", other.Load(), conns.Load())
 	}
 }
 
