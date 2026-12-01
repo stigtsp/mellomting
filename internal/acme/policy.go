@@ -64,8 +64,8 @@ func RenewalTime(notBefore, notAfter time.Time, ari *Window, rnd func(time.Durat
 	return t
 }
 
-// NextARICheck returns when to fetch the ARI window again: six hours plus
-// jitter, or the CA's Retry-After clamped to [1h, 24h].
+// NextARICheck returns when to fetch the ARI window again: ariDefault plus
+// up to ariJitter, or the CA's Retry-After clamped to [ariMin, ariMax].
 func NextARICheck(now time.Time, retryAfter time.Duration, jitter func(time.Duration) time.Duration) time.Time {
 	if retryAfter <= 0 {
 		return now.Add(ariDefault + jitter(ariJitter))
@@ -83,8 +83,8 @@ type Attempts struct {
 	RetryAfter time.Time `json:"retry_after,omitzero"`
 }
 
-// Backoff returns the wait after the nth consecutive failure: 10 minutes,
-// 1 hour, 6 hours, then a day.
+// Backoff returns the wait after the nth consecutive failure: the nth of
+// backoffSteps, the last repeating.
 func Backoff(failures int) time.Duration {
 	if failures <= 0 {
 		return 0
@@ -92,7 +92,7 @@ func Backoff(failures int) time.Duration {
 	return backoffSteps[min(failures, len(backoffSteps))-1]
 }
 
-// Ordered records an order placed at now and drops orders older than 24h.
+// Ordered records an order placed at now and drops orders older than day.
 // The receiver is not modified.
 func (a Attempts) Ordered(now time.Time) Attempts {
 	a.Orders = append(pruned(a.Orders, now), now)
@@ -101,7 +101,7 @@ func (a Attempts) Ordered(now time.Time) Attempts {
 
 // Failed records a failed attempt. The next attempt waits for the backoff
 // step, or a day for errors that need the operator, and never less than the
-// CA's Retry-After (capped at seven days).
+// CA's Retry-After (capped at maxRetryAfter).
 func (a Attempts) Failed(now time.Time, retryAfter time.Duration, operator bool) Attempts {
 	a.Failures++
 	wait := Backoff(a.Failures)
@@ -149,8 +149,8 @@ func (a Attempts) Bounded(now time.Time) (Attempts, bool) {
 
 // Allowed reports whether an order may be placed for domain now and, when it
 // may not, the earliest time every rule would permit it: the backoff
-// schedule, the CA's Retry-After, 3 orders an hour and 10 a day for the
-// domain, and 10 an hour across all domains. all holds every domain's
+// schedule, the CA's Retry-After, the domain's hourly and daily ceilings,
+// and the hourly ceiling across all domains. all holds every domain's
 // record, including domain's own. When allowed, the returned time is now.
 func Allowed(now time.Time, domain Attempts, all []Attempts) (time.Time, bool) {
 	at := later(domain.NextAttempt, domain.RetryAfter)

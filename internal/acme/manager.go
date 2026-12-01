@@ -632,7 +632,7 @@ func (m *Manager) refusesReplacement(err error) bool {
 }
 
 // finalize sends the CSR and downloads the certificate. Finalize gets at
-// least a minute even late in the attempt.
+// least finalizeMin even late in the attempt.
 func (m *Manager) finalize(ctx, parent context.Context, d string, acct acme.Account, o acme.Order, key *ecdsa.PrivateKey, keyPEM []byte) (*issued, error) {
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{d}}, key)
 	if err != nil {

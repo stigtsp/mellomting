@@ -58,8 +58,8 @@ is a convenience, not the hardened profile. With it:
   capability set on every thread, so the confined process holds none. On
   Linux this needs a build without cgo; a cgo build refuses `tls.acme`.
 - **The CA client** connects only to the directory URL's host and port,
-  refuses redirects, bounds every response and paces itself to one request a
-  second, so no failure can flood the CA.
+  refuses redirects, bounds every response and paces itself to a fixed low
+  request rate (PLAN §68.6), so no failure can flood the CA.
 - **Storage:** certificate and account keys are written mode `0600` under
   `storage_dir`.
 
@@ -161,7 +161,7 @@ rate-limit text can name the account behind the injected credential.
 With ACME, a failed attempt logs the CA's problem type and detail at warn,
 or at error when it needs the operator or the renewal is overdue. Without a
 problem document the detail is the client's error text, which can quote the
-CA's response. It is capped at 512 bytes with challenge tokens and key
+CA's response. It is capped in length, with challenge tokens and key
 authorizations removed. A CA's answer carries no client data. Private keys, the EAB MAC key,
 tokens and key authorizations are never logged.
 

@@ -19,8 +19,8 @@ import (
 	"mellomting/internal/topview/term"
 )
 
-// maxACMEReply bounds an /acme reply: at most ten domains, each with an
-// error capped by the manager.
+// maxACMEReply bounds an /acme reply: at most config.MaxACMEDomains
+// domains, each with an error capped by the manager.
 const maxACMEReply = 64 << 10
 
 // acmeCmd runs `mellomting acme retry [domain]`.

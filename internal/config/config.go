@@ -211,6 +211,7 @@ type Root struct {
 }
 
 // MaxRootText bounds Root.Text so the response stays a small constant.
+// docs/CONFIGURATION.md states it.
 const MaxRootText = 64 << 10
 
 // TrustedProxyUnix is the TrustedProxies entry naming the peer of a
@@ -261,7 +262,7 @@ type EAB struct {
 const DefaultACMEDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 
 // MaxACMEDomains bounds the names, and so the certificates and
-// issuance traffic, one instance manages.
+// issuance traffic, one instance manages. docs/CONFIGURATION.md states it.
 const MaxACMEDomains = 10
 
 // Auth selects the key store and pepper files (PLAN §26, §27).

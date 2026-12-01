@@ -241,8 +241,9 @@ func newHTTP01Server(cfg *config.Config, h http.Handler, log *slog.Logger) *http
 
 // newHandshakeLog is the ingress ErrorLog with ACME on. A public :443 sees
 // scanners all day, and every handshake for a name without a certificate
-// fails, so handshake errors are logged at most once a minute with a count
-// of those held back. Every other server error passes straight through.
+// fails, so handshake errors are logged once per acmeHandshakeLogEvery,
+// with a count of those held back. Every other server error passes
+// straight through.
 func newHandshakeLog(log *slog.Logger, now func() time.Time) *stdlog.Logger {
 	return stdlog.New(&handshakeWriter{log: log, now: now}, "", 0)
 }
