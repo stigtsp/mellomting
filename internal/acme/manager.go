@@ -130,9 +130,8 @@ type Manager struct {
 
 // NewManager loads what is stored: each domain's certificate and attempt
 // record, and certificates from a previous directory URL, which are served
-// until this issuer's arrive. It contacts no CA. It must run before the
-// sandbox is applied: finding the previous issuers lists storage_dir, which
-// the sandbox does not grant, and that lookup fails silently.
+// until this issuer's arrive. It contacts no CA. It runs before the sandbox,
+// with the rest of startup's reads.
 func NewManager(cfg Config) (*Manager, error) {
 	switch {
 	case len(cfg.Domains) == 0:

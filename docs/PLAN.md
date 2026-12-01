@@ -2524,13 +2524,14 @@ WRITE:
 
 READ, WRITE, CREATE, REMOVE regular files:
     ACME storage_dir                 only with tls.acme. Landlock: ReadFile,
-                                     WriteFile, MakeReg, RemoveFile. No
+                                     WriteFile, MakeReg, RemoveFile,
+                                     ReadDir (to fsync the directory after
+                                     a rename). No
                                      MakeDir (directories exist from startup),
                                      no Refer (renames stay in one directory,
                                      and ABI 1 cannot express Refer), no
-                                     Truncate (temporaries are created fresh),
-                                     no ReadDir. Seatbelt: file-read* (which
-                                     also lists the directory),
+                                     Truncate (temporaries are created
+                                     fresh). Seatbelt: file-read*,
                                      file-write-data, and create and unlink
                                      limited to regular files.
 
@@ -3033,9 +3034,9 @@ Directories are 0700 and created at startup only, since the sandbox denies
 mkdir; files are 0600. An existing `storage_dir`, issuer or domain
 directory owned by another user, or writable by group or others, is
 refused rather than tightened. Each file is written to a fresh `O_EXCL` temporary,
-fsynced and renamed into place; the directory is not fsynced, so a power
-cut can lose the last write, which the attempts rule above treats as a
-failure. A certificate is saved chain, then key, then metadata. A crash
+fsynced and renamed into place, and the directory is then fsynced: a lost
+rename would bring back an older, valid `attempts.json` that omits the
+order just placed. A certificate is saved chain, then key, then metadata. A crash
 between the first two leaves the new chain beside the old key; loading then
 tries the key still in `order.json`, which is cleared only after the save
 succeeds, and writes it back to `certificate.key`. Metadata whose expiry is not the chain's is ignored. A domain is a

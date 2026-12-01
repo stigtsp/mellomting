@@ -73,9 +73,9 @@ func Profile(pol sandbox.Policy) string {
 	// creation the same way. A hard link is the separate file-link
 	// operation, which is never granted, so link(2) cannot give an
 	// inode from elsewhere a name in here. file-read* on the subpath
-	// also allows listing the directory, which Landlock withholds. That
-	// is accepted: the listing names only files the daemon may already
-	// read by name, so it discloses nothing the grant does not.
+	// also allows opening the directory to fsync it, and listing it, as
+	// Landlock's ReadDir does; the listing names only files the daemon
+	// may already read by name, so it discloses nothing the grant does not.
 	for _, p := range pol.StateDirs {
 		for _, path := range pathForms(p) {
 			b.WriteString("(allow file-read* (subpath " + quote(path) + "))\n")

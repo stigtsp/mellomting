@@ -329,9 +329,9 @@ Let's Encrypt's limits.
 ```
 
 - Directories 0700, files 0600. A file is written to a new temporary name
-  (`O_CREAT|O_EXCL`), fsynced, and renamed into place; the directory itself
-  is not fsynced, so a power cut can lose the last write, which the
-  attempts rules treat as a failure.
+  (`O_CREAT|O_EXCL`), fsynced, and renamed into place, then the directory
+  is fsynced: a lost rename would bring back an older, valid
+  `attempts.json` that omits the order just placed.
 - A domain is a directory name only after validation, so it holds no `/`
   or `..`.
 - Removing a domain stops serving and renewing it; its directory stays.

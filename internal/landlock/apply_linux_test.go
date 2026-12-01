@@ -592,8 +592,8 @@ func TestLookupDeniedWithoutResolve(t *testing.T) {
 // TestStateDirWriteRename proves the state directory grant (the ACME
 // certificate store) covers exactly its write pattern: create a
 // temporary file with O_EXCL, write, fsync, rename it over the existing
-// final name in the same directory, and remove a leftover temporary
-// file. It also proves what stays denied: creating a file outside the
+// final name in the same directory, fsync the directory, and remove a
+// leftover temporary file. It also proves what stays denied: creating a file outside the
 // directory, creating a directory inside it, and binding a TCP port.
 //
 // It runs at ABI 1, where Refer cannot be handled at all; at ABI 3,
@@ -722,8 +722,9 @@ func stateDirWriteRename(t *testing.T, abi int) {
 			t.Fatalf("ABI %d: O_TRUNC open in the state directory: expected Landlock denial, got %v", abi, err)
 		}
 	}
-	if _, err := os.ReadDir(state); !isLandlockDenial(err) {
-		t.Fatalf("ABI %d: listing the state directory: expected Landlock denial, got %v", abi, err)
+	// The store fsyncs the directory after each rename.
+	if err := syncDir(state); err != nil {
+		t.Fatalf("ABI %d: fsync of the state directory: %v", abi, err)
 	}
 	if err := os.Symlink(foreign, link); !isLandlockDenial(err) {
 		t.Fatalf("ABI %d: symlink in the state directory: expected Landlock denial, got %v", abi, err)
@@ -788,4 +789,13 @@ func writeAndRename(tmp, final string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp, final)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

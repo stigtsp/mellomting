@@ -169,9 +169,10 @@ var tempSuffix = func() string {
 }
 
 // writeFileAtomic writes name in dir through a fresh temporary file that is
-// fsynced and renamed into place. The temporary is created O_EXCL and never
-// truncated, so a leftover cannot be clobbered or followed; the directory is
-// not fsynced (a lost last write counts as a failed attempt).
+// fsynced and renamed into place, then fsyncs dir: a rename lost in a power
+// cut would bring back the older file, and an older attempts.json is valid
+// yet omits the order just placed. The temporary is created O_EXCL and never
+// truncated, so a leftover cannot be clobbered or followed.
 func writeFileAtomic(dir, name string, data []byte) (err error) {
 	var f *os.File
 	var tmp string
@@ -199,7 +200,23 @@ func writeFileAtomic(dir, name string, data []byte) (err error) {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, name))
+	if err = os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// syncDir is a variable so a test can see it called.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // readPrivate reads a file holding key material. It refuses a symlink, a

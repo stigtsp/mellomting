@@ -59,11 +59,13 @@ func Apply(abi int, pol sandbox.Policy) error {
 	// within one directory needs RemoveFile and MakeReg there, not
 	// Refer, which ABI 1 cannot express. No MakeDir (the directories
 	// exist from startup), no Truncate (temporary files are created
-	// fresh), no ReadDir (files are opened by name).
+	// fresh). ReadDir because a directory is opened to fsync it after
+	// a rename, which makes the rename durable; the listing it also
+	// allows names only files the grant already covers.
 	stateDir := ll.AccessFSSet(llsys.AccessFSReadFile | llsys.AccessFSWriteFile |
-		llsys.AccessFSMakeReg | llsys.AccessFSRemoveFile)
+		llsys.AccessFSMakeReg | llsys.AccessFSRemoveFile | llsys.AccessFSReadDir)
 
-	// AccessFSReadDir is deliberately absent: the daemon opens known
+	// AccessFSReadDir is otherwise absent: the daemon opens known
 	// pathnames and never enumerates a directory.
 	var rules []ll.Rule
 	readPaths := pol.ReadPaths

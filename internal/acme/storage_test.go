@@ -155,6 +155,28 @@ func TestAtomicWritePerms(t *testing.T) {
 	}
 }
 
+// The rename is made durable: the directory is fsynced after the file is in
+// place.
+func TestAtomicWriteSyncsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	old := syncDir
+	t.Cleanup(func() { syncDir = old })
+	var synced []string
+	syncDir = func(d string) error {
+		if _, err := os.Stat(filepath.Join(d, "f")); err != nil {
+			t.Errorf("directory synced before the rename: %v", err)
+		}
+		synced = append(synced, d)
+		return old(d)
+	}
+	if err := writeFileAtomic(dir, "f", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 1 || synced[0] != dir {
+		t.Fatalf("synced %v, want [%s]", synced, dir)
+	}
+}
+
 func TestAtomicWriteNoTruncate(t *testing.T) {
 	dir := t.TempDir()
 	old := tempSuffix
