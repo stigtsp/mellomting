@@ -546,6 +546,11 @@ func TestACMEFindingsDefaultStorageOverlap(t *testing.T) {
 	if c.Server.TLS.ACME.StorageDir != "" {
 		t.Fatal("config check filled in the configuration's storage_dir")
 	}
+	// No default without HOME: serve refuses, so config check must too.
+	noHome := func(string) string { return "" }
+	if _, errs := acmeFindings(c, false, false, noHome); len(errs) != 1 || !strings.Contains(errs[0], "no default") {
+		t.Fatalf("errs = %v, want the missing default reported", errs)
+	}
 }
 
 func TestConfigCheckReportsCgo(t *testing.T) {

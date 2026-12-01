@@ -165,22 +165,26 @@ func TestACMEStorageOverlap(t *testing.T) {
 
 	const auth = "auth:\n  users_file: /srv/m/keys/users.yaml\n  pepper_file: /srv/m/secret/auth.pepper\n"
 	const accounting = "accounting:\n  enabled: true\n  path: /srv/m/log/usage.jsonl\n"
+	const eab = "      eab:\n        key_id: kid\n        mac_key_file: /srv/m/eab/mac.key\n"
 	tests := []struct {
 		name, storage, wantErr string
 	}{
 		{"root", "/", "would let the daemon write anywhere"},
 		{"users dir", "/srv/m/keys", "auth.users_file"},
-		{"under users dir", "/srv/m/keys/acme", "auth.users_file"},
 		{"above pepper dir", "/srv/m", "auth.pepper_file"},
 		{"pepper dir unclean", "/srv/m/secret/./", "auth.pepper_file"},
-		{"under accounting dir", "/srv/m/log/acme", "accounting.path"},
+		{"accounting dir", "/srv/m/log", "accounting.path"},
+		{"eab dir", "/srv/m/eab", "eab.mac_key_file"},
+		// A grant on a subtree cannot reach files in its parent.
+		{"under users dir", "/srv/m/keys/acme", ""},
+		{"under accounting dir", "/srv/m/log/acme", ""},
 		{"disjoint", "/srv/m/acme", ""},
 		{"sibling prefix", "/srv/m/keys2", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := string(acmeYAML(acmeListen+"  tls:\n    acme:\n      domains: [a.example.net]\n      storage_dir: "+tt.storage+"\n")) + auth + accounting
+			cfg := string(acmeYAML(acmeListen+"  tls:\n    acme:\n      domains: [a.example.net]\n      storage_dir: "+tt.storage+"\n"+eab)) + auth + accounting
 			_, err := Parse([]byte(cfg))
 			if tt.wantErr == "" {
 				if err != nil {

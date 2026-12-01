@@ -138,6 +138,14 @@ func TestPrepareACMEDefaultOverlap(t *testing.T) {
 	if err := prepareACME(cfg, false, getenv); err != nil {
 		t.Fatalf("prepareACME = %v for the per-user layout", err)
 	}
+	// The accounting log in the state directory sits above the default
+	// storage_dir, which a grant on storage_dir cannot reach.
+	cfg.Server.TLS.ACME.StorageDir = ""
+	cfg.Accounting.Enabled = true
+	cfg.Accounting.Path = "/home/op/.local/state/mellomting/usage.jsonl"
+	if err := prepareACME(cfg, false, getenv); err != nil {
+		t.Fatalf("prepareACME = %v with the accounting log in the state directory", err)
+	}
 }
 
 // A cgo build cannot drop the capability on every thread, so serve refuses
@@ -216,13 +224,8 @@ func TestHandshakeLogLimit(t *testing.T) {
 // sandbox would forbid it, and contacts no CA while building.
 func TestBuildDaemonACME(t *testing.T) {
 	dir := shortTempDir(t)
-	// storage_dir may not overlap the auth files' directory.
-	authDir := filepath.Join(dir, "auth")
-	if err := os.Mkdir(authDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	usersPath := filepath.Join(authDir, "users.yaml")
-	pepperPath := filepath.Join(authDir, "auth.pepper")
+	usersPath := filepath.Join(dir, "users.yaml")
+	pepperPath := filepath.Join(dir, "auth.pepper")
 	if err := os.WriteFile(pepperPath, []byte("pepper-requires-16-bytes!!"), 0o600); err != nil {
 		t.Fatal(err)
 	}

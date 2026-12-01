@@ -29,7 +29,9 @@ func acmeFindings(cfg *config.Config, system, cgo bool, getenv func(string) stri
 		errs = append(errs, acmeCgoRefusal)
 	}
 	if a.StorageDir == "" {
-		if dir, err := defaultACMEStorage(system, getenv); err == nil {
+		if dir, err := defaultACMEStorage(system, getenv); err != nil {
+			errs = append(errs, err.Error())
+		} else {
 			withDefault, ac := *cfg, *a
 			ac.StorageDir = dir
 			withDefault.Server.TLS.ACME = &ac

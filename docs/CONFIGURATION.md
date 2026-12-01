@@ -212,8 +212,9 @@ server:
   system configuration, else `acme` under the per-user state directory
   (`~/.local/state/mellomting`). `config check` warns when a system install
   names a directory outside `/var/lib/mellomting`, which the unit leaves
-  read-only. It may not be `/` or overlap the directory of the users file,
-  the pepper or the accounting log.
+  read-only. It may not be `/`, nor the directory of the users file, the
+  pepper, the EAB MAC key or the accounting log, nor any directory above
+  them.
 - `eab`: `key_id` and `mac_key_file` together. The file holds the
   base64url MAC key and follows the same permission rules as the pepper.
 - `ca_root_file`: a PEM bundle that replaces the system roots when

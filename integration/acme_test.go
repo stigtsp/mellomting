@@ -546,9 +546,7 @@ func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 	if err := os.WriteFile(caFile, p.caPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Beside the work directory: storage_dir may not overlap the
-	// directory init wrote the auth files to.
-	storage := filepath.Join(filepath.Dir(d.dir), "acme")
+	storage := filepath.Join(d.dir, "acme")
 	if err := os.Mkdir(storage, 0o700); err != nil {
 		t.Fatal(err)
 	}

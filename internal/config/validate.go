@@ -461,11 +461,12 @@ func validateACME(s *Server) []string {
 	return errs
 }
 
-// ACMEStorageConflicts refuses a storage_dir that overlaps the directory of
-// the users file, the pepper or the accounting log, in either direction.
-// The sandbox grants storage_dir read, write, create and remove, which must
-// not reach those files, and they must not share a tree with state the
-// daemon rewrites. serve calls it again once it has filled in the default.
+// ACMEStorageConflicts refuses a storage_dir that is, or is an ancestor of,
+// the directory of the users file, the pepper, the EAB MAC key or the
+// accounting log. The sandbox grants storage_dir read, write, create and
+// remove, which must not reach those files. A storage_dir below one of them
+// is allowed: a grant on a subtree cannot reach files in its parent. serve
+// calls it again once it has filled in the default.
 func ACMEStorageConflicts(c *Config) []string {
 	a := c.Server.TLS.ACME
 	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
@@ -479,6 +480,9 @@ func ACMEStorageConflicts(c *Config) []string {
 		{"auth.users_file", c.Auth.UsersFile},
 		{"auth.pepper_file", c.Auth.PepperFile},
 	}
+	if a.EAB != nil {
+		others = append(others, struct{ name, path string }{"server.tls.acme.eab.mac_key_file", a.EAB.MACKeyFile})
+	}
 	if c.Accounting.Enabled {
 		others = append(others, struct{ name, path string }{"accounting.path", c.Accounting.Path})
 	}
@@ -488,8 +492,8 @@ func ACMEStorageConflicts(c *Config) []string {
 			continue
 		}
 		od := filepath.Dir(filepath.Clean(o.path))
-		if within(dir, od) || within(od, dir) {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s overlaps %s, the directory of %s; give it a directory of its own", dir, od, o.name))
+		if within(dir, od) {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s contains %s, the directory of %s; give it a directory of its own", dir, od, o.name))
 		}
 	}
 	return errs
