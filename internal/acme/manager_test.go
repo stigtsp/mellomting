@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -992,6 +994,10 @@ func TestResumePlain404IsDefinitive(t *testing.T) {
 	if n := e.ca.orderCount(); n != 2 {
 		t.Fatalf("orders = %d, want 2: a new order in the same attempt", n)
 	}
+	// acmez quotes the body of a non-problem response; it must not be logged.
+	if logs := e.logs.String(); strings.Contains(logs, "raw CA body") || !strings.Contains(logs, `"detail":"HTTP 404"`) {
+		t.Fatalf("detail of a plain 404 not reduced to its status:\n%s", logs)
+	}
 	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
@@ -1312,5 +1318,23 @@ func TestRetryAfterParse(t *testing.T) {
 		if got := h.retryAfter(now); got != want {
 			t.Errorf("Retry-After %q = %v, want %v", ra, got, want)
 		}
+	}
+}
+
+func TestDescribeDropsRawBodies(t *testing.T) {
+	raw := fmt.Errorf("attempt 1: https://ca.test/order/1: %w", errors.New(`HTTP 400: JSON-decoding problem details: unexpected EOF (raw='{"detail":"secret body')`))
+	if typ, detail := describe(raw, 400, nil); typ != "" || detail != "HTTP 400" {
+		t.Errorf("non-problem error response: %q %q", typ, detail)
+	}
+	p := acmez.Problem{Type: acmez.ProblemTypeRateLimited, Detail: "too many", Status: 429}
+	if typ, detail := describe(p, 429, nil); typ != p.Type || detail != "too many" {
+		t.Errorf("problem: %q %q", typ, detail)
+	}
+	// A local failure after a 4xx says what went wrong here, not there.
+	if _, detail := describe(localf("storage: disk full"), 409, nil); detail != "storage: disk full" {
+		t.Errorf("local error: %q", detail)
+	}
+	if _, detail := describe(errors.New("performing request: connection reset"), 0, nil); detail != "performing request: connection reset" {
+		t.Errorf("no response: %q", detail)
 	}
 }

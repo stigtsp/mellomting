@@ -361,7 +361,8 @@ With `tls.acme` configured the policy gains:
 - Warn: a failed attempt, with the ACME problem `type` and `detail`, the
   detail capped at 512 bytes but never cutting a URL. This is a second
   carve-out beside §43's backend diagnostic: CA problem documents carry no
-  client data.
+  client data. An error response that is not a problem document is logged
+  as its status only, never its body.
 - Error: a failure after the renewal time has passed; a ceiling reached;
   an operator-class error; clock skew; expiry.
 - Never: keys, MAC keys, tokens, key authorizations.

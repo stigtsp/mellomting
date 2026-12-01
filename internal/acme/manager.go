@@ -698,7 +698,7 @@ func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certifi
 	case isProblemType(err, acme.ProblemTypeAccountDoesNotExist):
 		return nil, err, true
 	case m.classify(err) == classDefinitive:
-		_, detail := describe(err, nil)
+		_, detail := describe(err, m.headers.lastStatus(), nil)
 		m.log.Info("acme stored order not reusable; placing a new order", "domain", d, "detail", detail)
 		m.clearOrder(d)
 		return nil, nil, false
@@ -876,7 +876,7 @@ func (m *Manager) install(d string, res *issued) {
 // cycle applies it.
 func (m *Manager) fail(d string, err error, run *attemptRun) {
 	now := m.now()
-	typ, detail := describe(err, run.secrets)
+	typ, detail := describe(err, m.headers.lastStatus(), run.secrets)
 	// The recorder is reset when the attempt starts, and a local failure
 	// follows a 2xx or no CA request at all, so any Retry-After here is the
 	// failing response's. The one exception, a ceiling stopping the replaces
@@ -936,7 +936,7 @@ func (m *Manager) refreshARI(ctx context.Context, d string) {
 		if errors.Is(err, acme.ErrUnsupported) {
 			next = now.Add(day)
 		} else {
-			_, detail := describe(err, nil)
+			_, detail := describe(err, m.headers.lastStatus(), nil)
 			m.log.Warn("acme renewal info unavailable", "domain", d, "detail", detail)
 		}
 		m.mu.Lock()
@@ -1064,12 +1064,17 @@ func (m *Manager) classify(err error) errClass {
 }
 
 // describe turns an error into a problem type and a detail fit for a log
-// line: challenge secrets redacted, capped at maxDetail. Errors that are not
-// problem documents can carry a raw CA response body, so they are capped too.
-func describe(err error, secrets []string) (typ, detail string) {
-	if p, ok := problemOf(err); ok && (p.Type != "" || p.Detail != "") {
+// line and the admin socket: challenge secrets redacted, capped at
+// maxDetail. status is the last response's. acmez quotes the raw body of an
+// error response that is not a problem document, so such an error is
+// reduced to its status; only a problem's own type and detail are kept.
+func describe(err error, status int, secrets []string) (typ, detail string) {
+	switch p, ok := problemOf(err); {
+	case ok && (p.Type != "" || p.Detail != ""):
 		typ, detail = p.Type, p.Detail
-	} else {
+	case status >= 400 && !errors.As(err, new(localError)):
+		return "", "HTTP " + strconv.Itoa(status)
+	default:
 		detail = err.Error()
 	}
 	for _, s := range secrets {

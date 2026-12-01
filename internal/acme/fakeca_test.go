@@ -452,7 +452,7 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 		if ca.count(func() int { return b2i(ca.orderGetPlain) }) > 0 {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("gone"))
+			_, _ = w.Write([]byte("gone: raw CA body"))
 			return
 		}
 		ca.withOrder(w, path, "/order/", func(o *fakeOrder) { ca.writeOrder(w, http.StatusOK, o) })
