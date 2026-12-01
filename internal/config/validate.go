@@ -150,6 +150,10 @@ func applyDefaults(c *Config) {
 	sec.Seatbelt.Mode = cmp.Or(sec.Seatbelt.Mode, sandbox.ModeBestEffort)
 	sec.Landlock.MinimumABI = cmp.Or(sec.Landlock.MinimumABI, landlock.DefaultMinimumABI)
 
+	if a := c.Server.TLS.ACME; a != nil {
+		a.DirectoryURL = cmp.Or(a.DirectoryURL, DefaultACMEDirectory)
+	}
+
 	c.Logging.Format = cmp.Or(c.Logging.Format, "json")
 	c.Logging.Level = cmp.Or(c.Logging.Level, "info")
 
@@ -299,7 +303,7 @@ func validateServer(s *Server) []string {
 		host, _, err := net.SplitHostPort(s.Listen.Address)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("server.listen.address: %q must be host:port for network tcp", s.Listen.Address))
-		} else if IsNonLoopbackHost(host) && !TLSConfigured(s.TLS) && !s.AllowPlaintextNonLoopback {
+		} else if IsNonLoopbackHost(host) && !TLSConfigured(s.TLS) && !ACMEConfigured(s.TLS) && !s.AllowPlaintextNonLoopback {
 			errs = append(errs, "server: non-loopback TCP listener requires tls configuration or allow_plaintext_non_loopback: true")
 		}
 	case "unix":
@@ -369,7 +373,7 @@ func validateServer(s *Server) []string {
 		errs = append(errs, "server.stream_write_timeout: must be > 0")
 	}
 
-	if s.Listen.Network == "unix" && TLSConfigured(s.TLS) {
+	if s.Listen.Network == "unix" && (TLSConfigured(s.TLS) || ACMEConfigured(s.TLS)) {
 		errs = append(errs, "server.tls: only valid when listen network is tcp")
 	}
 
@@ -377,12 +381,116 @@ func validateServer(s *Server) []string {
 		errs = append(errs, "server.tls: cert_file and key_file are required together")
 	}
 
+	errs = append(errs, validateACME(s)...)
+	errs = append(errs, validateRoot(s.Root)...)
+
 	return errs
 }
 
 // TLSConfigured reports whether a static TLS keypair is configured at
-// all; validate requires both halves together.
+// all; validate requires both halves together. It is false for ACME on
+// purpose: callers that load the keypair must not run for ACME. Checks
+// that only ask whether the ingress is encrypted also test ACMEConfigured.
 func TLSConfigured(t TLS) bool { return t.CertFile != "" || t.KeyFile != "" }
+
+// ACMEConfigured reports whether certificates come from ACME.
+func ACMEConfigured(t TLS) bool { return t.ACME != nil }
+
+func validateACME(s *Server) []string {
+	a := s.TLS.ACME
+	if a == nil {
+		return nil
+	}
+	var errs []string
+
+	if TLSConfigured(s.TLS) {
+		errs = append(errs, "server.tls.acme: cannot be combined with cert_file or key_file")
+	}
+	if s.Listen.Network == "tcp" {
+		// The HTTP-01 listener takes port 80, so the ingress cannot.
+		if _, port, err := net.SplitHostPort(s.Listen.Address); err == nil && (port == "80" || port == "http") {
+			errs = append(errs, "server.tls.acme: the listen address cannot use port 80, which serves HTTP-01 challenges")
+		}
+	}
+
+	if n := len(a.Domains); n == 0 || n > MaxACMEDomains {
+		errs = append(errs, fmt.Sprintf("server.tls.acme.domains: need 1 to %d names, have %d", MaxACMEDomains, n))
+	}
+	seen := make(map[string]bool, len(a.Domains))
+	for _, d := range a.Domains {
+		if !validACMEDomain(d) {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.domains: %q must be a lower-case DNS name without wildcard, trailing dot or IP literal", d))
+		}
+		if seen[d] {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.domains: %q is listed twice", d))
+		}
+		seen[d] = true
+	}
+
+	if u, err := url.Parse(a.DirectoryURL); err != nil || u.Scheme != "https" || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		// The URL is not echoed: it may carry credentials.
+		errs = append(errs, "server.tls.acme.directory_url: must be an https URL without userinfo, query or fragment")
+	}
+
+	if a.StorageDir != "" && !filepath.IsAbs(a.StorageDir) {
+		errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %q must be an absolute path", a.StorageDir))
+	}
+	if a.CARootFile != "" && !filepath.IsAbs(a.CARootFile) {
+		errs = append(errs, fmt.Sprintf("server.tls.acme.ca_root_file: %q must be an absolute path", a.CARootFile))
+	}
+	if e := a.EAB; e != nil {
+		if e.KeyID == "" || e.MACKeyFile == "" {
+			errs = append(errs, "server.tls.acme.eab: key_id and mac_key_file are required together")
+		}
+		if e.MACKeyFile != "" && !filepath.IsAbs(e.MACKeyFile) {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.eab.mac_key_file: %q must be an absolute path", e.MACKeyFile))
+		}
+	}
+	return errs
+}
+
+// validACMEDomain accepts a lower-case LDH hostname. Upper case is refused
+// rather than folded so the configured name is the name in the certificate
+// and in the storage path.
+func validACMEDomain(d string) bool {
+	if d == "" || len(d) > 253 || net.ParseIP(d) != nil {
+		return false
+	}
+	for label := range strings.SplitSeq(d, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validateRoot(r *Root) []string {
+	if r == nil {
+		return nil
+	}
+	var errs []string
+	switch {
+	case r.Redirect != "" && r.Text != "":
+		errs = append(errs, "server.root: set exactly one of redirect or text")
+	case r.Redirect == "" && r.Text == "":
+		errs = append(errs, "server.root: set one of redirect or text")
+	}
+	if r.Redirect != "" {
+		if u, err := url.Parse(r.Redirect); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			errs = append(errs, "server.root.redirect: must be an absolute https URL without userinfo")
+		}
+	}
+	if len(r.Text) > MaxRootText {
+		errs = append(errs, fmt.Sprintf("server.root.text: %d bytes exceeds %d", len(r.Text), MaxRootText))
+	}
+	return errs
+}
 
 // validateAuth requires both auth paths to be absolute. They select what a
 // privileged `key` command reads and rewrites, so resolving them against

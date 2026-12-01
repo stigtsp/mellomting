@@ -197,7 +197,20 @@ type Server struct {
 	// operator logs. It never affects authentication or authorization,
 	// which depend on the API key alone.
 	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
+
+	// Root answers GET / on any ingress. Unset, / is a 404 like every
+	// other path outside the allow-list.
+	Root *Root `yaml:"root,omitempty"`
 }
+
+// Root is the response to GET /: a redirect or a fixed text, never both.
+type Root struct {
+	Redirect string `yaml:"redirect,omitempty"` // absolute https URL
+	Text     string `yaml:"text,omitempty"`
+}
+
+// MaxRootText bounds Root.Text so the response stays a small constant.
+const MaxRootText = 64 << 10
 
 // TrustedProxyUnix is the TrustedProxies entry naming the peer of a
 // Unix-socket listener.
@@ -212,15 +225,43 @@ type Listen struct {
 	Mode string `yaml:"mode,omitempty"`
 }
 
-// TLS is native listener TLS (PLAN §67). Configuring either file field
-// enables static TLS loaded from those files before the sandbox is applied
-// (PLAN §57 step 9); a restart is required to reload (PLAN §67). Both files
-// are required together (D11). Native ACME (PLAN §68) is shelved and its
-// source fields (mode, hostname, email) are rejected as unknown.
+// TLS is native listener TLS (PLAN §67). Either a static keypair
+// (cert_file and key_file, together) or ACME, not both. A keypair is loaded
+// before the sandbox is applied (PLAN §57 step 9) and reloaded only by a
+// restart. ACME obtains and renews certificates itself over HTTP-01.
 type TLS struct {
 	CertFile string `yaml:"cert_file,omitempty"`
 	KeyFile  string `yaml:"key_file,omitempty"`
+	ACME     *ACME  `yaml:"acme,omitempty"`
 }
+
+// ACME configures native certificate issuance (PLAN §68) over HTTP-01.
+type ACME struct {
+	Domains      []string `yaml:"domains"`
+	Email        string   `yaml:"email,omitempty"`
+	DirectoryURL string   `yaml:"directory_url,omitempty"`
+	// StorageDir stays empty after parsing: the default depends on where
+	// the configuration was found, which serve knows and Parse does not.
+	StorageDir string `yaml:"storage_dir,omitempty"`
+	EAB        *EAB   `yaml:"eab,omitempty"`
+	// CARootFile is a PEM bundle the directory's TLS certificate is
+	// verified against instead of the system roots (private CAs).
+	CARootFile string `yaml:"ca_root_file,omitempty"`
+}
+
+// EAB is external account binding for CAs that require a pre-registered
+// account. MACKeyFile holds the base64url HMAC key.
+type EAB struct {
+	KeyID      string `yaml:"key_id"`
+	MACKeyFile string `yaml:"mac_key_file"`
+}
+
+// DefaultACMEDirectory is Let's Encrypt production.
+const DefaultACMEDirectory = "https://acme-v02.api.letsencrypt.org/directory"
+
+// MaxACMEDomains bounds the names, and so the certificates and
+// issuance traffic, one instance manages.
+const MaxACMEDomains = 10
 
 // Auth selects the key store and pepper files (PLAN §26, §27).
 type Auth struct {

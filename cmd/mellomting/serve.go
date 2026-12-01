@@ -176,7 +176,8 @@ func serveCmd(args []string) int {
 	// unlinking a start-before-stop / blue-green replacement's fresh
 	// socket and taking it off the path while its process keeps running.
 
-	if !config.TLSConfigured(cfg.Server.TLS) && cfg.Server.Listen.Network == "tcp" &&
+	if !config.TLSConfigured(cfg.Server.TLS) && !config.ACMEConfigured(cfg.Server.TLS) &&
+		cfg.Server.Listen.Network == "tcp" &&
 		config.IsNonLoopbackListenAddress(cfg.Server.Listen.Address) &&
 		cfg.Server.AllowPlaintextNonLoopback {
 		log.Warn("plaintext non-loopback TCP listener is active")
