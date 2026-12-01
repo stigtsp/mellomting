@@ -82,7 +82,7 @@ func TestTopACMELines(t *testing.T) {
 	}
 }
 
-type hostileCerts struct{ stubCerts }
+type hostileCerts struct{}
 
 func (hostileCerts) Status() []acme.DomainStatus {
 	return []acme.DomainStatus{{Domain: "a.example.net\x1b[2J", LastError: "bad\x1b]0;owned\x07 detail\r\x9b31m"}}
