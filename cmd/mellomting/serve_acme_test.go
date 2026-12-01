@@ -219,6 +219,21 @@ func TestHandshakeLogLimit(t *testing.T) {
 	}
 }
 
+// A static-TLS ingress throttles handshake errors as an ACME one does.
+func TestIngressHandshakeLogThrottled(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	cfg := &config.Config{}
+	cfg.Server.MaxConnections = 8
+	srv := newHTTPServer(cfg, nil, log)
+	for range 5 {
+		srv.ErrorLog.Printf("http: TLS handshake error from 192.0.2.1:1234: EOF")
+	}
+	if n := strings.Count(buf.String(), "TLS handshake error"); n != 1 {
+		t.Fatalf("handshake lines = %d, want 1:\n%s", n, buf.String())
+	}
+}
+
 // With tls.acme the daemon builds a certificate-less ingress whose
 // certificates come from the manager, creates the store before the
 // sandbox would forbid it, and contacts no CA while building.

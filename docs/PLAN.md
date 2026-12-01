@@ -2818,6 +2818,10 @@ Load cert/key before Landlock.
 
 Certificate reload can require process restart in v1.
 
+Failed handshakes are logged at most once a minute with a count of those
+held back, with static TLS as with ACME: a public TLS port sees scanners
+all day.
+
 `tls.acme` (§68) is the sibling that obtains certificates instead of
 loading them. It is refused together with `cert_file`/`key_file`.
 

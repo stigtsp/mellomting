@@ -60,8 +60,8 @@ const (
 	http01MaxSourceConnections = 4
 )
 
-// acmeHandshakeLogEvery is how often a failed handshake is logged with ACME on.
-const acmeHandshakeLogEvery = time.Minute
+// handshakeLogEvery is how often the ingress logs a failed TLS handshake.
+const handshakeLogEvery = time.Minute
 
 // defaultACMEStorage is storage_dir when the configuration leaves it out:
 // the state directory the systemd unit grants for a system install, else
@@ -322,9 +322,10 @@ func newHTTP01Server(h http.Handler, log *slog.Logger) *http.Server {
 	return srv
 }
 
-// newHandshakeLog is the ingress ErrorLog with ACME on. A public :443 sees
-// scanners all day, and every handshake for a name without a certificate
-// fails, so handshake errors are logged once per acmeHandshakeLogEvery,
+// newHandshakeLog is the ingress ErrorLog. A public TLS port sees scanners
+// all day, each failed handshake one line otherwise, and with ACME every
+// handshake for a name without a certificate fails too, so handshake
+// errors are logged once per handshakeLogEvery,
 // with a count of those held back. Every other server error passes
 // straight through.
 func newHandshakeLog(log *slog.Logger, now func() time.Time) *stdlog.Logger {
@@ -347,7 +348,7 @@ func (h *handshakeWriter) Write(p []byte) (int, error) {
 	}
 	now := h.now()
 	h.mu.Lock()
-	if !h.last.IsZero() && now.Sub(h.last) < acmeHandshakeLogEvery {
+	if !h.last.IsZero() && now.Sub(h.last) < handshakeLogEvery {
 		h.suppressed++
 		h.mu.Unlock()
 		return len(p), nil

@@ -272,9 +272,6 @@ func serveCmd(args []string) int {
 	}
 
 	srv := newHTTPServer(cfg, d.api, d.log)
-	if d.certs != nil {
-		srv.ErrorLog = newHandshakeLog(d.log, time.Now)
-	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 
@@ -822,7 +819,7 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 		// Route net/http's own error output (TLS handshake failures,
 		// unexpected handler panics) through the structured pipeline so
 		// no plaintext message bypasses it (T-L10).
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
+		ErrorLog:          newHandshakeLog(log, time.Now),
 		MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
 		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
 		ReadTimeout:       cfg.Server.ReadHeaderTimeout.Duration() + cfg.Server.ReadBodyTimeout.Duration(),
