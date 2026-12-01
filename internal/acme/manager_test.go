@@ -753,6 +753,31 @@ func TestNewManagerRefusesClientWithoutTransport(t *testing.T) {
 	}
 }
 
+// A crash between the chain and key renames leaves the key in order.json
+// only. Loading puts it back beside the chain, so a later order replacing
+// order.json does not strand the served certificate.
+func TestRecoveredKeyStored(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	e.storeCert(s, "api.example.net", now.Add(-time.Hour), now.Add(day90))
+	chain, key, _ := e.ca.issue("api.example.net", now, now.Add(day90))
+	if err := s.SaveOrder("api.example.net", StoredOrder{URL: e.ca.base + "/order/1", Key: key, Created: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(s.domainDir("api.example.net"), fileCert, chain); err != nil {
+		t.Fatal(err)
+	}
+	e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	_, otherKey, _ := e.ca.issue("api.example.net", now, now.Add(day90))
+	if err := s.SaveOrder("api.example.net", StoredOrder{URL: e.ca.base + "/order/2", Key: otherKey, Created: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("certificate unloadable after the next order: %v", err)
+	}
+}
+
 func TestStoredMetaRenewAtFallback(t *testing.T) {
 	e := newEnv(t)
 	s := e.store("api.example.net")

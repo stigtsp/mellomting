@@ -196,7 +196,7 @@ func NewManager(cfg Config) (*Manager, error) {
 			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now", "domain", d, "error", err)
 		}
 		st.attempts = a
-		cert, meta, err := cfg.Store.LoadCert(d)
+		cert, meta, recovered, err := loadCertFrom(cfg.Store.domainDir(d), d)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				m.log.Warn("acme stored certificate unusable", "domain", d, "error", err)
@@ -206,6 +206,17 @@ func NewManager(cfg Config) (*Manager, error) {
 		}
 		if meta.RenewAt.IsZero() {
 			meta.RenewAt = RenewalTime(cert.Leaf.NotBefore, cert.Leaf.NotAfter, meta.ARI, m.rnd)
+		}
+		if recovered != nil {
+			// The key is still only in order.json, which the next order
+			// overwrites; store it beside its chain before that can happen.
+			err := cfg.Store.saveKey(d, recovered)
+			if err == nil {
+				err = cfg.Store.SaveMeta(d, meta)
+			}
+			if err != nil {
+				m.log.Warn("acme recovered certificate key not saved", "domain", d, "error", err)
+			}
 		}
 		st.cert, st.meta = cert, meta
 		if cert.Leaf.NotBefore.After(now) {

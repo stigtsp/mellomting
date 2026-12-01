@@ -3017,7 +3017,7 @@ cut can lose the last write, which the attempts rule above treats as a
 failure. A certificate is saved chain, then key, then metadata. A crash
 between the first two leaves the new chain beside the old key; loading then
 tries the key still in `order.json`, which is cleared only after the save
-succeeds. Metadata whose expiry is not the chain's is ignored. A domain is a
+succeeds, and writes it back to `certificate.key`. Metadata whose expiry is not the chain's is ignored. A domain is a
 directory name only after validation. Removing a domain from the
 configuration stops serving and renewing it; its directory stays.
 

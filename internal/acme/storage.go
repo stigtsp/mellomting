@@ -223,8 +223,9 @@ func parseCertMeta(b []byte) (CertMeta, error) {
 // SaveCert stores the chain, the key and the metadata, in that order, each
 // by rename. A crash before the chain rename leaves the old pair intact. A
 // crash between the chain and key renames leaves the new chain beside the old
-// key; LoadCert recovers by trying the new key saved in order.json, so the
-// caller must clear the order only after SaveCert returns nil. A crash before
+// key; LoadCert recovers by trying the new key saved in order.json (and
+// NewManager writes it back), so the caller must clear the order only after
+// SaveCert returns nil. A crash before
 // the metadata rename leaves metadata LoadCert ignores because its expiry is
 // not the chain's.
 func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) error {
@@ -259,38 +260,47 @@ func (s *Store) SaveMeta(domain string, meta CertMeta) error {
 // renewal time. If the stored key does not match the chain, the key saved in
 // order.json is tried, which covers a crash between the chain and key writes.
 func (s *Store) LoadCert(domain string) (*tls.Certificate, CertMeta, error) {
-	return loadCertFrom(s.domainDir(domain), domain)
+	cert, meta, _, err := loadCertFrom(s.domainDir(domain), domain)
+	return cert, meta, err
 }
 
-func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
+// loadCertFrom is LoadCert for any directory. recovered is the key taken
+// from order.json, nil when certificate.key matched.
+func loadCertFrom(dir, domain string) (cert *tls.Certificate, meta CertMeta, recovered []byte, err error) {
 	chain, err := securefile.ReadPublic(filepath.Join(dir, fileCert), maxFileSize)
 	if err != nil {
-		return nil, CertMeta{}, err
+		return nil, CertMeta{}, nil, err
 	}
 	key, err := readPrivate(filepath.Join(dir, fileKey))
 	if err != nil {
-		return nil, CertMeta{}, err
+		return nil, CertMeta{}, nil, err
 	}
-	cert, err := loadPair(domain, chain, key)
+	cert, err = loadPair(domain, chain, key)
 	if err != nil {
 		ob, oerr := readPrivate(filepath.Join(dir, fileOrder))
 		var o orderFile
 		if oerr != nil || json.Unmarshal(ob, &o) != nil {
-			return nil, CertMeta{}, err
+			return nil, CertMeta{}, nil, err
 		}
 		var err2 error
 		if cert, err2 = loadPair(domain, chain, []byte(o.Key)); err2 != nil {
-			return nil, CertMeta{}, err
+			return nil, CertMeta{}, nil, err
 		}
+		recovered = []byte(o.Key)
 	}
 	leaf := cert.Leaf
-	meta := CertMeta{NotAfter: leaf.NotAfter}
+	meta = CertMeta{NotAfter: leaf.NotAfter}
 	if mb, err := securefile.ReadPublic(filepath.Join(dir, fileMeta), maxFileSize); err == nil {
 		if m, err := parseCertMeta(mb); err == nil && m.NotAfter.Equal(leaf.NotAfter) {
 			meta = m
 		}
 	}
-	return cert, meta, nil
+	return cert, meta, recovered, nil
+}
+
+// saveKey finishes a SaveCert cut short between the chain and key renames.
+func (s *Store) saveKey(domain string, keyPEM []byte) error {
+	return writeFileAtomic(s.domainDir(domain), fileKey, keyPEM)
 }
 
 // parseAttempts decodes attempts.json. On any error it returns the "failed
@@ -446,7 +456,7 @@ func (s *Store) PreviousIssuerCerts(domains []string, now time.Time) map[string]
 			if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 				continue
 			}
-			cert, _, err := loadCertFrom(dir, d)
+			cert, _, _, err := loadCertFrom(dir, d)
 			if err != nil || !cert.Leaf.NotAfter.After(now) {
 				continue
 			}
