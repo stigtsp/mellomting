@@ -3707,13 +3707,16 @@ Expected justified dependencies:
 gopkg.in/yaml.v3
 github.com/landlock-lsm/go-landlock
 golang.org/x/sys        if required for secure file helpers
+github.com/mholt/acmez/v3   ACME client for tls.acme, pinned to v3.1.7
 ```
 
-Later, optional:
-
-```text
-github.com/caddyserver/certmagic
-```
+acmez: only its `acme` subpackage is imported, and that package uses the
+standard library alone; the module's other requirements serve its tests and
+top-level package and are not compiled in. It bounds its own retries, and
+supports ARI (RFC 9773) and `replaces`, which `golang.org/x/crypto/acme`
+lacks: without ARI there is no early renewal on revocation, and without
+`replaces` a renewal is not exempt from the CA's rate limits.
+`github.com/caddyserver/certmagic` was ruled out by its dependency tree.
 
 Every dependency should have a reason.
 
