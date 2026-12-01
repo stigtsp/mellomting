@@ -331,7 +331,8 @@ agents:
 ```
 
 The values shown are the defaults; `config show-effective` prints what
-applies.
+applies. Keep `max_attachments_per_key` times the number of agent keys at or
+under `max_attachments`, or a few keys can hold every slot.
 
 With agents enabled, `servers` and `models` may be omitted, and the proxy
 serves attached models only. Configured models always take precedence over
