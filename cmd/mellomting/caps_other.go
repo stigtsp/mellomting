@@ -6,3 +6,5 @@ package main
 // macOS low ports need no privilege, and the Seatbelt profile refuses binds
 // after startup.
 func dropCapabilities() error { return nil }
+
+func holdsCapabilities() bool { return false }

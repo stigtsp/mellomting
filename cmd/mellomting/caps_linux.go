@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"syscall"
 	"unsafe"
 
@@ -41,4 +42,11 @@ func capsError(op string, errno syscall.Errno) error {
 		return fmt.Errorf("drop capabilities: %s: cannot change every thread with cgo linked; build with CGO_ENABLED=0", op)
 	}
 	return fmt.Errorf("drop capabilities: %s: %w", op, errno)
+}
+
+// holdsCapabilities reports whether this process starts with a permitted
+// or effective capability.
+func holdsCapabilities() bool {
+	b, err := os.ReadFile("/proc/self/status")
+	return err == nil && capsHeld(string(b))
 }

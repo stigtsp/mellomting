@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"mellomting/internal/acme"
 	"mellomting/internal/config"
 	"mellomting/internal/securefile"
+	"mellomting/internal/systemd"
 )
 
 // acmeRefusedForCgo is whether serve must refuse tls.acme on this build.
@@ -80,6 +82,34 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 		a.StorageDir = dir
 	}
 	return nil
+}
+
+// warnLeftoverCapabilities warns when serve starts holding a capability
+// without tls.acme, which alone needs one. Such a process still drops
+// nothing, so the capability stays with it under the sandbox; under systemd
+// the usual cause is the ACME drop-in outliving the configuration that
+// needed it.
+func warnLeftoverCapabilities(cfg *config.Config, log *slog.Logger) {
+	if cfg.Server.TLS.ACME == nil && holdsCapabilities() {
+		log.Warn("process holds Linux capabilities, which only server.tls.acme uses; a leftover systemd drop-in is the likely cause",
+			"drop_in", systemd.ACMEDropInPath)
+	}
+}
+
+// capsHeld reports whether a /proc/<pid>/status text shows a permitted or
+// effective capability. Anything unreadable counts as none: the answer only
+// decides a warning.
+func capsHeld(status string) bool {
+	for line := range strings.SplitSeq(status, "\n") {
+		name, val, ok := strings.Cut(line, ":")
+		if !ok || (name != "CapPrm" && name != "CapEff") {
+			continue
+		}
+		if v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64); err == nil && v != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // privilegedBindError explains a permission error binding port 80 or 443.
@@ -191,6 +221,10 @@ func newHTTP01Server(cfg *config.Config, h http.Handler, log *slog.Logger) *http
 		IdleTimeout:       http01IdleTimeout,
 	}
 	limitConnections(srv, http01MaxConnections)
+	// A validation fetch is one request. A connection kept open after it
+	// only holds one of the capped slots, and a client that idles there
+	// could keep the CA's own fetch out.
+	srv.SetKeepAlivesEnabled(false)
 	return srv
 }
 

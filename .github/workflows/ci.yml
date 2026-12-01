@@ -128,6 +128,31 @@ jobs:
             env MELLOMTING_CAPS_TEST=1 \
             /tmp/mellomting.test -test.run 'TestDropCapabilities' -test.count=1 -test.v
 
+      # The drop's capset and prctl must also get past the shipped
+      # syscall filter: a filtered call kills the daemon at startup. Runs
+      # the tests as the unit with the ACME drop-in would: the filter read
+      # out of deploy/ like the landlock job's, the capability directives
+      # out of deploy/mellomting-acme.conf.
+      - name: Capability drop under the shipped syscall filter
+        run: |
+          set -euo pipefail
+          filter=$(sed -n 's/^SystemCallFilter=//p' deploy/mellomting.service)
+          arches=$(sed -n 's/^SystemCallArchitectures=//p' deploy/mellomting.service)
+          bounding=$(sed -n 's/^CapabilityBoundingSet=//p' deploy/mellomting-acme.conf)
+          ambient=$(sed -n 's/^AmbientCapabilities=//p' deploy/mellomting-acme.conf)
+          test -n "$filter" && test -n "$arches" && test -n "$bounding" && test -n "$ambient"
+          echo "unit filter: $filter / $arches; caps: $bounding / $ambient"
+          CGO_ENABLED=0 go test -c -o /tmp/mellomting.test ./cmd/mellomting/
+          sudo systemd-run --wait --pipe --collect \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            --setenv=MELLOMTING_CAPS_TEST=1 \
+            --property="SystemCallFilter=$filter" \
+            --property="SystemCallArchitectures=$arches" \
+            --property=NoNewPrivileges=yes \
+            --property="CapabilityBoundingSet=$bounding" \
+            --property="AmbientCapabilities=$ambient" \
+            /tmp/mellomting.test -test.run 'TestDropCapabilities' -test.count=1 -test.v
+
   integration:
     name: integration journeys (build-tagged)
     runs-on: ubuntu-latest

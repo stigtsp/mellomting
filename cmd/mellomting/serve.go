@@ -121,6 +121,8 @@ func serveCmd(args []string) int {
 	}
 	log.Info("configuration loaded", "path", resolved, "origin", origin)
 
+	warnLeftoverCapabilities(cfg, log)
+
 	if cfg.Attach != nil {
 		logs.Disable() // an attach-only daemon has no admin socket
 		return serveAttach(cfg, log)

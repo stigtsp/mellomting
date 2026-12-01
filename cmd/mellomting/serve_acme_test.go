@@ -1,16 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -262,5 +266,84 @@ models:
 	_, err = buildDaemon(parse("not*base64url!\n"), slog.New(slog.DiscardHandler))
 	if err == nil || strings.Contains(err.Error(), "not*base64url!") {
 		t.Fatalf("bad EAB key: %v", err)
+	}
+}
+
+// oneConnListener hands http.Server one connection, then blocks until
+// closed: the port-80 server is tested without binding a socket.
+type oneConnListener struct {
+	conn chan net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func (l *oneConnListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conn:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *oneConnListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *oneConnListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestHTTP01ServerClosesAfterOneRequest(t *testing.T) {
+	cfg := &config.Config{}
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	srv := newHTTP01Server(cfg, h, slog.New(slog.DiscardHandler))
+	client, server := net.Pipe()
+	ln := &oneConnListener{conn: make(chan net.Conn, 1), done: make(chan struct{})}
+	ln.conn <- server
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = client.Close() })
+
+	_ = client.SetDeadline(time.Now().Add(10 * time.Second))
+	go func() { _, _ = client.Write([]byte("GET /x HTTP/1.1\r\nHost: llm.example.net\r\n\r\n")) }()
+	br := bufio.NewReader(client)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if !resp.Close {
+		t.Fatal("response does not close the connection")
+	}
+	if _, err := br.ReadByte(); err != io.EOF {
+		t.Fatalf("read after response = %v, want EOF: the connection stayed open", err)
+	}
+}
+
+func TestCapsHeld(t *testing.T) {
+	const status = "Name:\tmellomting\nUmask:\t0022\nState:\tS (sleeping)\n" +
+		"CapInh:\t0000000000000000\nCapPrm:\t%s\nCapEff:\t%s\n" +
+		"CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\n"
+	for _, tc := range []struct {
+		prm, eff string
+		want     bool
+	}{
+		{"0000000000000000", "0000000000000000", false},
+		{"0000000000000400", "0000000000000400", true}, // CAP_NET_BIND_SERVICE
+		{"0000000000000400", "0000000000000000", true},
+		{"0000000000000000", "000001ffffffffff", true},
+		{"garbage", "0000000000000000", false},
+	} {
+		if got := capsHeld(fmt.Sprintf(status, tc.prm, tc.eff)); got != tc.want {
+			t.Errorf("CapPrm %s CapEff %s: capsHeld = %v, want %v", tc.prm, tc.eff, got, tc.want)
+		}
+	}
+	// The bounding set is systemd's and full by default; it is not a
+	// capability the process holds.
+	if capsHeld("CapBnd:\t000001ffffffffff\n") {
+		t.Error("bounding set counted as held")
+	}
+	if capsHeld("") {
+		t.Error("empty status counted as held")
 	}
 }
