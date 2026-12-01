@@ -885,38 +885,53 @@ func limitConnections(srv *http.Server, max, perSource int, exempt []netip.Prefi
 }
 
 func (l *connLimit) state(c net.Conn, s http.ConnState) {
+	if s == http.StateNew {
+		if victim, ok := l.admit(c); !ok {
+			closeRaw(c)
+		} else if victim != nil {
+			closeRaw(victim)
+		}
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch s {
-	case http.StateNew:
-		e := &connEntry{source: l.sourceOf(c.RemoteAddr())}
-		if e.source != "" && l.sources[e.source] >= l.perSource {
-			_ = c.Close()
-			return
-		}
-		if len(l.conns) >= l.max && !l.evictIdleLocked() {
-			_ = c.Close()
-			return
-		}
-		l.conns[c] = e
-		if e.source != "" {
-			l.sources[e.source]++
-		}
 	case http.StateIdle, http.StateActive:
 		if e := l.conns[c]; e != nil {
 			e.idle = s == http.StateIdle
 			e.idleSince = l.now()
 		}
 	case http.StateClosed, http.StateHijacked:
-		// A connection refused or displaced above is no longer in conns,
-		// so its StateClosed releases nothing twice.
+		// A connection refused or displaced is no longer in conns, so its
+		// StateClosed releases nothing twice.
 		l.releaseLocked(c)
 	}
 }
 
-// evictIdleLocked closes the connection idle the longest, reporting whether
-// there was one.
-func (l *connLimit) evictIdleLocked() bool {
+// admit counts a new connection, reporting whether it may stay and the
+// idle connection it displaces, which the caller closes off the lock.
+func (l *connLimit) admit(c net.Conn) (victim net.Conn, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := &connEntry{source: l.sourceOf(c.RemoteAddr())}
+	if e.source != "" && l.sources[e.source] >= l.perSource {
+		return nil, false
+	}
+	if len(l.conns) >= l.max {
+		if victim = l.longestIdleLocked(); victim == nil {
+			return nil, false
+		}
+		l.releaseLocked(victim)
+	}
+	l.conns[c] = e
+	if e.source != "" {
+		l.sources[e.source]++
+	}
+	return victim, true
+}
+
+// longestIdleLocked is the connection idle the longest, nil when none is.
+func (l *connLimit) longestIdleLocked() net.Conn {
 	var oldest net.Conn
 	var since time.Time
 	for c, e := range l.conns {
@@ -924,15 +939,19 @@ func (l *connLimit) evictIdleLocked() bool {
 			oldest, since = c, e.idleSince
 		}
 	}
-	if oldest == nil {
-		return false
+	return oldest
+}
+
+// closeRaw closes a refused or displaced connection's socket. A TLS
+// connection is closed beneath crypto/tls: an idle keep-alive or one not
+// yet past its handshake needs no close_notify, and sending one could
+// wait out the write deadline crypto/tls sets on a peer that stops
+// reading.
+func closeRaw(c net.Conn) {
+	if tc, ok := c.(*tls.Conn); ok {
+		c = tc.NetConn()
 	}
-	l.releaseLocked(oldest)
-	// Off the lock and off the new connection's goroutine: closing a TLS
-	// connection sends close_notify, which a peer that stops reading can
-	// hold for the write deadline crypto/tls sets.
-	go oldest.Close()
-	return true
+	_ = c.Close()
 }
 
 func (l *connLimit) releaseLocked(c net.Conn) {

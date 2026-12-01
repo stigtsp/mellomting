@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -478,6 +479,30 @@ func TestConnLimitDisplacesIdle(t *testing.T) {
 	l.state(c, http.StateClosed)
 	if len(l.conns) != 2 {
 		t.Fatalf("%d connections counted, want 2", len(l.conns))
+	}
+}
+
+// closeRecorder records Close on the socket beneath a connection.
+type closeRecorder struct {
+	net.Conn
+	closed atomic.Bool
+}
+
+func (c *closeRecorder) Close() error { c.closed.Store(true); return c.Conn.Close() }
+
+// A displaced TLS connection's socket is closed before the new connection
+// is admitted, beneath crypto/tls, so nothing waits on close_notify.
+func TestConnLimitClosesDisplacedSocket(t *testing.T) {
+	l := limitConnections(&http.Server{}, 1, 0, nil)
+	raw, _ := fakeConnFrom(t, "192.0.2.1")
+	rec := &closeRecorder{Conn: raw}
+	idle := tls.Server(rec, &tls.Config{})
+	l.state(idle, http.StateNew)
+	l.state(idle, http.StateIdle)
+	next, _ := fakeConnFrom(t, "198.51.100.7")
+	l.state(next, http.StateNew)
+	if !rec.closed.Load() {
+		t.Fatal("displaced socket not closed by the time the new connection was admitted")
 	}
 }
 
