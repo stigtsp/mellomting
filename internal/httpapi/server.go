@@ -195,9 +195,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 
 	// Defence-in-depth panic containment (PLAN §5.1 robustness
 	// envelope): a panic on the handler goroutine must become a
-	// sanitized 500, never a torn connection or a process kill. The
-	// pump path additionally contains its own spawned goroutine, which
-	// net/http's per-connection recover cannot reach.
+	// sanitized 500, never a torn connection or a process kill.
 	rw := &committedWriter{ResponseWriter: w}
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -392,75 +390,55 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		Remote:    remote,
 	}
 
-	// Explicit allow-listed inference routes (PLAN §11.1).
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
-		s.handleModels(w, key)
-		return
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
-		s.proxy.ChatCompletions(q)
-		return
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/completions":
-		s.proxy.Completions(q)
-		return
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/embeddings":
-		s.proxy.Embeddings(q)
-		return
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/systemone":
-		s.proxy.Decide(q)
-		return
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/responses":
-		s.proxy.ResponsesCreate(q)
-		return
-	}
-
-	// Responses retrieve/cancel (PLAN §11.1, §21): /v1/responses/{id},
-	// /v1/responses/{id}/cancel. The /cancel suffix is POST-only, so a
-	// GET on it falls through to the 405 below rather than retrieving
-	// (T-Q10).
-	if id, cancel, ok := responsesID(r.URL.Path); ok {
-		switch {
-		case r.Method == http.MethodGet && !cancel:
-			s.proxy.ResponsesRetrieve(q, id)
-			return
-		case r.Method == http.MethodPost && cancel:
-			s.proxy.ResponsesCancel(q, id)
-			return
-		}
-	}
-
-	// Known path, wrong method: 405 with Allow (explicit, not a proxy).
-	if allow := s.allowFor(r.URL.Path); allow != "" {
-		w.Header().Set("Allow", allow)
-		writeErr(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", msgBadMethod)
-		return
-	}
-
-	// Everything else: 404 (PLAN §11.3).
-	writeErr(w, http.StatusNotFound, "invalid_request_error", "not_found", msgNotFound)
+	s.serveInference(q)
 }
 
-// allowFor lists the permitted methods for a known inference path; ""
-// means the path is not allow-listed at all.
-func (s *Server) allowFor(path string) string {
+// postRoutes is the complete set of fixed POST inference paths (PLAN §11.1).
+var postRoutes = map[string]func(*proxy.Proxy, *proxy.Req){
+	"/v1/chat/completions": (*proxy.Proxy).ChatCompletions,
+	"/v1/completions":      (*proxy.Proxy).Completions,
+	"/v1/embeddings":       (*proxy.Proxy).Embeddings,
+	"/v1/systemone":        (*proxy.Proxy).Decide,
+	"/v1/responses":        (*proxy.Proxy).ResponsesCreate,
+}
+
+func (s *Server) serveInference(q *proxy.Req) {
+	path, method := q.R.URL.Path, q.R.Method
+	allow := http.MethodGet
+	post := postRoutes[path]
 	switch {
-	case path == "/v1/models":
-		return "GET"
-	case path == "/health" && s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM:
-		return "GET"
-	case path == "/v1/responses", path == "/v1/chat/completions", path == "/v1/completions",
-		path == "/v1/embeddings", path == "/v1/systemone":
-		return "POST"
-	case path == "/healthz", path == "/readyz":
-		return "GET"
-	}
-	if _, cancel, ok := responsesID(path); ok {
-		if cancel {
-			return "POST"
+	case post != nil:
+		allow = http.MethodPost
+		if method == allow {
+			post(s.proxy, q)
+			return
 		}
-		return "GET"
+	case path == "/v1/models":
+		if method == allow {
+			s.handleModels(q.W, q.Key)
+			return
+		}
+	case path == "/healthz", path == "/readyz", path == "/health" && s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM:
+		// GET was served before authentication.
+	default:
+		id, cancel, ok := responsesID(path)
+		if !ok {
+			writeErr(q.W, http.StatusNotFound, "invalid_request_error", "not_found", msgNotFound)
+			return
+		}
+		if cancel {
+			allow = http.MethodPost
+			if method == allow {
+				s.proxy.ResponsesCancel(q, id)
+				return
+			}
+		} else if method == allow {
+			s.proxy.ResponsesRetrieve(q, id)
+			return
+		}
 	}
-	return ""
+	q.W.Header().Set("Allow", allow)
+	writeErr(q.W, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", msgBadMethod)
 }
 
 // authorize extracts and validates the API key (PLAN §25):
@@ -553,30 +531,10 @@ func responsesID(path string) (id string, cancel, ok bool) {
 		return "", false, false
 	}
 	id, cancel = strings.CutSuffix(rest, "/cancel")
-	if !isSafeSegment(id) {
+	if !proxy.ValidResponseID(id) {
 		return "", false, false
 	}
 	return id, cancel, true
-}
-
-// isSafeSegment restricts one path segment to the same alphabet the
-// proxy enforces on response IDs. Dot segments are rejected outright
-// (T-M2): `.` and `..` are path-normalizing, and the backend URL is built
-// with url.URL{Path: …}, which does not clean dot segments, so they must
-// never be allowed to reach the allow-listed outbound path verbatim.
-func isSafeSegment(seg string) bool {
-	if len(seg) == 0 || len(seg) > 256 {
-		return false
-	}
-	for _, r := range seg {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '_' || r == '-':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // newRequestID generates an internal-only request ID (PLAN §73).

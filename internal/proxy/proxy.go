@@ -12,6 +12,7 @@ package proxy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -140,6 +142,7 @@ type Proxy struct {
 	inflight   *inflight.Registry // live-request view for `mellomting top`; nil = untracked
 	stats      *stats.Store       // throughput history for `mellomting top`; nil = unrecorded
 	draining   atomic.Bool
+	serving    sync.RWMutex // held for reading until dispatch finishes accounting
 	// agents resolves attached-agent backends (PLAN §104); nil when
 	// agents are disabled.
 	agents AgentClients
@@ -227,6 +230,19 @@ func (p *Proxy) BeginDraining() {
 	}
 }
 
+// CloseAccounting waits for canceled handlers to settle their usage before
+// flushing the writer. Call it after closing ingress.
+func (p *Proxy) CloseAccounting() {
+	p.serving.Lock()
+	defer p.serving.Unlock()
+	if p.acc != nil {
+		if err := p.acc.Close(); err != nil {
+			p.log.Error("accounting final-sync failed", "error", err)
+		}
+		p.acc = nil
+	}
+}
+
 // Draining reports whether new inferences are rejected.
 func (p *Proxy) Draining() bool { return p.draining.Load() }
 
@@ -295,47 +311,15 @@ type result struct {
 
 // dispatch runs the full pipeline for one allow-listed operation.
 func (p *Proxy) dispatch(q *Req, o operation) {
+	p.serving.RLock()
+	defer p.serving.RUnlock()
 	// Only a backend's success sets the usage status; every other exit
 	// had none due.
 	out := result{status: 500, class: "internal_error", bytesIn: -1, usageStatus: accounting.UsageNone}
 	start := time.Now()
 	live := p.inflight.Begin(q.RequestID, q.Key.ID, q.Key.Name, q.Remote, userAgent(q.R), o.method+" "+o.path)
 	defer live.End()
-	defer func() {
-		if out.status == 0 {
-			out.status = 500
-			out.class = "internal_error"
-		}
-		p.log.Info("request",
-			"request_id", q.RequestID,
-			"key_id", q.Key.ID,
-			"key_name", q.Key.Name,
-			"remote", q.Remote,
-			"user_agent", userAgent(q.R),
-			"endpoint", o.method+" "+o.path,
-			"public_model", logModel(out.model),
-			"backend", out.backend,
-			"status", out.status,
-			"duration_ms", time.Since(start).Milliseconds(),
-			"bytes_in", out.bytesIn,
-			"bytes_out", out.bytesOut,
-			"tokens_in", out.usage.Input,
-			"tokens_out", out.usage.Output,
-			"tokens_total", out.usage.Total,
-			"usage_status", string(out.usageStatus),
-			"retry_count", out.retries,
-			"queue_ms", out.queued.Milliseconds(),
-			"error_class", out.class,
-		)
-		// Every request is accounted exactly once, here (PLAN §41).
-		// Rejections (draining 503, 415/400/404 validation, 429 quota,
-		// the upstream-error return) produce a zero-usage record so
-		// rejection patterns stay queryable in usage.jsonl (FIX-26);
-		// their non-2xx status means account settles nothing, so a
-		// reject never touches quota.
-		p.account(q, o, start, out)
-		p.record(q, out, time.Since(start), live)
-	}()
+	defer p.finish(q, o, start, &out, live)
 
 	fail := func(e apiError) {
 		out.status, out.class = e.status, e.class
@@ -348,18 +332,14 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		apierr.Write(q.W, e.status, e.typ, e.code, e.msg)
 	}
 
-	// 1. Draining admission (PLAN §74.2).
 	if p.Draining() {
 		fail(errDraining)
 		return
 	}
 
-	// 2. Request body (bounded; PLAN §12.1). Authentication already
-	// happened before body acquisition (PLAN §10). The byte budget must
-	// stay reserved for as long as the body is in memory, so the release
-	// is deferred here rather than inside readBody.
-	body, release, bodyErr := p.readBody(q, o)
-	defer release()
+	// Keep the byte reservation through routing and every forwarding attempt.
+	body, reservation, bodyErr := p.readBody(q, o)
+	defer reservation.finish()
 	if bodyErr != nil {
 		fail(*bodyErr)
 		return
@@ -368,45 +348,59 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		out.bytesIn = len(body)
 		live.Read(len(body))
 	}
-	// The body is in: what follows is routing and admission, not
-	// waiting on the client.
 	live.Phase(inflight.PhaseRouting)
 
-	// 3. Resolve where the request goes and under which policy
-	// (PLAN §12, §13, §31), then 3.5 apply the output cap, stream-usage
-	// injection, and quota admission (PLAN §36, §38, §39).
 	t, targetErr := p.resolveTarget(q, o, body)
+	out.model, out.modelKnown = t.model, p.router.Has(t.model)
 	if targetErr != nil {
-		out.model = t.model
-		out.modelKnown = p.router.Has(out.model)
 		fail(*targetErr)
 		return
 	}
-	publicModel, stream := t.model, t.stream
-	fixedBackend, outPath := t.backend, t.path
-	out.model = publicModel
-	out.modelKnown = p.router.Has(out.model)
-
-	ob, prepErr := p.prepare(q, o, t)
-	if prepErr != nil {
-		fail(*prepErr)
+	if err := p.prepare(q, o, &t); err != nil {
+		fail(*err)
 		return
 	}
-	reservation, injectedUsage := ob.reservation, ob.injectedUsage
+	if err := p.forward(q, o, t, &out, live, reservation); err != nil {
+		fail(*err)
+	}
+}
 
-	// 4. Forward under the bounded pre-stream retry/fallback budget
-	// (PLAN §22, §23, §93). The request may make at most retry.max_attempts
-	// attempts in total across all backends (a global bound: no
-	// multiplicative amplification). A fallback to an untried eligible
-	// backend is immediate; repeating a backend that already failed
-	// waits the jittered exponential backoff. Nothing is retried once
-	// any byte has reached the client (PLAN §24).
+// finish records every outcome, including refusals before forwarding, exactly once.
+func (p *Proxy) finish(q *Req, o operation, start time.Time, out *result, live *inflight.Request) {
+	p.log.Info("request",
+		"request_id", q.RequestID,
+		"key_id", q.Key.ID,
+		"key_name", q.Key.Name,
+		"remote", q.Remote,
+		"user_agent", userAgent(q.R),
+		"endpoint", o.method+" "+o.path,
+		"public_model", logModel(out.model),
+		"backend", out.backend,
+		"status", out.status,
+		"duration_ms", time.Since(start).Milliseconds(),
+		"bytes_in", out.bytesIn,
+		"bytes_out", out.bytesOut,
+		"tokens_in", out.usage.Input,
+		"tokens_out", out.usage.Output,
+		"tokens_total", out.usage.Total,
+		"usage_status", string(out.usageStatus),
+		"retry_count", out.retries,
+		"queue_ms", out.queued.Milliseconds(),
+		"error_class", out.class,
+	)
+	p.account(q, o, start, *out)
+	p.record(q, *out, time.Since(start), live)
+}
+
+// forward owns the pre-response retry budget. Once a backend answers,
+// release the request body budget and hand the response to the client.
+func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflight.Request, reservation *bodyReservation) *apiError {
 	maxAttempts := max(p.cfg.Retry.MaxAttempts, 1)
 	uctx, ucancel := context.WithCancel(q.R.Context())
 	defer ucancel()
 
 	headers := passthroughHeaders(q.R)
-	if ob.fields != nil || len(ob.body) > 0 {
+	if t.fields != nil || len(t.body) > 0 {
 		headers["Content-Type"] = []string{"application/json"}
 	}
 
@@ -415,118 +409,94 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	var lastErr error
 	var lastFailed string
 	var lastRetryAfter string // upstream Retry-After on the final result (T-Q12)
-	// markClientCanceled flags the request outcome as the client going
-	// away before any response byte was sent (PLAN §43). No response is
-	// possible, so the log uses 499 (client closed request) rather than
-	// implying a server-side failure.
+	// Only the request log sees 499. The client is already gone.
 	markClientCanceled := func() {
 		out.status = 499
 		out.class = "client_canceled"
-		out.bytesOut = 0
 	}
 	var prevAttempt string
-	countAttempt := func(name string) {
-		if out.attempts > 0 && name != prevAttempt {
-			out.fallbacks++
-		}
-		out.attempts++
-		prevAttempt = name
-	}
 	// Picks of an attached backend that detached after selection. Nothing
 	// reached it, so they cost no attempt; each one is excluded from
 	// further selection, and the count is bounded regardless.
 	gone := 0
-	skipGone := func(name string) bool {
-		if gone++; gone > maxGonePicks {
-			return false
+	skipGone := func(name string) *apiError {
+		if t.backend != "" {
+			return goneResponse(o)
+		}
+		gone++
+		if gone > maxGonePicks {
+			return &errNoBackend
 		}
 		tried = append(tried, name)
-		if lastFailed == name {
-			// The in-place repeat below must not pick it again.
+		if name == lastFailed {
 			lastFailed = ""
 		}
-		return true
+		return nil
 	}
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for out.attempts < maxAttempts {
 		if q.R.Context().Err() != nil {
 			markClientCanceled()
-			return
+			return nil
 		}
 
 		// Selection (PLAN §19, §22): prefer an untried eligible
 		// backend; when every candidate is unavailable (cooldown or
 		// excluded) a retryable last failure may be repeated in place.
-		backendName := fixedBackend
+		backendName := t.backend
 		if backendName == "" {
-			t, serr := p.router.Select(publicModel, tried)
-			if serr != nil {
-				if lastErr != nil && classifyBackendError(lastErr).retryable && lastFailed != "" {
-					backendName = lastFailed
-				} else if attempt == 0 {
-					fail(errNoBackend)
-					return
-				} else {
-					break // budget exhausted below
-				}
+			selected, serr := p.router.Select(t.model, tried)
+			if serr == nil {
+				backendName = selected.Backend
+			} else if lastFailed != "" {
+				// Only retryable failures reach the next selection.
+				backendName = lastFailed
 			} else {
-				backendName = t.Backend
+				break
 			}
 		}
-		// The single encode of the outbound body, once per attempt: the
-		// upstream model differs across replicas, so it cannot be hoisted
-		// out of the loop. A response-ID route has no decoded body and is
-		// relayed byte-for-byte.
 		client, haveClient := p.client(backendName)
 		up, haveUpstream := "", true
-		if ob.fields != nil {
-			up, haveUpstream = p.router.UpstreamForModel(publicModel, backendName)
+		if t.fields != nil {
+			up, haveUpstream = p.router.UpstreamForModel(t.model, backendName)
 		}
 		if !haveClient || !haveUpstream {
 			// Configured backends never go away, so a miss on one is a
 			// routing invariant failure. An attached one detaches at any
 			// time (PLAN §104).
 			if _, static := p.clients[backendName]; static || p.agents == nil {
-				fail(errInternal)
-				return
+				return &errInternal
 			}
-			if fixedBackend != "" {
-				// The stored response lived on that attachment.
-				fail(goneResponse(o))
-				return
+			if e := skipGone(backendName); e != nil {
+				return e
 			}
-			if !skipGone(backendName) {
-				fail(errNoBackend)
-				return
-			}
-			attempt--
 			continue
 		}
 
-		bd := ob.body
-		if ob.fields != nil {
+		// Replicas can use different upstream model names. Response-ID routes
+		// have no model to rewrite and forward the original bytes.
+		bd := t.body
+		if t.fields != nil {
 			var rerr error
-			if bd, rerr = encodeOutbound(ob.fields, up); rerr != nil {
+			if bd, rerr = encodeOutbound(t.fields, up); rerr != nil {
 				// A missing upstream model is a routing invariant
 				// failure, not a malformed client body: report it as
 				// internal so the class an operator greps for is not
 				// bad_request.
 				if errors.Is(rerr, errNoUpstreamModel) {
-					fail(errInternal)
-				} else {
-					fail(errNotNormal)
+					return &errInternal
 				}
-				return
+				return &errNotNormal
 			}
 		}
 
 		// Same-backend repeat: exponential backoff with optional full
 		// jitter (PLAN §23). Fallback to a different backend waits on
 		// nothing.
-		if attempt > 0 && backendName == lastFailed {
+		if out.attempts > 0 && backendName == lastFailed {
 			out.retries++
-			if !p.sleepBackoff(q.R.Context(), attempt) {
+			if !p.sleepBackoff(q.R.Context(), out.attempts) {
 				markClientCanceled()
-				return
+				return nil
 			}
 		}
 
@@ -534,16 +504,17 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		out.untrusted = client.Untrusted()
 		out.quotaCeiling = p.cfg.Agents.MaxQuotaTokens
 
-		live.Target(publicModel, p.serverName(backendName))
+		live.Target(t.model, p.serverName(backendName))
 		live.Phase(inflight.PhaseQueued)
 		attemptStart := time.Now()
 		var admittedAt time.Time
 		res, err := client.Forward(uctx, backend.Request{
-			Method:  o.method,
-			Path:    outPath,
-			Body:    bd,
-			Headers: headers,
-			Stream:  stream,
+			Method:     o.method,
+			Path:       t.path,
+			Body:       bd,
+			RetainBody: reservation.retain,
+			Headers:    headers,
+			Stream:     t.stream,
 			// The slot is held: what follows is the model thinking,
 			// not this daemon queueing.
 			Admitted: func() {
@@ -557,110 +528,54 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 			queued = admittedAt.Sub(attemptStart)
 		}
 		out.queued += queued
-		if err != nil {
-			if errors.Is(err, context.Canceled) && q.R.Context().Err() != nil {
-				// The client went away; no response is sent or possible.
-				markClientCanceled()
-				return
-			}
-			if client.Untrusted() && (errors.Is(err, backend.ErrGone) ||
-				errors.Is(err, backend.ErrDraining) && !p.draining.Load()) {
-				// The attachment detached, or began draining, before
-				// this request was sent: try another replica. Only the
-				// daemon's own shutdown reports draining.
-				if fixedBackend != "" {
-					fail(goneResponse(o))
-					return
-				}
-				if !skipGone(backendName) {
-					fail(errNoBackend)
-					return
-				}
-				attempt--
-				continue
-			}
-			countAttempt(backendName)
-			lastErr = err
-			lastFailed = backendName
-			p.logBackendFailure(q.RequestID, backendName, err, queued, time.Since(attemptStart))
-			// Remember the upstream Retry-After only when this attempt
-			// is the rate limit it belongs to, and forget any earlier
-			// one (T-Q12). It is consumed against the FINAL error's
-			// class, so a value carried forward from an earlier
-			// attempt would let one backend's 503 set the Retry-After
-			// on a different backend's terminal 429 — an hour of
-			// client backoff on the strength of an unrelated reply.
-			lastRetryAfter = ""
-			if res != nil {
-				if up, ok := errors.AsType[*backend.Upstream](err); ok &&
-					up.Status == http.StatusTooManyRequests {
-					lastRetryAfter = res.Header.Get("Retry-After")
-				}
-			}
-			if f := classifyBackendError(err); f.retryable {
-				// Connection-level failures poison the passive-health
-				// state for subsequent requests (PLAN §70).
-				if f.poisonsHealth {
-					p.router.RecordFailure(backendName)
-				}
-				tried = append(tried, backendName)
-				continue
-			}
-			break
+		if errors.Is(err, context.Canceled) && q.R.Context().Err() != nil {
+			// The client went away; no response is sent or possible.
+			markClientCanceled()
+			return nil
 		}
-		// A response was received: the backend is up again.
-		p.router.RecordSuccess(backendName)
-		countAttempt(backendName)
-		// No attempt follows a response, so the request body is garbage
-		// from here on. Holding its reservation for the rest of a stream
-		// let a few long generations keep every other request out of the
-		// byte budget.
-		release()
+		if client.Untrusted() && (errors.Is(err, backend.ErrGone) ||
+			errors.Is(err, backend.ErrDraining) && !p.draining.Load()) {
+			// The attachment detached, or began draining, before
+			// this request was sent: try another replica. Only the
+			// daemon's own shutdown reports draining.
+			if e := skipGone(backendName); e != nil {
+				return e
+			}
+			continue
+		}
 
-		// 5/6. Success (PLAN §18: only allow-listed headers pass through).
-		// Branch on whether a LIVE stream body exists, not on the
-		// client's stream flag: a stream request answered with a 2xx
-		// other than 200 is buffered (res.Body is nil) and is relayed
-		// as a normal response instead of being read as a stream (X4:
-		// reading a nil body from a spawned goroutine killed the
-		// process).
-		if res.Body != nil {
-			live.Phase(inflight.PhaseStreaming)
-			var usage accounting.Usage
-			status, bytesOut, cls := p.pump(q, res, o, ucancel, backendName, publicModel, &usage, injectedUsage, live)
-			out.status, out.bytesOut, out.class = status, bytesOut, cls
-
-			out.usage, out.usageStatus = usage, accounting.StatusOf(usage)
-			out.reservation = reservation
-			return
+		if out.attempts > 0 && backendName != prevAttempt {
+			out.fallbacks++
 		}
-		res.Close()
-		live.Phase(inflight.PhaseSending)
-		out.status = res.Status
-		out.bufferedBytes = len(res.BodyBytes)
-		out.class = "ok"
-
-		if o.consumesUsage() {
-			usage := accounting.ParseUsage(res.BodyBytes, o.endpoint)
-			out.usage, out.usageStatus = usage, accounting.StatusOf(usage)
-			out.reservation = reservation
+		out.attempts++
+		prevAttempt = backendName
+		if err == nil {
+			p.router.RecordSuccess(backendName)
+			// A transport can still be uploading when it returns response headers.
+			reservation.finish()
+			t.fields, t.body = nil, nil
+			p.deliver(q, o, t, out, live, res, ucancel)
+			return nil
 		}
-		ct := "application/json"
-		if v := res.Header.Get("Content-Type"); v != "" {
-			ct = v
+		lastErr = err
+		lastFailed = backendName
+		p.logBackendFailure(q.RequestID, backendName, err, queued, time.Since(attemptStart))
+		// A previous backend's Retry-After must not affect this failure.
+		lastRetryAfter = ""
+		f := classifyBackendError(err)
+		if res != nil && f.resp == errUpstreamRateLimited {
+			lastRetryAfter = res.Header.Get("Retry-After")
 		}
-		q.W.Header().Set("Content-Type", ct)
-		q.W.WriteHeader(res.Status)
-		out.bytesOut, err = p.writeBuffered(q.W, res.BodyBytes, live)
-		if err != nil {
-			out.class = deliveryError(q.R.Context())
-		}
-		if o.capture {
-			if id := topLevelID(res.BodyBytes); isValidResponseID(id) {
-				p.affinity.Put(q.Key.ID, id, backendName, publicModel)
+		if f.retryable {
+			// Connection-level failures poison the passive-health
+			// state for subsequent requests (PLAN §70).
+			if f.poisonsHealth {
+				p.router.RecordFailure(backendName)
 			}
+			tried = append(tried, backendName)
+			continue
 		}
-		return
+		break
 	}
 
 	// Budget exhausted or a non-retryable failure: emit the sanitized
@@ -673,11 +588,47 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 			// conservative default when it sent none (T-Q12).
 			q.W.Header().Set("Retry-After", lastRetryAfter)
 		}
-		fail(p.relayUpstreamDetail(f.resp, q.RequestID, lastFailed, lastErr))
-		return
+		e := p.relayUpstreamDetail(f.resp, q.RequestID, lastFailed, lastErr)
+		return &e
 	}
 	// Only skipped detached picks: there is no upstream error to report.
-	fail(errNoBackend)
+	return &errNoBackend
+}
+
+// deliver chooses streaming from the actual backend response. A stream request
+// can receive a buffered 2xx reply.
+func (p *Proxy) deliver(q *Req, o operation, t target, out *result, live *inflight.Request, res *backend.Result, ucancel context.CancelFunc) {
+	if res.Body != nil {
+		live.Phase(inflight.PhaseStreaming)
+		out.status, out.bytesOut, out.class = p.pump(q, res, o, ucancel, out.backend, t.model, &out.usage, t.injectedUsage, live)
+		out.usageStatus = accounting.StatusOf(out.usage)
+		out.reservation = t.reservation
+		return
+	}
+	res.Close()
+	live.Phase(inflight.PhaseSending)
+	out.status = res.Status
+	out.bufferedBytes = len(res.BodyBytes)
+	out.class = "ok"
+
+	if o.consumesUsage() {
+		usage := accounting.ParseUsage(res.BodyBytes)
+		out.usage, out.usageStatus = usage, accounting.StatusOf(usage)
+		out.reservation = t.reservation
+	}
+	ct := cmp.Or(res.Header.Get("Content-Type"), "application/json")
+	q.W.Header().Set("Content-Type", ct)
+	q.W.WriteHeader(res.Status)
+	var err error
+	out.bytesOut, err = p.writeBuffered(q.W, res.BodyBytes, live)
+	if err != nil {
+		out.class = deliveryError(q.R.Context())
+	}
+	if o.capture {
+		if id := topLevelID(res.BodyBytes); ValidResponseID(id) {
+			p.affinity.Put(q.Key.ID, id, out.backend, t.model)
+		}
+	}
 }
 
 // maxGonePicks bounds the detached picks one request may skip. Each is a
@@ -688,11 +639,11 @@ const maxGonePicks = 16
 // goneResponse is the answer when the attachment holding a stored
 // response has detached: the response is unreachable, which reads as not
 // found (PLAN §31), not as a server fault.
-func goneResponse(o operation) apiError {
+func goneResponse(o operation) *apiError {
 	if o.route == routeByModel {
-		return errPrevNotFound
+		return &errPrevNotFound
 	}
-	return errRespNotFound
+	return &errRespNotFound
 }
 
 // writeBuffered relays a buffered response body under a client
@@ -740,18 +691,19 @@ func (p *Proxy) writeBuffered(w http.ResponseWriter, body []byte, live *inflight
 	return written, nil
 }
 
-// target is what phase 3 resolves: which model's policy governs the
-// request, and where it goes.
+// target holds the route and prepared body shared by forwarding attempts.
 type target struct {
-	model   string // public model name; empty for response-ID routes
+	model   string // public model name
 	stream  bool
 	backend string // pinned backend; empty lets the router choose
 	path    string // backend path for this request
 	// fields is the body decoded once, shared by every later stage and
 	// re-encoded exactly once per attempt. It is nil for response-ID
 	// routes, whose body is relayed byte-for-byte.
-	fields map[string]json.RawMessage
-	body   []byte // raw body, relayed when fields is nil
+	fields        map[string]json.RawMessage
+	body          []byte // raw body, relayed when fields is nil
+	reservation   int64
+	injectedUsage bool
 }
 
 // resolveTarget performs the shallow parse, the ACL and model-type
@@ -828,7 +780,7 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 	// or host into the backend URL. The path is built here rather than
 	// by mutating the operation, which is an immutable table entry the
 	// request log reads as the route's identity.
-	if !isValidResponseID(q.ResponseID) {
+	if !ValidResponseID(q.ResponseID) {
 		return t, &errRespBadID
 	}
 	t.path = "/v1/responses/" + q.ResponseID
@@ -838,50 +790,38 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 	return t, nil
 }
 
-// outbound is the body as it will be sent, plus what accounting needs to
-// know about it.
-type outbound struct {
-	fields        map[string]json.RawMessage // nil for response-ID routes
-	body          []byte                     // raw body, relayed when fields is nil
-	reservation   int64
-	injectedUsage bool
-}
-
 // prepare applies the generative output cap (PLAN §36) and stream-usage
 // injection (PLAN §38), then admits the request against the token quota
 // (PLAN §39). These are client-facing and deterministic, so they run once
 // before the retry budget; the model field is rewritten per attempt
 // later.
-func (p *Proxy) prepare(q *Req, o operation, t target) (outbound, *apiError) {
-	ob := outbound{body: t.body}
+func (p *Proxy) prepare(q *Req, o operation, t *target) *apiError {
 	if o.route != routeByModel {
-		return ob, nil
+		return nil
 	}
 
-	cap := 0
-	if m, ok := p.cfg.Models[t.model]; ok {
-		cap = m.Policy.MaxOutputTokens
-	}
+	cap := p.cfg.Models[t.model].Policy.MaxOutputTokens
 	reservation, injected, err := prepareOutbound(
 		t.fields, o, cap, t.stream, p.ensureStreamUsage(q.Key), p.cfg.Accounting.UnknownUsageReservation)
 	switch {
 	case errors.Is(err, errCapExceeded):
-		return ob, &errOutputCapExceeded
+		return &errOutputCapExceeded
 	case errors.Is(err, errCapInvalid):
-		return ob, &errOutputLimitInvalid
+		return &errOutputLimitInvalid
 	case errors.Is(err, errChoicesInvalid):
-		return ob, &errChoicesNotPositive
+		return &errChoicesNotPositive
 	case err != nil:
-		return ob, &errNotNormal
+		return &errNotNormal
 	}
-	ob = outbound{fields: t.fields, reservation: reservation, injectedUsage: injected}
+	t.body = nil // only response-ID routes forward the raw body
+	t.reservation, t.injectedUsage = reservation, injected
 
 	if p.quota != nil {
 		if ok, _ := p.quota.Admit(q.Key.ID, windowLimits(q.Key.Limits), reservation, time.Now()); !ok {
-			return ob, &errQuota
+			return &errQuota
 		}
 	}
-	return ob, nil
+	return nil
 }
 
 // readBody acquires the byte budget and reads the bounded request body
@@ -896,54 +836,47 @@ func (p *Proxy) prepare(q *Req, o operation, t target) (outbound, *apiError) {
 // releases the unused remainder after the read, so the concurrent budget
 // is never over-subscribed while a large body is being read (FIX-15).
 //
-// The returned release must be deferred by the caller for the lifetime
-// of the request; it is never nil.
-func (p *Proxy) readBody(q *Req, o operation) ([]byte, func(), *apiError) {
-	var reserve int64
+// The caller owns the reservation even when reading fails.
+func (p *Proxy) readBody(q *Req, o operation) ([]byte, *bodyReservation, *apiError) {
 	keyID := q.Key.ID
-	release := func() {
-		if reserve > 0 {
-			p.budget.Release(keyID, reserve)
-			reserve = 0
-		}
-	}
+	reservation := p.budget.reservation(keyID)
 	if o.method != "POST" {
-		return nil, release, nil
+		return nil, reservation, nil
 	}
 
 	enc := q.R.Header.Get("Content-Encoding")
 	if enc != "" && !strings.EqualFold(enc, "identity") {
-		return nil, release, &errUnsupported
+		return nil, reservation, &errUnsupported
 	}
 
 	maxBody := int64(p.cfg.Server.MaxBodyBytes)
 	share := keyShare(p.budget.total, maxBody, q.Key.Limits.ConcurrentRequests, p.cfg.Server.MaxInflightRequests)
 	if cl := q.R.ContentLength; cl > 0 && cl <= maxBody {
 		if !p.budget.Acquire(keyID, share, cl) {
-			return nil, release, &errOverloaded
+			return nil, reservation, &errOverloaded
 		}
-		reserve = cl
+		reservation.bytes = cl
 	} else if cl < 0 {
 		if !p.budget.Acquire(keyID, share, maxBody) {
-			return nil, release, &errOverloaded
+			return nil, reservation, &errOverloaded
 		}
-		reserve = maxBody
+		reservation.bytes = maxBody
 	}
 
 	body, err := readBodyLimited(q.R, p.cfg.Server.MaxBodyBytes)
 	if errors.Is(err, errBodyTooLarge) {
-		return nil, release, &errBodyTooBig
+		return nil, reservation, &errBodyTooBig
 	}
 	if err != nil {
-		return nil, release, &errBodyUnread
+		return nil, reservation, &errBodyUnread
 	}
-	if n := int64(len(body)); n < reserve {
+	if n := int64(len(body)); n < reservation.bytes {
 		// Body smaller than the reservation (an unknown-size request
 		// reserved the worst case): release the excess now.
-		p.budget.Release(keyID, reserve-n)
-		reserve = n
+		p.budget.Release(keyID, reservation.bytes-n)
+		reservation.bytes = n
 	}
-	return body, release, nil
+	return body, reservation, nil
 }
 
 // sleepBackoff sleeps the retry backoff for attempt n (1-based retries)
@@ -1013,88 +946,23 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 
 	parser := newSSEParser(res.Body)
 
-	// One reader for the whole stream. It waits for a token before each
-	// read, so it never runs ahead of the relay: exactly one event is
-	// resident at a time, and the idle timer below bounds the read itself
-	// rather than the read plus the previous event's relay.
-	//
-	// done is closed on every exit path below, so the reader can never
-	// block forever on a send the pump abandoned — an idle timeout
-	// leaves it parked in a select, not leaked. The reader may still be
-	// inside a network read when the pump leaves; the deferred ucancel
-	// tears the upstream down, which unblocks it.
-	type evResult struct {
-		out []byte
-		err error
-	}
-	events := make(chan evResult)
-	want := make(chan struct{}, 1)
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		// Panic containment (PLAN §5.1 robustness envelope): a
-		// misbehaving backend body must never take the process down.
-		// This goroutine is spawned by the handler, so net/http's
-		// per-connection recover cannot reach it; a panic is converted
-		// into a stream error instead. The recover covers the whole
-		// stream rather than one event.
-		defer func() {
-			if rec := recover(); rec != nil {
-				select {
-				case events <- evResult{err: errStreamPanic}:
-				case <-done:
-				}
-			}
-		}()
-		for {
-			select {
-			case <-want:
-			case <-done:
-				return
-			}
-			out, err := parser.nextEvent()
-			select {
-			case events <- evResult{out: out, err: err}:
-			case <-done:
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	// Go 1.23+ timer channels are unbuffered, so Stop and Reset need no
-	// drain dance to avoid a stale tick.
-	readTimer := time.NewTimer(idle)
-	defer readTimer.Stop()
-
-	var bytesOut int
+	// Canceling the upstream HTTP request interrupts a blocked response-body
+	// read. An expired timer ends this stream and is never reused.
+	var readTimer *time.Timer
+	var bytesOut, suppressedBytes int
 	captured := false
 	for {
 		if err := q.R.Context().Err(); err != nil {
 			return 200, bytesOut, "client_canceled"
 		}
 
-		var (
-			ev    []byte
-			rerr  error
-			abort bool
-		)
-		// Reset before asking for the read, so the bound covers the
-		// whole read and never starts late.
-		readTimer.Reset(idle)
-		want <- struct{}{}
-		select {
-		case r := <-events:
-			ev, rerr = r.out, r.err
-		case <-readTimer.C:
-			abort = true
+		if readTimer == nil {
+			readTimer = time.AfterFunc(idle, ucancel)
+		} else {
+			readTimer.Reset(idle)
 		}
-		readTimer.Stop()
-		if abort {
-			// Headers are already committed; the client sees a
-			// truncated stream. The class carries the cause.
+		ev, rerr := parser.nextEvent()
+		if !readTimer.Stop() {
 			return 200, bytesOut, "backend_stream_error"
 		}
 		if rerr == io.EOF {
@@ -1111,14 +979,14 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 			continue
 		}
 
-		data, hasData := dataField(ev)
+		data := dataField(ev)
 
 		// Capture response IDs for affinity (PLAN §21.2). A backend
 		// may return an unbounded or malformed id; only a bounded,
 		// safe ID can ever be retrieved/cancelled by a client, so
 		// anything else is skipped rather than stored whole (T-L5).
-		if o.capture && !captured && hasData {
-			if id := responseIDFromData(data); isValidResponseID(id) {
+		if o.capture && !captured && len(data) > 0 {
+			if id := responseIDFromData(data); ValidResponseID(id) {
 				p.affinity.Put(q.Key.ID, id, backendName, publicModel)
 				captured = true
 			}
@@ -1127,19 +995,22 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 		// Capture token usage (PLAN §37-38) and swallow the synthetic
 		// final usage-only chunk when it was injected on the client's
 		// behalf (PLAN §38) so the client sees no semantic change.
-		if hasData {
-			if u := accounting.ParseStreamChunk(data); u.Present {
+		if len(data) > 0 {
+			u, reported := accounting.ParseStreamChunk(data)
+			suppress := injectedUsage && reported && emptyChoices(data)
+			if suppress {
+				// One final usage event may follow a full-size answer. Bound
+				// discarded events together without consuming the client's budget.
+				suppressedBytes += len(ev)
+				if suppressedBytes > maxSSEEvent {
+					return 200, bytesOut, "backend_stream_error"
+				}
+			}
+			if u.Present {
 				*usage = u
 				live.Tokens(u.Total)
 			}
-			// Deliberately not gated on the usage above having parsed:
-			// a usage-only chunk whose usage object carries no field we
-			// read (an empty object, or a backend reporting zero) is
-			// still a chunk the client never asked for, and swallowing
-			// it is what keeps the injected include_usage invisible
-			// (PLAN §38).
-			if injectedUsage && isUsageOnlyChunk(data) {
-				// The usage above is recorded; do not relay the chunk.
+			if suppress {
 				continue
 			}
 		}
@@ -1251,12 +1122,12 @@ func encodeOutbound(fields map[string]json.RawMessage, upstream string) ([]byte,
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// isValidResponseID restricts a response ID to a safe alphabet and
+// ValidResponseID restricts a response ID to a safe alphabet and
 // length (never a path separator, never a control byte). `.` is rejected
 // (T-M2): the ID becomes one path segment of the outbound URL, and dot
 // segments are not cleaned by url.URL{Path: …}, so `.`/`..` must never be
 // allowed to reach the backend verbatim.
-func isValidResponseID(id string) bool {
+func ValidResponseID(id string) bool {
 	if len(id) == 0 || len(id) > 256 {
 		return false
 	}
@@ -1340,13 +1211,13 @@ func topLevelID(body []byte) string {
 
 // responseIDFromData extracts a response ID from a streaming data
 // payload (PLAN §21.2: response.created or equivalent).
-func responseIDFromData(data string) string {
+func responseIDFromData(data []byte) string {
 	var obj struct {
 		Type     string          `json:"type"`
 		ID       string          `json:"id"`
 		Response json.RawMessage `json:"response"`
 	}
-	if err := json.Unmarshal([]byte(data), &obj); err != nil {
+	if err := json.Unmarshal(data, &obj); err != nil {
 		return ""
 	}
 	if len(obj.Response) > 0 {
@@ -1398,11 +1269,6 @@ var (
 	errCapExceeded    = errors.New("output limit exceeds policy cap")
 	errCapInvalid     = errors.New("output limit must be a non-negative integer")
 	errChoicesInvalid = errors.New("n and best_of must be positive integers")
-	// errStreamPanic is the sentinel a recovered pump-goroutine panic
-	// becomes: the client already has committed stream headers, so the
-	// only honest outcome is a truncated stream classified as an
-	// upstream error (never a process kill).
-	errStreamPanic = errors.New("stream reader panicked")
 	// errNoUpstreamModel guards a routing invariant: routing.New refuses
 	// a backend without an upstream_model, so a selected backend always
 	// has one.
@@ -1453,21 +1319,15 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 		if cap == 0 {
 			return 0, false, errCapExceeded
 		}
-		present, _, terr := tokenLimit(fields, o.capField, cap)
-		if terr != nil {
-			return 0, false, terr
-		}
-		if present {
-			limitSet = true
-		}
-		if o.altCapField != "" {
-			present, _, terr := tokenLimit(fields, o.altCapField, cap)
-			if terr != nil {
-				return 0, false, terr
+		for _, field := range [...]string{o.capField, o.altCapField} {
+			if field == "" {
+				continue
 			}
-			if present {
-				limitSet = true
+			present, err := tokenLimit(fields, field, cap)
+			if err != nil {
+				return 0, false, err
 			}
+			limitSet = limitSet || present
 		}
 		if !limitSet {
 			enc, _ := json.Marshal(int64(cap))
@@ -1530,33 +1390,24 @@ func choiceCount(fields map[string]json.RawMessage, endpoint string) (int, error
 	return count, nil
 }
 
-// tokenLimit reads and validates one generative output-limit field
-// (T-M1). absent → (false, 0, nil); present and a non-negative integer at
-// or below cap → (true, v, nil); present but negative, malformed
-// (non-integer, float, exponent, overflowing), or above cap → an error.
-// A malformed or negative limit fails closed with errCapInvalid rather
-// than being treated as absent, which could otherwise let an over-cap
-// value slip past the cap.
-func tokenLimit(fields map[string]json.RawMessage, name string, cap int) (present bool, v int64, err error) {
+// tokenLimit reports whether a limit was supplied, rejecting malformed or excessive values.
+func tokenLimit(fields map[string]json.RawMessage, name string, cap int) (bool, error) {
 	raw, ok := fields[name]
 	if !ok {
-		return false, 0, nil
+		return false, nil
 	}
 	var num json.Number
 	if uerr := json.Unmarshal(raw, &num); uerr != nil {
-		return true, 0, errCapInvalid
+		return true, errCapInvalid
 	}
 	n, ierr := num.Int64()
-	if ierr != nil {
-		return true, 0, errCapInvalid
-	}
-	if n < 0 {
-		return true, 0, errCapInvalid
+	if ierr != nil || n < 0 {
+		return true, errCapInvalid
 	}
 	if n > int64(cap) {
-		return true, 0, errCapExceeded
+		return true, errCapExceeded
 	}
-	return true, n, nil
+	return true, nil
 }
 
 // injectStreamUsage sets stream_options.include_usage=true, preserving
@@ -1593,23 +1444,13 @@ func injectStreamUsage(fields map[string]json.RawMessage) bool {
 	return true
 }
 
-// isUsageOnlyChunk reports whether a streaming data payload is the
-// synthetic final usage-only chunk (usage present, no choices) that
-// Mellomting injected on the client's behalf and may swallow (PLAN §38).
-func isUsageOnlyChunk(data string) bool {
+// emptyChoices is checked only for an injected stream event with non-null
+// top-level usage. Malformed choices leave the event visible to the client.
+func emptyChoices(data []byte) bool {
 	var chunk struct {
 		Choices []json.RawMessage `json:"choices"`
-		Usage   json.RawMessage   `json:"usage"`
 	}
-	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-		return false
-	}
-	// A literal "usage": null is an empty-choices frame carrying provider
-	// metadata, not a usage-only chunk, and must be re-emitted verbatim
-	// (PLAN §24). json.RawMessage captures "null" as 4 bytes, so without
-	// this check the frame would be swallowed (FIX-08).
-	return len(chunk.Choices) == 0 &&
-		len(chunk.Usage) > 0 && !bytes.Equal(chunk.Usage, []byte("null"))
+	return json.Unmarshal(data, &chunk) == nil && len(chunk.Choices) == 0
 }
 
 // windowLimits maps a key's configured token budgets to quota windows.

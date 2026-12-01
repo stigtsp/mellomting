@@ -110,9 +110,6 @@ func (c Capabilities) InputModalities() []string {
 	if !c.Known {
 		return nil
 	}
-	if c.Embedding && !c.Image && !c.Audio && !c.Video {
-		return []string{"text"}
-	}
 	out := []string{"text"}
 	if c.Image {
 		out = append(out, "image")

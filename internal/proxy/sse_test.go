@@ -80,8 +80,8 @@ func TestSSEParserCRTerminatorsEquivalent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", s, err)
 		}
-		if data, ok := dataField(ev); !ok || data != "a" {
-			t.Fatalf("%q: data = %q ok=%v", s, data, ok)
+		if data := dataField(ev); string(data) != "a" {
+			t.Fatalf("%q: data = %q", s, data)
 		}
 		if _, err := p.nextEvent(); err != io.EOF {
 			t.Fatalf("%q: after event err = %v, want io.EOF", s, err)
@@ -116,7 +116,7 @@ func TestSSEParserEventsTerminatedExceptFinal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%q: %v", s, err)
 			}
-			events = append(events, ev)
+			events = append(events, bytes.Clone(ev))
 		}
 		if len(events) == 0 {
 			t.Fatalf("%q: no events", s)

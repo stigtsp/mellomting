@@ -12,8 +12,7 @@ import (
 // Mellomting parses the SSE framing only far enough to bound each event
 // and to observe response-ID events for Responses affinity (PLAN §21.2);
 // every parsed event is re-emitted verbatim, so unknown events and fields
-// pass through unchanged (PLAN §24). Whole-event buffering is avoided: an
-// event is read, emitted, and released before the next one is read.
+// pass through unchanged (PLAN §24). The parser buffers one event at a time.
 
 const (
 	// maxSSELine bounds a single SSE line (PLAN §24).
@@ -23,6 +22,7 @@ const (
 )
 
 var (
+	errStreamPanic = errors.New("stream reader panicked")
 	// ErrSSELineTooLarge: a single line exceeded maxSSELine.
 	ErrSSELineTooLarge = errors.New("sse line too large")
 	// ErrSSEEventTooLarge: an event exceeded maxSSEEvent.
@@ -33,138 +33,93 @@ var (
 type sseParser struct {
 	br    *bufio.Reader
 	event []byte
-	have  bool
 }
 
 func newSSEParser(r io.Reader) *sseParser {
-	return &sseParser{br: bufio.NewReaderSize(r, 64<<10)}
+	return &sseParser{br: bufio.NewReader(r)}
 }
 
-// nextEvent returns the raw bytes of the next full event (including the
-// terminating blank line), re-serialized verbatim. It returns io.EOF
-// when the stream ends cleanly. Read errors that indicate the upstream
-// stopped mid-event surface as (nil, err). A final event that lacks its
-// terminating blank line is still emitted (T-X13): the upstream closed
-// cleanly, so the buffered event must not be dropped.
-func (p *sseParser) nextEvent() ([]byte, error) {
+// nextEvent normalizes SSE line endings to LF and keeps the terminating
+// blank line. Clean EOF flushes a final partial event. Other errors discard it.
+// The returned slice belongs to the parser until the next call.
+func (p *sseParser) nextEvent() (event []byte, err error) {
+	defer func() {
+		if recover() != nil {
+			event, err = nil, errStreamPanic
+		}
+		// A large tool argument should not reserve its peak size for the rest
+		// of the stream. Reuse the common small event buffers.
+		if cap(event) <= p.br.Size() {
+			p.event = event[:0]
+		}
+	}()
+	event = p.event
+	lineStart := 0
 	for {
-		line, err := p.readLine()
+		_, err := p.br.Peek(1)
 		if err != nil {
-			if err == io.EOF {
-				if len(line) > 0 {
-					// A final line without any line terminator: it is
-					// the last data line of a cleanly-closed stream.
-					if len(p.event)+len(line)+2 > maxSSEEvent {
-						p.reset()
-						return nil, ErrSSEEventTooLarge
-					}
-					p.have = true
-					p.event = append(p.event, line...)
-				}
-				if len(p.event) > 0 {
-					// Clean EOF with a buffered partial event: flush it
-					// rather than discarding it, so the final data line
-					// and its usage chunk are relayed (PLAN §24).
-					out := append([]byte{}, p.event...)
-					p.reset()
-					return out, nil
-				}
-				return nil, io.EOF
+			if err != io.EOF || len(event) == 0 {
+				return nil, err
 			}
-			// Real read error mid-stream: report it and never flush a
-			// possibly-corrupt partial event.
-			p.reset()
-			return nil, err
-		}
-		if len(line) == 0 {
-			// A blank line terminates the event (or is a separator in
-			// an empty stream). The event must include its own
-			// terminating blank line to be re-emitted verbatim.
-			if !p.have {
-				continue
+			if len(event) > lineStart && len(event)+2 > maxSSEEvent {
+				return nil, ErrSSEEventTooLarge
 			}
-			p.event = append(p.event, '\n')
-			out := append([]byte{}, p.event...)
-			p.reset()
-			return out, nil
+			return event, nil
 		}
-		if len(p.event)+len(line)+2 > maxSSEEvent {
-			p.reset()
-			return nil, ErrSSEEventTooLarge
-		}
-		p.have = true
-		p.event = append(p.event, line...)
-		p.event = append(p.event, '\n')
-	}
-}
 
-// reset clears the accumulator for the next event. The buffer is
-// truncated rather than dropped so the next event does not regrow it
-// from zero capacity: nextEvent returns an independent copy of the
-// event, and a parser belongs to exactly one stream, so nothing outside
-// this parser can alias the retained memory.
-func (p *sseParser) reset() {
-	p.event = p.event[:0]
-	p.have = false
-}
-
-// readLine reads one line terminated by \n, \r, or \r\n (a lone \r is
-// a spec-legal CR terminator, T-X13). Lines are bounded by maxSSELine with a byte-wise scan. The
-// final unterminated line is returned with io.EOF.
-func (p *sseParser) readLine() ([]byte, error) {
-	var line []byte
-	for {
-		b, err := p.br.ReadByte()
-		if err == io.EOF {
-			if len(line) == 0 {
-				return nil, io.EOF
-			}
-			// Final line without a terminating newline.
-			return line, io.EOF
+		// Inspect only bytes already available. Waiting for a full buffer would
+		// delay the first event from a slowly generating backend.
+		block, _ := p.br.Peek(p.br.Buffered())
+		n := bytes.IndexAny(block, "\r\n")
+		if n < 0 {
+			n = len(block)
 		}
-		if err != nil {
-			return nil, err
-		}
-		if b == '\n' {
-			return line, nil
-		}
-		if b == '\r' {
-			// CR is a spec-legal line terminator. Consume a following
-			// \n for CRLF, otherwise the lone CR terminates the line.
-			if next, perr := p.br.Peek(1); perr == nil && next[0] == '\n' {
-				if _, rerr := p.br.ReadByte(); rerr != nil {
-					return line, rerr
-				}
-			}
-			return line, nil
-		}
-		if len(line) >= maxSSELine {
+		if len(event)-lineStart+n > maxSSELine {
 			return nil, ErrSSELineTooLarge
 		}
-		line = append(line, b)
+		event = append(event, block[:n]...)
+		if n == len(block) {
+			_, _ = p.br.Discard(n)
+			continue
+		}
+		cr := block[n] == '\r'
+		_, _ = p.br.Discard(n + 1)
+		if cr {
+			if next, _ := p.br.Peek(1); len(next) == 1 && next[0] == '\n' {
+				_, _ = p.br.Discard(1)
+			}
+		}
+
+		if lineStart == len(event) {
+			if len(event) == 0 {
+				continue // ignore empty events
+			}
+			return append(event, '\n'), nil
+		}
+		// Reserve room for both the line ending and the final blank line.
+		if len(event)+2 > maxSSEEvent {
+			return nil, ErrSSEEventTooLarge
+		}
+		event = append(event, '\n')
+		lineStart = len(event)
 	}
 }
 
 // dataField extracts the data of an event (SSE semantics: multiple data
-// lines joined with \n). Returns ok=false for an event with no data.
-func dataField(event []byte) (string, bool) {
-	var sb bytes.Buffer
-	for line := range bytes.SplitSeq(bytes.TrimRight(event, "\n"), []byte("\n")) {
-		l, ok := bytes.CutPrefix(line, []byte("data:"))
-		if !ok {
-			continue
-		}
-		if sb.Len() > 0 {
-			sb.WriteByte('\n')
-		}
-		// One leading space after the colon is stripped once.
-		if len(l) > 0 && l[0] == ' ' {
-			l = l[1:]
-		}
-		sb.Write(l)
+// lines joined with \n). A single data line borrows the event buffer.
+func dataField(event []byte) []byte {
+	event = bytes.TrimRight(event, "\n")
+	if line, ok := bytes.CutPrefix(event, []byte("data:")); ok && bytes.IndexByte(line, '\n') < 0 {
+		return bytes.TrimPrefix(line, []byte(" "))
 	}
-	if sb.Len() == 0 {
-		return "", false
+	var joined bytes.Buffer
+	for line := range bytes.SplitSeq(event, []byte("\n")) {
+		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if joined.Len() > 0 {
+				joined.WriteByte('\n')
+			}
+			joined.Write(bytes.TrimPrefix(data, []byte(" ")))
+		}
 	}
-	return sb.String(), true
+	return joined.Bytes()
 }

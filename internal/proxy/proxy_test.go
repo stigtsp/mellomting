@@ -14,10 +14,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mellomting/internal/accounting"
@@ -415,12 +417,12 @@ func TestSSEParserEventsAndBounds(t *testing.T) {
 	if !strings.Contains(got[0], `data: {"type":"response.created"`) {
 		t.Fatalf("raw data line lost: %q", got[0])
 	}
-	data, ok := dataField([]byte(got[1]))
-	if !ok || data != "line-one\nline-two" {
-		t.Fatalf("data field = %q ok=%v", data, ok)
+	data := dataField([]byte(got[1]))
+	if string(data) != "line-one\nline-two" {
+		t.Fatalf("data field = %q", data)
 	}
-	data3, ok := dataField([]byte(got[2]))
-	if !ok || data3 != "[DONE]" {
+	data3 := dataField([]byte(got[2]))
+	if string(data3) != "[DONE]" {
 		t.Fatalf("done field = %q", data3)
 	}
 
@@ -1308,10 +1310,7 @@ func TestStreamIdleUsesPerBackendBound(t *testing.T) {
 	}
 }
 
-// TestPumpPanicContained proves a panic inside the stream-parser
-// goroutine is converted into a bounded stream error and never takes
-// the process down (the goroutine is spawned by the handler, so
-// net/http's per-connection recover cannot reach it).
+// A panicking response body must produce the same sanitized streaming error as a failed read.
 func TestPumpPanicContained(t *testing.T) {
 	p := newProxy(t, newFakeVLLM(t, okJSON))
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
@@ -1328,6 +1327,51 @@ func TestPumpPanicContained(t *testing.T) {
 	if cls != "backend_stream_error" {
 		t.Fatalf("class = %q, want backend_stream_error", cls)
 	}
+}
+
+// slowStreamWriter spends longer writing each event than the upstream has
+// to produce it. Only time spent reading belongs to the upstream deadline.
+type slowStreamWriter struct{ *httptest.ResponseRecorder }
+
+func (w slowStreamWriter) Write(data []byte) (int, error) {
+	time.Sleep(time.Minute)
+	return w.ResponseRecorder.Write(data)
+}
+
+func TestStreamReadDeadline(t *testing.T) {
+	const idle = 3 * time.Second
+	const event = "data: first\n\n"
+	synctest.Test(t, func(t *testing.T) {
+		var workers sync.WaitGroup
+		defer workers.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		workers.Go(func() {
+			// HTTP transports interrupt blocked response reads on cancellation.
+			<-ctx.Done()
+			pw.CloseWithError(ctx.Err())
+		})
+		workers.Go(func() {
+			io.WriteString(pw, event)
+			// Partial lines must not reset the event deadline.
+			for {
+				time.Sleep(time.Second)
+				if _, err := io.WriteString(pw, "."); err != nil {
+					return
+				}
+			}
+		})
+		p := &Proxy{cfg: &config.Config{Server: config.Server{StreamIdleTimeout: config.Duration(idle)}}}
+		w := slowStreamWriter{httptest.NewRecorder()}
+		q := &Req{W: w, R: httptest.NewRequest(http.MethodPost, "/", nil)}
+		start := time.Now()
+		_, _, class := p.pump(q, &backend.Result{Body: pr}, opChat, cancel, "", "", &accounting.Usage{}, false, nil)
+		if class != "backend_stream_error" || w.Body.String() != event || time.Since(start) != time.Minute+idle {
+			t.Fatalf("stream ended after %v with class %q and body %q", time.Since(start), class, w.Body)
+		}
+	})
 }
 
 // FIX-12: a live SSE stream is bounded by a cumulative emitted-byte cap
@@ -1391,6 +1435,34 @@ func TestStreamCumulativeBound(t *testing.T) {
 	status2, _, cls2 := p2.pump(q2, res2, opChat, cancel2, "b1", "gen-1", &accounting.Usage{}, false, nil)
 	if status2 != http.StatusOK || cls2 != "ok" {
 		t.Fatalf("under-cap stream: status=%d class=%q, want 200/ok", status2, cls2)
+	}
+}
+
+func TestStreamSuppressedUsageBudget(t *testing.T) {
+	const visible = "data: answer\n\n"
+	const usage = `data: {"choices":[],"usage":{"prompt_tokens":5,"total_tokens":5}}` + "\n\n"
+	// An SSE comment pads each event without changing its usage data.
+	padded := ":" + strings.Repeat(" ", maxSSELine/2) + "\n" + usage
+	for _, test := range []struct {
+		name, stream, class string
+	}{
+		{"full answer and final usage", visible + usage, "ok"},
+		{"excess suppressed bytes", visible + strings.Repeat(padded, maxSSEEvent/len(padded)+1), "backend_stream_error"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := newProxy(t, newFakeVLLM(t, okJSON))
+			p.cfg.Server.MaxResponseBytes = len(visible)
+			w := httptest.NewRecorder()
+			q := &Req{W: w, R: httptest.NewRequest(http.MethodPost, "/", nil)}
+			res := &backend.Result{Body: io.NopCloser(strings.NewReader(test.stream))}
+			_, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var got accounting.Usage
+			_, n, class := p.pump(q, res, opChat, cancel, "b1", "gen-1", &got, true, nil)
+			if class != test.class || n != len(visible) || w.Body.String() != visible || got.Total != 5 {
+				t.Fatalf("class=%s bytes=%d body=%q usage=%+v", class, n, w.Body, got)
+			}
+		})
 	}
 }
 
@@ -1998,10 +2070,6 @@ func TestDuplicateModelKeyCollapsed(t *testing.T) {
 	}
 }
 
-// The stream reader is one goroutine for the whole stream, parked on an
-// unbuffered send. Every pump exit must release it: an idle timeout, a
-// client disconnect, and a clean EOF all close done, and the deferred
-// upstream cancel unblocks a reader still inside a network read.
 func TestStreamReaderDoesNotLeak(t *testing.T) {
 	settle := func() int {
 		// Give abandoned readers a chance to unwind before counting.
@@ -2013,9 +2081,6 @@ func TestStreamReaderDoesNotLeak(t *testing.T) {
 	}
 
 	t.Run("idle timeout", func(t *testing.T) {
-		// The reader is parked on a send the pump abandoned; only
-		// closing done releases it. Several streams, so a per-stream
-		// leak is unmistakable against connection-goroutine noise.
 		release := make(chan struct{})
 		f := newFakeVLLM(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -2180,6 +2245,79 @@ func TestBodyBudgetReleasedOnResponse(t *testing.T) {
 	}
 	close(release)
 	<-done
+}
+
+// The transport owns each request body until Close, even when a retry or a
+// successful response has already returned to the proxy.
+func TestRequestBudgetFollowsAsynchronousUploadCloses(t *testing.T) {
+	const payload = `{"model":"gen-1"}`
+	cfg := testConfig("http://127.0.0.1:1")
+	cfg.Retry.MaxAttempts = 2
+	p := newProxyCfg(t, cfg)
+	var bodies []io.ReadCloser
+	var attempts int
+	var afterHeaders func() (io.ReadCloser, error)
+	client, err := backend.New(backend.Options{
+		Name: "b1", Cfg: cfg.Backends["b1"], Network: backend.Policy{Mode: "loopback-only"},
+		MaxResponseBytes: cfg.Server.MaxResponseBytes,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodGet {
+				if r.Body != http.NoBody || r.ContentLength != 0 {
+					t.Errorf("empty request body %T, content length %d", r.Body, r.ContentLength)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}
+			attempts++
+			bodies = append(bodies, r.Body)
+			status := http.StatusServiceUnavailable
+			if attempts == 2 {
+				status = http.StatusOK
+				rewind, err := r.GetBody()
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := io.ReadAll(rewind)
+				if err != nil || int64(len(raw)) != r.ContentLength || !bytes.Contains(raw, []byte("Upstream/Model")) {
+					t.Fatalf("rewind body %q, content length %d, error %v", raw, r.ContentLength, err)
+				}
+				bodies = append(bodies, rewind)
+				afterHeaders = r.GetBody
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.clients["b1"] = client
+	if w := run(t, p, http.MethodPost, "/v1/chat/completions", payload, testKey()); w.Code != 200 || attempts != 2 {
+		t.Fatalf("status %d, attempts %d", w.Code, attempts)
+	}
+	if _, err := afterHeaders(); err == nil {
+		t.Fatal("completed transport call retained its rewind source")
+	}
+	if raw, err := io.ReadAll(bodies[0]); err != nil || !bytes.Contains(raw, []byte("Upstream/Model")) {
+		t.Fatalf("late read of first attempt: body %q, error %v", raw, err)
+	}
+	// Finish the successful attempt and its rewind before the failed upload.
+	for i, body := range slices.Backward(bodies) {
+		if got := p.budget.used; got != int64(len(payload))*budgetWeight {
+			t.Fatalf("before closing upload %d: budget = %d", i, got)
+		}
+		var closed sync.WaitGroup
+		for range 2 {
+			closed.Go(func() { _ = body.Close() })
+		}
+		closed.Wait()
+	}
+	if got := p.budget.used; got != 0 {
+		t.Fatalf("after all uploads closed: budget = %d", got)
+	}
+	key := testKey()
+	p.affinity.Put(key.ID, "resp-1", "b1", "gen-1")
+	if w := run(t, p, http.MethodGet, "/v1/responses/resp-1", "", key); w.Code != http.StatusOK {
+		t.Fatalf("empty request status %d", w.Code)
+	}
 }
 
 // S1: one key cannot hold more than its concurrency share of the budget.

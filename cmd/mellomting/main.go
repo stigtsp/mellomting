@@ -408,6 +408,10 @@ func keyParseFlags(sub string, rest []string) (*keyFlags, int) {
 		}
 		c.expires = &t
 	}
+	if !config.FiniteRate(c.requestsPerSecond) {
+		fmt.Fprintf(os.Stderr, "mellomting: key create: --requests-per-second must be finite, got %v\n", c.requestsPerSecond)
+		return nil, 2
+	}
 	// Per-key limits fail closed on negative values (T-X8); the daemon
 	// rejects them at the key-store boundary, the CLI must not emit them
 	// in the first place.

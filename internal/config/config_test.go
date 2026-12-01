@@ -2133,3 +2133,14 @@ func TestTrustedProxyPrefixes(t *testing.T) {
 		t.Fatalf("TrustedProxyPrefixes = %v", got)
 	}
 }
+
+func TestNonfiniteLimits(t *testing.T) {
+	for _, field := range []string{"global_requests_per_second", "preauth_requests_per_second", "auth_failure_log_rate"} {
+		for _, value := range []string{".nan", ".inf", "-.inf"} {
+			_, err := Parse([]byte(validYAML + fmt.Sprintf("limits:\n  %s: %s\n", field, value)))
+			if err == nil || !strings.Contains(err.Error(), field+": must be finite") {
+				t.Errorf("%s=%s: %v", field, value, err)
+			}
+		}
+	}
+}

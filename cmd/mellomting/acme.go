@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,12 +49,7 @@ func acmeCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: acme retry: unexpected arguments %q\n", fs.Args()[1:])
 		return 2
 	}
-	resolved, _, err := ResolveConfigPath(configPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: acme retry: %v\n", err)
-		return 1
-	}
-	cfg, err := config.Load(resolved)
+	cfg, err := loadCommandConfig(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: acme retry: %v\n", err)
 		return 1
@@ -113,20 +107,8 @@ func acmeRetry(ctx context.Context, client *http.Client, domain string, out, err
 // A daemon without ACME, or one that cannot answer, adds nothing: the
 // rest of the snapshot has already said whether the daemon is reachable.
 func printACME(ctx context.Context, w io.Writer, client *http.Client) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://admin/acme", nil)
-	if err != nil {
-		return
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
 	var sts []acme.DomainStatus
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxACMEReply)).Decode(&sts); err != nil || len(sts) == 0 {
+	if _, err := readAdmin(ctx, client, "/acme", maxACMEReply, &sts); err != nil || len(sts) == 0 {
 		return
 	}
 	stamp := func(t time.Time) string {

@@ -145,6 +145,8 @@ func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Mode
 		return nil
 	}
 	m.owner = owner
+	// Lookups keep their prefix after releasing dynMu. Appending leaves
+	// it intact, and RemoveDynamic copies the survivors on detach.
 	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, card: card})
 	r.dyn[publicModel] = m
 	return nil
@@ -216,10 +218,14 @@ func (r *Router) RemoveDynamic(backendName string) {
 	r.dynMu.Lock()
 	defer r.dynMu.Unlock()
 	for name, m := range r.dyn {
-		m.replicas = slices.DeleteFunc(m.replicas, func(rep replica) bool { return rep.name == backendName })
-		if len(m.replicas) == 0 {
+		i := slices.IndexFunc(m.replicas, func(rep replica) bool { return rep.name == backendName })
+		if i < 0 {
+			continue
+		}
+		if len(m.replicas) == 1 {
 			delete(r.dyn, name)
 		} else {
+			m.replicas = slices.Concat(m.replicas[:i], m.replicas[i+1:])
 			r.dyn[name] = m
 		}
 	}
@@ -239,7 +245,7 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 	}
 	// No type: a server's model list does not say whether a model
 	// generates or embeds, so both endpoints are left to the server.
-	return modelEntry{strategy: "least-inflight", replicas: slices.Clone(m.replicas)}, true
+	return modelEntry{strategy: "least-inflight", replicas: m.replicas}, true
 }
 
 // New builds a Router from validated configuration (PLAN §93).
@@ -295,18 +301,13 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 	if !ok {
 		return Target{}, ErrUnknownModel
 	}
-	cands := make([]int, 0, len(entry.replicas))
-	for i, rep := range entry.replicas {
-		if slices.Contains(exclude, rep.name) || r.health.unavailable(rep.name) {
-			continue
-		}
-		cands = append(cands, i)
+	eligible := func(rep replica) bool {
+		return !slices.Contains(exclude, rep.name) && !r.health.unavailable(rep.name)
 	}
-	if len(cands) == 0 {
+	pick := slices.IndexFunc(entry.replicas, eligible)
+	if pick < 0 {
 		return Target{}, ErrNoEligibleBackend
 	}
-
-	pick := cands[0]
 	switch entry.strategy {
 	case "single":
 	case "round-robin":
@@ -314,23 +315,18 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 		r.rr[publicModel]++
 		n := r.rr[publicModel] - 1
 		r.rrMu.Unlock()
-		// Rotate over the whole replica ring and take the first
-		// eligible one, rather than indexing into cands. The counter is
-		// shared per model while cands shrinks with exclusions and
-		// cooldowns, so indexing by len(cands) locks the counter's
-		// parity onto a subset: under the proxy's retry loop three
-		// equal replicas received 200/400/600 of 1200 picks, and with
-		// two replicas one never saw a first attempt.
+		// Rotate over all replicas so exclusions do not skew the counter.
+		// If there's no eligible replica from start onward, pick already
+		// holds the first eligible one after wrapping.
 		start := int(n % uint64(len(entry.replicas)))
-		for k := range entry.replicas {
-			if i := (start + k) % len(entry.replicas); slices.Contains(cands, i) {
-				pick = i
-				break
+		if start > pick {
+			if i := slices.IndexFunc(entry.replicas[start:], eligible); i >= 0 {
+				pick = start + i
 			}
 		}
 	case "least-inflight":
-		for _, i := range cands[1:] {
-			if r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[pick].name) {
+		for i := pick + 1; i < len(entry.replicas); i++ {
+			if eligible(entry.replicas[i]) && r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[pick].name) {
 				pick = i
 			}
 		}

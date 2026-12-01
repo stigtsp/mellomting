@@ -97,9 +97,6 @@ func modelListJSON(models []discovery.Model) ([]byte, error) {
 		data[i] = card{ID: m.ID, Object: "model", ContextLength: m.ContextLength}
 		if m.Caps.Known {
 			data[i].Parameters = m.Caps.Parameters()
-			if data[i].Parameters == nil {
-				data[i].Parameters = []string{}
-			}
 			data[i].Architecture = &architecture{Input: m.Caps.InputModalities(), Output: m.Caps.OutputModalities()}
 		}
 	}

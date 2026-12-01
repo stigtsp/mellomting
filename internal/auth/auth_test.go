@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -468,7 +469,7 @@ func mustKey(t *testing.T) string {
 
 // T-X8: negative per-key limits must fail closed at the key-store boundary
 // instead of becoming "unlimited" limiters.
-func TestValidateUsersRejectsNegativeLimits(t *testing.T) {
+func TestValidateUsersRejectsInvalidLimits(t *testing.T) {
 	t.Parallel()
 	base := Key{
 		ID: "0000000000000000", Name: "a",
@@ -478,6 +479,9 @@ func TestValidateUsersRejectsNegativeLimits(t *testing.T) {
 	cases := []KeyLimits{
 		{ConcurrentRequests: -1},
 		{RequestsPerSecond: -1},
+		{RequestsPerSecond: math.NaN()},
+		{RequestsPerSecond: math.Inf(1)},
+		{RequestsPerSecond: math.Inf(-1)},
 		{Burst: -1},
 		{TokensPerHour: -1},
 		{TokensPerDay: -1},

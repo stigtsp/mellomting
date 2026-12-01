@@ -59,8 +59,10 @@ overriding an explicit `false`. Other stream options are preserved.
 
 If the client requested usage, its usage chunk is forwarded. Otherwise,
 Mellomting reads the final usage-only chunk for accounting and omits it from
-the client's stream. Responses streams report usage directly and need no
-injected option.
+the client's stream. These omitted chunks share a separate allowance of one
+maximum-size SSE event. Exceeding it ends the stream with
+`backend_stream_error` in the request log. Responses streams report usage
+directly and need no injected option.
 
 `accounting.ensure_stream_usage: false` disables injection. Missing usage is
 recorded as `unknown`, and quota accounting then charges

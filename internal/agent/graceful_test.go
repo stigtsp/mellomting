@@ -3,6 +3,7 @@ package agent_test
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,6 +97,50 @@ func streamResult(t *testing.T, done <-chan bool) bool {
 	case <-time.After(15 * time.Second):
 		t.Fatal("stream never ended")
 		return false
+	}
+}
+
+// The edge's idle deadline has to interrupt a blocked HTTP/2 stream and
+// reach the local backend without tearing down the attachment.
+func TestAgentStreamIdleCancellation(t *testing.T) {
+	e := newEdgeWith(t, config.Agents{}, map[string]auth.Key{"gpu": {Agent: "lab"}, "alice": {Models: []string{"lab/*"}}},
+		edgeOptions{extraYAML: "  stream_idle_timeout: 100ms"})
+	const event = "data: first\n\n"
+	canceled := make(chan struct{})
+	be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			fmt.Fprint(w, cards("m1"))
+		case "/v1/chat/completions":
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, event)
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-time.After(5 * time.Second):
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}
+		case "/v1/embeddings":
+			fmt.Fprint(w, `{"data":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(be.Close)
+	e.runAgent(t, "gpu", be.URL)
+	waitFor(t, "m1", func() bool { return e.router.Has("lab/m1") })
+	if code, body := e.do(t, "POST", "/v1/chat/completions", "alice", chat("lab/m1", true)); code != 200 || body != event {
+		t.Fatalf("stalled stream: %d %q", code, body)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the local backend never received the cancellation")
+	}
+	if code, _ := e.do(t, "POST", "/v1/embeddings", "alice", `{"model":"lab/m1","input":"x"}`); code != 200 {
+		t.Fatalf("request after idle timeout returned %d", code)
 	}
 }
 

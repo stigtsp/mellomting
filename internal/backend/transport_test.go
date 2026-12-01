@@ -99,6 +99,18 @@ type probeRT func(*http.Request) (*http.Response, error)
 
 func (f probeRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestForwardRequiresFinalStatus(t *testing.T) {
+	for _, status := range []int{0, http.StatusSwitchingProtocols} {
+		c := injectedClient(t, probeRT(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: http.NoBody, Request: r}, nil
+		}))
+		res, err := c.Forward(t.Context(), Request{Method: "GET", Path: "/v1/responses/id"})
+		if err == nil || res != nil || c.Admitted() != 0 {
+			t.Fatalf("status %d: result %v, error %v, admitted %d", status, res, err, c.Admitted())
+		}
+	}
+}
+
 // Probe reads a server's own endpoints (metrics) outside admission,
 // with the configured credential and a bounded body.
 func TestProbe(t *testing.T) {

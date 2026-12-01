@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"mellomting/internal/accounting"
-	"mellomting/internal/config"
 )
 
 // usageCmd runs `mellomting usage report` (PLAN §44).
@@ -16,9 +15,7 @@ func usageCmd(args []string) int {
 		return 0
 	}
 	sub, rest := subcommand(args, "report")
-	switch sub {
-	case "report":
-	default:
+	if sub != "report" {
 		fmt.Fprintf(os.Stderr, "mellomting: unknown usage subcommand %q (want report)\n", sub)
 		return 2
 	}
@@ -33,12 +30,7 @@ func usageCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: usage %s: unexpected arguments %q\n", sub, fs.Args())
 		return 2
 	}
-	resolved, _, err := ResolveConfigPath(configPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: usage %s: %v\n", sub, err)
-		return 1
-	}
-	cfg, err := config.Load(resolved)
+	cfg, err := loadCommandConfig(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: usage %s: %v\n", sub, err)
 		return 1

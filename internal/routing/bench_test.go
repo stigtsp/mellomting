@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"mellomting/internal/config"
+	"mellomting/internal/discovery"
 )
 
 // BenchmarkModelLookup measures the model-name to backend resolution
@@ -59,6 +60,24 @@ func BenchmarkBackendRouting(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := r.Select("hot-model", nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAttachedRouting(b *testing.B) {
+	r, err := New(&config.Config{Agents: config.Agents{Enabled: true}}, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := range 8 {
+		if err := r.AddDynamic("lab/model", fmt.Sprint(i), discovery.Model{ID: "model"}, "owner"); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := r.Select("lab/model", nil); err != nil {
 			b.Fatal(err)
 		}
 	}

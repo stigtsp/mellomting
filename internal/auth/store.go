@@ -242,6 +242,9 @@ func validateLimits(l *KeyLimits) error {
 	if l.ConcurrentRequests < 0 {
 		return fmt.Errorf("limits.concurrent_requests must be >= 0, got %d", l.ConcurrentRequests)
 	}
+	if !config.FiniteRate(l.RequestsPerSecond) {
+		return fmt.Errorf("limits.requests_per_second must be finite, got %v", l.RequestsPerSecond)
+	}
 	if l.RequestsPerSecond < 0 {
 		return fmt.Errorf("limits.requests_per_second must be >= 0, got %v", l.RequestsPerSecond)
 	}

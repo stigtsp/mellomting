@@ -1,6 +1,7 @@
 package limiter
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -481,5 +482,16 @@ func TestBucketRefundCappedAtBurst(t *testing.T) {
 	b.Allow(now)
 	if ok, _ := b.Allow(now); ok {
 		t.Fatal("refunds raised the bucket past its burst")
+	}
+}
+
+func TestNonfiniteRates(t *testing.T) {
+	for _, rate := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := NewBucket(rate, 1); err == nil {
+			t.Errorf("bucket accepted %v", rate)
+		}
+		if _, err := NewSourceRegistry(rate, 1, 1); err == nil {
+			t.Errorf("source registry accepted %v", rate)
+		}
 	}
 }

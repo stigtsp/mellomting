@@ -73,7 +73,6 @@ type daemon struct {
 	log       *slog.Logger
 	api       *httpapi.Server
 	proxy     *proxy.Proxy
-	acc       *accounting.Writer // usage JSONL writer; nil when disabled
 	live      *inflight.Registry // in-flight requests, for `mellomting top`
 	pepper    []byte             // HMAC pepper, loaded once at startup (PLAN §27)
 	tlsConfig *tls.Config        // listener TLS (PLAN §67, §68); nil when absent
@@ -147,46 +146,51 @@ func serveCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: admin socket: %v\n", err)
 		return 1
 	}
-	closeAdmin := func() {
-		if adminLn != nil {
-			_ = adminLn.Close()
-		}
-	}
-
 	if adminLn == nil {
 		logs.Disable()
+	} else {
+		defer adminLn.Close()
 	}
+
 	d, err := buildDaemon(cfg, log)
-	if err == nil && d.stats != nil {
-		d.stats.logs = logs
-	}
-	if err == nil && d.certs != nil {
-		// storage_dir exists now (OpenStore made it) and the sandbox, which
-		// grants it, is still to come.
-		if errs := acmeStorageOverlaps(cfg, resolved); len(errs) > 0 {
-			msgs := make([]string, len(errs))
-			for i, e := range errs {
-				msgs[i] = e.Error()
-			}
-			err = errors.New(strings.Join(msgs, "; "))
-		}
-	}
 	if err != nil {
-		closeAdmin()
 		log.Error("startup failed", "error_class", "startup")
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
+	if d.stats != nil {
+		d.stats.logs = logs
+	}
+	code, err := d.listenAndServe(adminLn, resolved, system)
+	if err != nil {
+		d.proxy.CloseAccounting()
+		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
+	}
+	return code
+}
+
+func (d *daemon) listenAndServe(adminLn net.Listener, configPath string, system bool) (int, error) {
+	cfg, log := d.cfg, d.log
+	if d.certs != nil {
+		// OpenStore created storage_dir. Check its final location before
+		// granting the sandbox write access.
+		if errs := acmeStorageOverlaps(cfg, configPath); len(errs) > 0 {
+			msgs := make([]string, len(errs))
+			for i, err := range errs {
+				msgs[i] = err.Error()
+			}
+			log.Error("startup failed", "error_class", "startup")
+			return 1, errors.New(strings.Join(msgs, "; "))
+		}
+	}
 
 	ln, err := buildListener(cfg.Server.Listen)
 	if err != nil {
-		closeAdmin()
 		log.Error("listener failed", "error_class", "listener", "network", cfg.Server.Listen.Network)
 		if d.certs != nil {
 			err = privilegedBindError(err, system, runtime.GOOS)
 		}
-		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
-		return 1
+		return 1, err
 	}
 	// Static TLS (PLAN §67): wrap the listener before the sandbox is
 	// applied. The certificate and key were already loaded with the rest
@@ -194,6 +198,13 @@ func serveCmd(args []string) int {
 	if d.tlsConfig != nil {
 		ln = tls.NewListener(ln, d.tlsConfig)
 	}
+	// UnixListener.Close unlinks the socket once. Removing the path separately
+	// after the drain could unlink a replacement daemon's socket.
+	defer func() {
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Warn("listener close", "error", err)
+		}
+	}()
 	// ACME (PLAN §68): port 80 for HTTP-01, bound before the sandbox like
 	// every listener. With both privileged binds done the capability that
 	// allowed them is dropped, so the confined process holds none whatever
@@ -203,28 +214,15 @@ func serveCmd(args []string) int {
 		http01Addr := http01Address(cfg.Server.Listen.Address)
 		httpLn, err = mptcpOffListen(http01Addr)
 		if err != nil {
-			closeAdmin()
-			_ = ln.Close()
 			log.Error("listener failed", "error_class", "listener", "network", "tcp", "address", http01Addr)
-			fmt.Fprintf(os.Stderr, "mellomting: serve: port 80: %v\n", privilegedBindError(err, system, runtime.GOOS))
-			return 1
+			return 1, fmt.Errorf("port 80: %w", privilegedBindError(err, system, runtime.GOOS))
 		}
+		defer httpLn.Close()
 		if err := dropCapabilities(); err != nil {
-			closeAdmin()
-			_ = ln.Close()
-			_ = httpLn.Close()
 			log.Error("startup failed", "error_class", "capabilities")
-			fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
-			return 1
+			return 1, err
 		}
 	}
-	// FIX-05/M19: there is deliberately no deferred os.Remove of the Unix
-	// socket path. net.UnixListener unlinks the socket when it is closed,
-	// and Shutdown/Close close it at the start of the grace period. A
-	// deferred os.Remove would fire after serve returns, up to
-	// grace_period later, against whatever then owns the path: a
-	// start-before-stop replacement's fresh socket, taken off the path
-	// while its process keeps running.
 
 	if !config.TLSConfigured(cfg.Server.TLS) && !config.ACMEConfigured(cfg.Server.TLS) &&
 		cfg.Server.Listen.Network == "tcp" &&
@@ -252,15 +250,14 @@ func serveCmd(args []string) int {
 	}
 	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
-		_ = ln.Close()
-		closeAdmin()
-		if httpLn != nil {
-			_ = httpLn.Close()
-		}
-		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
-		return 1
+		return 1, err
 	}
 
+	return d.serve(ln, adminLn, httpLn), nil
+}
+
+func (d *daemon) serve(ln, adminLn, httpLn net.Listener) int {
+	cfg, log := d.cfg, d.log
 	// The port-80 server starts first, then the ingress, then issuance:
 	// the manager's first order needs port 80 answering.
 	var httpSrv *http.Server
@@ -272,10 +269,13 @@ func serveCmd(args []string) int {
 		}
 		httpSrv = newHTTP01Server(acme.HTTPHandler(cfg.Server.Hosts, port, d.certs), d.log)
 		go func() { httpErr <- httpSrv.Serve(httpLn) }()
-		defer func() { _ = httpSrv.Close() }()
+		defer httpSrv.Close()
 	}
 
 	srv := newHTTPServer(cfg, d.api, d.log)
+	ingress, cancelIngress := context.WithCancel(context.Background())
+	defer cancelIngress()
+	srv.BaseContext = func(net.Listener) context.Context { return ingress }
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 
@@ -301,7 +301,7 @@ func serveCmd(args []string) int {
 			ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
 		}
 		go func() { _ = adminSrv.Serve(adminLn) }()
-		defer func() { _ = adminSrv.Close() }()
+		defer adminSrv.Close()
 		sctx, stopSampler := context.WithCancel(context.Background())
 		defer stopSampler()
 		go runSampler(sctx, d.stats)
@@ -326,6 +326,9 @@ func serveCmd(args []string) int {
 		defer func() { stopAgents(); d.agents.Close() }()
 	}
 
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
 	d.api.SetReady(true)
 	ready := []any{
 		"version", version.String(),
@@ -340,39 +343,7 @@ func serveCmd(args []string) int {
 	}
 	log.Info("mellomting ready", ready...)
 
-	// Signals: SIGINT/SIGTERM start the graceful drain (PLAN §74).
-	// SIGHUP reloads the users file in place (PLAN §30, T-M10) instead of
-	// killing the daemon; the default terminate disposition is suppressed
-	// while the signal is registered, so SIGHUP can never kill the
-	// process.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(sigCh)
-	usersPoll := time.NewTicker(time.Second)
-	defer usersPoll.Stop()
-
-	// exitCode is 1 when a failure, not a signal, started the drain; the
-	// drain is the same either way, so buffered accounting is flushed.
-	exitCode := 0
-	for stopping := false; !stopping; {
-		select {
-		case <-usersPoll.C:
-			d.refreshUsers(false)
-		case err := <-errCh:
-			// Serve returns before the drain only on failure.
-			log.Error("server stopped", "error_class", "server", "error", err)
-			exitCode, stopping = 1, true
-		case err := <-httpErr:
-			log.Error("port 80 server stopped", "error_class", "server", "error", err)
-			exitCode, stopping = 1, true
-		case sig := <-sigCh:
-			if sig == syscall.SIGHUP {
-				d.refreshUsers(true)
-				continue
-			}
-			stopping = true
-		}
-	}
+	exitCode := d.waitForShutdown(sigCh, errCh, httpErr)
 
 	log.Info("shutting down", "grace_period", cfg.Shutdown.GracePeriod.Duration().String())
 	// PLAN §74: 1-2. stop accepting, reject new admissions. Port 80
@@ -391,20 +362,22 @@ func serveCmd(args []string) int {
 	timeout := cfg.Shutdown.GracePeriod.Duration()
 	gctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	shutdownDone := make(chan struct{})
-	go func() {
-		_ = srv.Shutdown(gctx)
-		close(shutdownDone)
-	}()
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- srv.Shutdown(gctx) }()
+	var shutdownErr error
 	forced := false
 	select {
-	case <-shutdownDone:
+	case shutdownErr = <-shutdownDone:
 	case sig := <-sigCh:
 		log.Warn("second signal during drain; forcing shutdown", "signal", sig.String())
-		// 4. cancel whatever remains.
-		srv.Close()
-		<-shutdownDone
+		cancel()
+		shutdownErr = <-shutdownDone
 		forced = true
+	}
+	if shutdownErr != nil {
+		// Shutdown leaves active connections open on timeout or cancellation.
+		cancelIngress()
+		_ = srv.Close()
 	}
 	// The manager stops at its next check of the context, but an attempt
 	// in progress saves its order and attempt record first; give it what
@@ -413,21 +386,33 @@ func serveCmd(args []string) int {
 	if !forced {
 		waitCerts(certsDone, gctx, sigCh, log)
 	}
-	// 7. close listener. Shutdown already closed it on the clean path,
-	// so "use of closed network connection" is expected, not a WARN
-	// (T-L12).
-	if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		log.Warn("listener close", "error", err)
-	}
-	// 8. flush and close the accounting writer (PLAN §42). The final-sync
-	// error (e.g. ENOSPC) is surfaced here (T-M11), never discarded.
-	if d.acc != nil {
-		if err := d.acc.Close(); err != nil {
-			log.Error("accounting final-sync failed", "error", err)
-		}
-	}
+	// Flush with the signal handler still registered. A repeated SIGTERM
+	// during the final sync must not interrupt the write.
+	d.proxy.CloseAccounting()
 	log.Info("shutdown complete")
 	return exitCode
+}
+
+func (d *daemon) waitForShutdown(signals <-chan os.Signal, ingressErr, http01Err <-chan error) int {
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
+	for {
+		select {
+		case <-poll.C:
+			d.refreshUsers(false)
+		case sig := <-signals:
+			if sig != syscall.SIGHUP {
+				return 0
+			}
+			d.refreshUsers(true)
+		case err := <-ingressErr:
+			d.log.Error("server stopped", "error_class", "server", "error", err)
+			return 1
+		case err := <-http01Err:
+			d.log.Error("port 80 server stopped", "error_class", "server", "error", err)
+			return 1
+		}
+	}
 }
 
 // waitCerts waits for the ACME manager to return, until the grace period
@@ -1049,11 +1034,17 @@ func sandboxPolicy(cfg *config.Config, listeners []net.Addr) (sandbox.Policy, er
 	if a := cfg.Attach; a != nil {
 		urls = append([]string{a.Edge}, a.Servers...)
 	}
+	var pol sandbox.Policy
+	if a := cfg.Server.TLS.ACME; a != nil {
+		// The port rule cannot name a host. The CA client pins its host.
+		urls = append(urls, a.DirectoryURL)
+		pol.StateDirs = []string{a.StorageDir}
+	}
 	ports, err := sandbox.BackendPorts(urls...)
 	if err != nil {
 		return sandbox.Policy{}, fmt.Errorf("sandbox: %w", err)
 	}
-	pol := sandbox.Policy{ConnectTCP: ports}
+	pol.ConnectTCP = ports
 	if cfg.ServesClients() {
 		// The users file's directory rather than the file: a Landlock
 		// rule binds to the inode behind the path, and every key
@@ -1076,18 +1067,6 @@ func sandboxPolicy(cfg *config.Config, listeners []net.Addr) (sandbox.Policy, er
 	pol.Resolve = sandbox.NamesHost(urls...)
 	if cfg.Accounting.Enabled {
 		pol.WriteFiles = append(pol.WriteFiles, cfg.Accounting.Path)
-	}
-	// ACME (PLAN §68, amended §58): the certificate store, and the CA's
-	// port. The port rule cannot name a host, so this opens that port to
-	// any destination; the CA client's host pinning is the control.
-	if a := cfg.Server.TLS.ACME; a != nil {
-		caPorts, err := sandbox.BackendPorts(append(urls, a.DirectoryURL)...)
-		if err != nil {
-			return sandbox.Policy{}, fmt.Errorf("sandbox: %w", err)
-		}
-		pol.ConnectTCP = caPorts
-		pol.Resolve = pol.Resolve || sandbox.NamesHost(a.DirectoryURL)
-		pol.StateDirs = append(pol.StateDirs, a.StorageDir)
 	}
 	// The listener is already bound; a backend that filters accepts has
 	// to be told to keep it open. It is read from the listener itself
@@ -1288,6 +1267,9 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	}
 	prox, err := proxy.New(cfg, router, clients, log, quota, writer, live)
 	if err != nil {
+		if writer != nil {
+			_ = writer.Close()
+		}
 		return nil, fmt.Errorf("proxy: %w", err)
 	}
 	api := httpapi.New(cfg, log, store, router, prox)
@@ -1322,7 +1304,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			poller: newMetricsPoller(cfg, clients, log)}
 		src.metrics = src.poller.Latest
 	}
-	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, acc: writer, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, agents: agents, stats: src,
+	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, agents: agents, stats: src,
 		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, log) }}, nil
 }
 

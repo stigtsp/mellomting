@@ -9,6 +9,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -151,21 +152,13 @@ func BackendPorts(baseURLs ...string) ([]uint16, error) {
 		if err != nil || u.Host == "" {
 			return nil, errors.New("backend base URL is not valid")
 		}
-		switch u.Scheme {
-		case "http", "https":
-		default:
+		defaultPort, ok := DefaultPortForScheme(u.Scheme)
+		if !ok {
 			return nil, fmt.Errorf("backend base URL: unsupported scheme %q (want http or https)", u.Scheme)
 		}
-		port := u.Port()
-		if port == "" {
-			var ok bool
-			port, ok = DefaultPortForScheme(u.Scheme)
-			if !ok {
-				return nil, fmt.Errorf("backend base URL: unsupported scheme %q (want http or https)", u.Scheme)
-			}
-		}
+		port := cmp.Or(u.Port(), defaultPort)
 		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n < 1 || n > 65535 {
+		if err != nil || n == 0 {
 			return nil, fmt.Errorf("backend base URL carries an invalid TCP port %q", port)
 		}
 		if !seen[uint16(n)] {

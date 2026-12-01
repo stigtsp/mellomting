@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -310,6 +311,12 @@ func TrustedProxyPrefixes(entries []string) []netip.Prefix {
 	return out
 }
 
+func requirePositive[T ~int | ~int64 | ~float64](errs *[]string, field string, value T) {
+	if value <= 0 {
+		*errs = append(*errs, field+": must be > 0")
+	}
+}
+
 func validateServer(s *Server) []string {
 	var errs []string
 
@@ -357,39 +364,17 @@ func validateServer(s *Server) []string {
 
 	errs = append(errs, validateTrustedProxies(s)...)
 
-	if s.MaxHeaderBytes <= 0 {
-		errs = append(errs, "server.max_header_bytes: must be > 0")
-	}
-	if s.MaxBodyBytes <= 0 {
-		errs = append(errs, "server.max_body_bytes: must be > 0")
-	}
-	if s.MaxResponseBytes <= 0 {
-		errs = append(errs, "server.max_response_bytes: must be > 0")
-	}
-	if s.MaxInflightRequests <= 0 {
-		errs = append(errs, "server.max_inflight_requests: must be > 0")
-	}
-	if s.MaxBufferedRequestBytes <= 0 {
-		errs = append(errs, "server.max_buffered_request_bytes: must be > 0")
-	}
-	if s.MaxConnections <= 0 {
-		errs = append(errs, "server.max_connections: must be > 0")
-	}
-	if s.ReadHeaderTimeout.Duration() <= 0 {
-		errs = append(errs, "server.read_header_timeout: must be > 0")
-	}
-	if s.ReadBodyTimeout.Duration() <= 0 {
-		errs = append(errs, "server.read_body_timeout: must be > 0")
-	}
-	if s.IdleTimeout.Duration() <= 0 {
-		errs = append(errs, "server.idle_timeout: must be > 0")
-	}
-	if s.StreamIdleTimeout.Duration() <= 0 {
-		errs = append(errs, "server.stream_idle_timeout: must be > 0")
-	}
-	if s.StreamWriteTimeout.Duration() <= 0 {
-		errs = append(errs, "server.stream_write_timeout: must be > 0")
-	}
+	requirePositive(&errs, "server.max_header_bytes", s.MaxHeaderBytes)
+	requirePositive(&errs, "server.max_body_bytes", s.MaxBodyBytes)
+	requirePositive(&errs, "server.max_response_bytes", s.MaxResponseBytes)
+	requirePositive(&errs, "server.max_inflight_requests", s.MaxInflightRequests)
+	requirePositive(&errs, "server.max_buffered_request_bytes", s.MaxBufferedRequestBytes)
+	requirePositive(&errs, "server.max_connections", s.MaxConnections)
+	requirePositive(&errs, "server.read_header_timeout", s.ReadHeaderTimeout)
+	requirePositive(&errs, "server.read_body_timeout", s.ReadBodyTimeout)
+	requirePositive(&errs, "server.idle_timeout", s.IdleTimeout)
+	requirePositive(&errs, "server.stream_idle_timeout", s.StreamIdleTimeout)
+	requirePositive(&errs, "server.stream_write_timeout", s.StreamWriteTimeout)
 
 	if s.Listen.Network == "unix" && (TLSConfigured(s.TLS) || ACMEConfigured(s.TLS)) {
 		errs = append(errs, "server.tls: only valid when listen network is tcp")
@@ -832,9 +817,7 @@ func validateAccounting(a *Accounting) []string {
 	if a.UnknownUsageReservation < 0 {
 		errs = append(errs, "accounting.unknown_usage_reservation: must be >= 0")
 	}
-	switch a.Overflow {
-	case "drop-and-alert":
-	default:
+	if a.Overflow != "drop-and-alert" {
 		errs = append(errs, fmt.Sprintf("accounting.overflow: %q must be drop-and-alert", a.Overflow))
 	}
 	switch a.FSync {
@@ -853,23 +836,26 @@ func validateAccounting(a *Accounting) []string {
 	return errs
 }
 
+// FiniteRate excludes the NaN and infinity values that YAML and CLI flags accept.
+func FiniteRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0)
+}
+
+func requirePositiveRate(errs *[]string, field string, rate float64) {
+	if !FiniteRate(rate) {
+		*errs = append(*errs, field+": must be finite")
+		return
+	}
+	requirePositive(errs, field, rate)
+}
+
 func validateLimits(l *Limits) []string {
 	var errs []string
-	if l.GlobalRequestsPerSecond <= 0 {
-		errs = append(errs, "limits.global_requests_per_second: must be > 0")
-	}
-	if l.GlobalBurst <= 0 {
-		errs = append(errs, "limits.global_burst: must be > 0")
-	}
-	if l.PreauthRequestsPerSecond <= 0 {
-		errs = append(errs, "limits.preauth_requests_per_second: must be > 0")
-	}
-	if l.PreauthBurst <= 0 {
-		errs = append(errs, "limits.preauth_burst: must be > 0")
-	}
-	if l.AuthFailureLogRate <= 0 {
-		errs = append(errs, "limits.auth_failure_log_rate: must be > 0")
-	}
+	requirePositiveRate(&errs, "limits.global_requests_per_second", l.GlobalRequestsPerSecond)
+	requirePositive(&errs, "limits.global_burst", l.GlobalBurst)
+	requirePositiveRate(&errs, "limits.preauth_requests_per_second", l.PreauthRequestsPerSecond)
+	requirePositive(&errs, "limits.preauth_burst", l.PreauthBurst)
+	requirePositiveRate(&errs, "limits.auth_failure_log_rate", l.AuthFailureLogRate)
 	return errs
 }
 
@@ -883,12 +869,8 @@ func validateShutdown(s *Shutdown) []string {
 
 func validateResponses(r *Responses) []string {
 	var errs []string
-	if r.AffinityTTL.Duration() <= 0 {
-		errs = append(errs, "responses.affinity_ttl: must be > 0")
-	}
-	if r.MaxAffinityEntries <= 0 {
-		errs = append(errs, "responses.max_affinity_entries: must be > 0")
-	}
+	requirePositive(&errs, "responses.affinity_ttl", r.AffinityTTL)
+	requirePositive(&errs, "responses.max_affinity_entries", r.MaxAffinityEntries)
 	return errs
 }
 
@@ -1029,12 +1011,8 @@ func validateRetry(r *Retry) []string {
 	if r.MaxAttempts < 1 || r.MaxAttempts > defaultRetryMaxAttemptsMax {
 		errs = append(errs, fmt.Sprintf("retry.max_attempts: %d out of range 1..%d", r.MaxAttempts, defaultRetryMaxAttemptsMax))
 	}
-	if r.InitialBackoff.Duration() <= 0 {
-		errs = append(errs, "retry.initial_backoff: must be > 0")
-	}
-	if r.MaxBackoff.Duration() <= 0 {
-		errs = append(errs, "retry.max_backoff: must be > 0")
-	}
+	requirePositive(&errs, "retry.initial_backoff", r.InitialBackoff)
+	requirePositive(&errs, "retry.max_backoff", r.MaxBackoff)
 	if r.InitialBackoff.Duration() > r.MaxBackoff.Duration() {
 		errs = append(errs, "retry.initial_backoff: must not exceed retry.max_backoff")
 	}
@@ -1090,7 +1068,7 @@ func validateBackends(backends map[string]Backend, bn BackendNetwork, optional b
 		if err != nil || host == "" || port == "" {
 			errs = append(errs, fmt.Sprintf("%s.base_url: host %q is malformed or missing a port", prefix, u.Host))
 		} else {
-			if bn.Mode == "loopback-only" && !isLoopbackHost(host) {
+			if bn.Mode == "loopback-only" && IsNonLoopbackHost(host) {
 				errs = append(errs, fmt.Sprintf("%s.base_url: %q is not a loopback IP literal; loopback-only mode requires a literal loopback destination", prefix, host))
 			}
 			if bn.Mode == "allowed-cidrs" {
@@ -1226,11 +1204,6 @@ func validateModels(models map[string]Model, backends map[string]Backend, option
 	}
 
 	return errs
-}
-
-func isLoopbackHost(host string) bool {
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.IsLoopback()
 }
 
 // IsNonLoopbackHost reports whether host is anything other than a

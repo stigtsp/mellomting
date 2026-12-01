@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"mellomting/internal/accounting"
 )
 
 // FuzzShallowParse feeds arbitrary bytes to the shallow request-body
@@ -115,7 +117,7 @@ func FuzzResponseIDExtraction(f *testing.F) {
 	f.Add([]byte(`[1,2,3]`))
 	f.Add([]byte(`{"id":"` + strings.Repeat("x", 4096) + `"}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
-		_ = responseIDFromData(string(body))
+		_ = responseIDFromData(body)
 		_ = topLevelID(body)
 	})
 }
@@ -133,7 +135,7 @@ func FuzzIsValidResponseID(f *testing.F) {
 	f.Add("a/b")
 	f.Add("resp id")
 	f.Fuzz(func(t *testing.T, id string) {
-		if !isValidResponseID(id) {
+		if !ValidResponseID(id) {
 			return
 		}
 		if strings.ContainsAny(id, "/.") || id == "" || len(id) > 256 {
@@ -142,16 +144,25 @@ func FuzzIsValidResponseID(f *testing.F) {
 	})
 }
 
-// FuzzIsUsageOnlyChunk feeds arbitrary bytes to the stream usage-chunk
-// detector (PLAN §80 "streaming usage extraction"). It must never panic.
+// FuzzIsUsageOnlyChunk checks that unrelated response fields, including
+// malformed nested usage, cannot change which chat chunks are suppressed.
 func FuzzIsUsageOnlyChunk(f *testing.F) {
 	f.Add(`{"usage":{"total_tokens":5}}`)
-	f.Add(`data: {"usage":{"total_tokens":5}}`)
-	f.Add("")
+	f.Add(`{"response":42,"choices":[],"us\u0061ge":{}}`)
+	f.Add(`{"usage":{},"usage":null,"choices":[]}`)
+	f.Add(`{"usage":{},"choices":"invalid"}`)
 	f.Add("[DONE]")
-	f.Add(strings.Repeat("x", 4096))
 	f.Fuzz(func(t *testing.T, data string) {
-		isUsageOnlyChunk(data)
+		body := []byte(data)
+		var chunk struct {
+			Choices []json.RawMessage `json:"choices"`
+			Usage   json.RawMessage   `json:"usage"`
+		}
+		want := json.Unmarshal(body, &chunk) == nil && len(chunk.Choices) == 0 && len(chunk.Usage) > 0 && string(chunk.Usage) != "null"
+		_, reported := accounting.ParseStreamChunk(body)
+		if got := reported && emptyChoices(body); got != want {
+			t.Fatalf("suppression = %v, want %v", got, want)
+		}
 	})
 }
 

@@ -1,6 +1,9 @@
 package proxy
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // budget is a process-wide weighted byte budget for buffered inference
 // requests (PLAN §12.1).
@@ -77,3 +80,32 @@ func keyShare(total, maxBody int64, keyConcurrency, maxInflight int) int64 {
 	}
 	return max(total/int64(maxInflight)*int64(keyConcurrency), maxBody*budgetWeight)
 }
+
+// A reservation starts with one dispatch owner. Each outgoing body, including
+// a transport rewind, holds another reference until its asynchronous Close.
+type bodyReservation struct {
+	refs   atomic.Int64
+	owner  sync.Once
+	budget *budget
+	key    string
+	bytes  int64
+}
+
+func (b *budget) reservation(key string) *bodyReservation {
+	r := &bodyReservation{budget: b, key: key}
+	r.refs.Store(1)
+	return r
+}
+
+func (r *bodyReservation) retain() func() {
+	r.refs.Add(1)
+	return r.drop
+}
+
+func (r *bodyReservation) drop() {
+	if r.refs.Add(-1) == 0 && r.bytes > 0 {
+		r.budget.Release(r.key, r.bytes)
+	}
+}
+
+func (r *bodyReservation) finish() { r.owner.Do(r.drop) }

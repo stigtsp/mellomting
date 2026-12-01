@@ -15,7 +15,7 @@ import (
 
 func TestParseUsageChat(t *testing.T) {
 	body := []byte(`{"id":"x","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens_details":{"reasoning_tokens":2}}}`)
-	u := ParseUsage(body, "chat.completions")
+	u := ParseUsage(body)
 	if !u.Present {
 		t.Fatal("expected present usage")
 	}
@@ -26,7 +26,7 @@ func TestParseUsageChat(t *testing.T) {
 
 func TestParseUsageResponses(t *testing.T) {
 	body := []byte(`{"id":"resp_1","output":[{"type":"message"}],"usage":{"input_tokens":20,"output_tokens":7,"total_tokens":27,"input_tokens_details":{"cached_tokens":9},"output_tokens_details":{"reasoning_tokens":4}}}`)
-	u := ParseUsage(body, "responses")
+	u := ParseUsage(body)
 	if !u.Present {
 		t.Fatal("expected present usage")
 	}
@@ -38,32 +38,32 @@ func TestParseUsageResponses(t *testing.T) {
 func TestParseUsageNestedResponse(t *testing.T) {
 	// The Responses streaming final event nests usage under "response".
 	body := []byte(`{"type":"response.completed","response":{"id":"r","usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}}`)
-	u := ParseUsage(body, "responses")
+	u := ParseUsage(body)
 	if !u.Present || u.Input != 3 || u.Output != 4 || u.Total != 7 {
 		t.Fatalf("unexpected usage: %+v", u)
 	}
 }
 
 func TestParseUsageNone(t *testing.T) {
-	u := ParseUsage([]byte(`{"id":"x","choices":[{"message":{"content":"hi"}}]}`), "chat.completions")
+	u := ParseUsage([]byte(`{"id":"x","choices":[{"message":{"content":"hi"}}]}`))
 	if u.Present {
 		t.Fatal("expected no usage")
 	}
-	if u := ParseUsage([]byte(``), ""); u.Present {
+	if u := ParseUsage([]byte(``)); u.Present {
 		t.Fatal("expected no usage for empty body")
 	}
 }
 
 func TestParseUsageZeroIsNotPresent(t *testing.T) {
-	u := ParseUsage([]byte(`{"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}`), "")
+	u := ParseUsage([]byte(`{"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}`))
 	if u.Present {
 		t.Fatal("all-zero usage must not count as present")
 	}
 }
 
 func TestParseStreamChunk(t *testing.T) {
-	u := ParseStreamChunk(`{"id":"c","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
-	if !u.Present || u.Input != 1 || u.Output != 2 {
+	u, reported := ParseStreamChunk([]byte(`{"id":"c","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`))
+	if !reported || !u.Present || u.Input != 1 || u.Output != 2 {
 		t.Fatalf("unexpected usage: %+v", u)
 	}
 }
@@ -184,7 +184,7 @@ func TestParseUsageClampsExtremes(t *testing.T) {
 	// A single bogus MaxInt64 total_tokens must be clamped, not accepted
 	// verbatim, so it can never wrap a quota window negative (T-X11).
 	body := []byte(`{"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":9223372036854775807}}`)
-	u := ParseUsage(body, "chat.completions")
+	u := ParseUsage(body)
 	if !u.Present {
 		t.Fatal("expected usage present")
 	}
@@ -195,7 +195,7 @@ func TestParseUsageClampsExtremes(t *testing.T) {
 		t.Fatalf("input/output mangled: %+v", u)
 	}
 	// Negative values are clamped to 0, not subtracted from quota.
-	neg := ParseUsage([]byte(`{"usage":{"prompt_tokens":-3,"completion_tokens":-2,"total_tokens":-5}}`), "")
+	neg := ParseUsage([]byte(`{"usage":{"prompt_tokens":-3,"completion_tokens":-2,"total_tokens":-5}}`))
 	if !neg.Present {
 		t.Fatal("expected usage present")
 	}
@@ -230,7 +230,7 @@ func TestSatAddNegative(t *testing.T) {
 
 func TestQuotaMaxInt64DoesNotVoidWindow(t *testing.T) {
 	now := time.Now()
-	u := ParseUsage([]byte(`{"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":9223372036854775807}}`), "chat.completions")
+	u := ParseUsage([]byte(`{"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":9223372036854775807}}`))
 	q := &Quota{}
 	q.Settle("k", u.Total, now)
 	lim := WindowLimit{TokensPerHour: 1000, TokensPerDay: 2000}

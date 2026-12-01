@@ -37,6 +37,14 @@ func isSystemConfig(origin, resolved string) bool {
 	return origin == originSystem || resolved == systemConfigPath
 }
 
+func loadCommandConfig(explicit string) (*config.Config, error) {
+	path, _, err := ResolveConfigPath(explicit)
+	if err != nil {
+		return nil, err
+	}
+	return config.Load(path)
+}
+
 // ResolveConfigPath finds the configuration a command reads (D1). An
 // explicit --config PATH always wins and never falls back, even when it
 // does not exist. Otherwise root reads the system configuration only,

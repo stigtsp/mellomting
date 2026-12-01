@@ -87,3 +87,19 @@ func BenchmarkAffinityPutFull(b *testing.B) {
 		a.Put("K", keys[i%len(keys)], "b1", "gen-1")
 	}
 }
+
+func BenchmarkSSELargeEvent(b *testing.B) {
+	for _, size := range []int{4096, maxSSELine} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			src := []byte("data: " + strings.Repeat("x", size-len("data: ")) + "\n\n")
+			b.SetBytes(int64(len(src)))
+			b.ReportAllocs()
+			for b.Loop() {
+				event, err := newSSEParser(bytes.NewReader(src)).nextEvent()
+				if err != nil || len(event) != len(src) {
+					b.Fatalf("read %d bytes: %v", len(event), err)
+				}
+			}
+		})
+	}
+}

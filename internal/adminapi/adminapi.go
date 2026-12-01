@@ -61,52 +61,39 @@ func Handler(live *inflight.Registry, agents Agents, st StatsSource, certs CertS
 			snap.Agents = agents.Snapshot()
 		}
 		body, err := json.Marshal(snap)
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		writeJSON(w, body, err)
 	})
 	if st != nil {
 		mux.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
-			var since int64
-			if v := r.URL.Query().Get("since"); v != "" {
+			query := r.URL.Query()
+			cursor := func(key string, fallback int64) (int64, bool) {
+				v := query.Get(key)
+				if v == "" {
+					return fallback, true
+				}
 				n, err := strconv.ParseInt(v, 10, 64)
 				if err != nil || n < 0 {
-					http.Error(w, "since must be a non-negative integer", http.StatusBadRequest)
-					return
+					http.Error(w, key+" must be a non-negative integer", http.StatusBadRequest)
+					return 0, false
 				}
-				since = n
+				return n, true
 			}
-			// Logs only for a caller that asks: -1 is none.
-			logsAfter := int64(-1)
-			if v := r.URL.Query().Get("logs_after"); v != "" {
-				n, err := strconv.ParseInt(v, 10, 64)
-				if err != nil || n < 0 {
-					http.Error(w, "logs_after must be a non-negative integer", http.StatusBadRequest)
-					return
-				}
-				logsAfter = n
-			}
-			body, err := marshalStats(st.Stats(since, logsAfter))
-			if err != nil {
-				http.Error(w, "internal error", http.StatusInternalServerError)
+			since, ok := cursor("since", 0)
+			if !ok {
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(body)
+			logsAfter, ok := cursor("logs_after", -1)
+			if !ok {
+				return
+			}
+			body, err := marshalStats(st.Stats(since, logsAfter))
+			writeJSON(w, body, err)
 		})
 	}
 	if certs != nil {
 		mux.HandleFunc("GET /acme", func(w http.ResponseWriter, _ *http.Request) {
 			body, err := json.Marshal(certs.Status())
-			if err != nil {
-				http.Error(w, "internal error", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(body)
+			writeJSON(w, body, err)
 		})
 		mux.HandleFunc("POST /acme/retry", func(w http.ResponseWriter, r *http.Request) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRetryForm)
@@ -134,4 +121,13 @@ func Handler(live *inflight.Registry, agents Agents, st StatsSource, certs CertS
 		})
 	}
 	return mux
+}
+
+func writeJSON(w http.ResponseWriter, body []byte, err error) {
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }

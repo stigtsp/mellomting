@@ -52,7 +52,12 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 		t.Fatalf("exclusion: %v %v", tg, err)
 	}
 
+	// In-flight selections can hold this snapshot while the agent detaches.
+	before, _ := r.lookup("lab/m1")
 	r.RemoveDynamic("agent-a")
+	if before.replicas[0].name != "agent-a" || before.replicas[1].name != "agent-b" {
+		t.Fatalf("detaching changed an in-flight lookup: %v", before.replicas)
+	}
 	if r.Has("lab/m2") {
 		t.Fatal("a model whose only replica detached must disappear")
 	}

@@ -13,7 +13,7 @@ func FuzzParseUsage(f *testing.F) {
 	f.Add([]byte(`{"usage":{"prompt_tokens":-1,"total_tokens":-5}}`))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		u := ParseUsage(data, "")
+		u := ParseUsage(data)
 		if !u.Present {
 			return
 		}

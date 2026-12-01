@@ -13,7 +13,7 @@ var benchUsageBody = []byte(`{"id":"chatcmpl-1","object":"chat.completion","choi
 func BenchmarkParseUsage(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = ParseUsage(benchUsageBody, "/v1/chat/completions")
+		_ = ParseUsage(benchUsageBody)
 	}
 }
 

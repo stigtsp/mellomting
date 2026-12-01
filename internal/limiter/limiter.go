@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"mellomting/internal/auth"
+	"mellomting/internal/config"
 )
 
 // Bucket is a lazy-refill token bucket (PLAN §34).
@@ -38,6 +39,9 @@ type Bucket struct {
 // capacity. A burst below 1 is clamped to 1 (a rate limit that could
 // never admit a single request is a misconfiguration).
 func NewBucket(rate float64, burst int) (*Bucket, error) {
+	if !config.FiniteRate(rate) {
+		return nil, fmt.Errorf("limiter: rate must be finite, got %v", rate)
+	}
 	if rate <= 0 {
 		return nil, fmt.Errorf("limiter: rate must be > 0, got %v", rate)
 	}
@@ -266,7 +270,7 @@ func (r *Registry) build(key *auth.Key) *KeyState {
 	if key.Limits.RequestsPerSecond > 0 {
 		burst := derivedBurst(key.Limits.RequestsPerSecond, key.Limits.Burst)
 		b, err := NewBucket(key.Limits.RequestsPerSecond, burst)
-		if err != nil { // unreachable: the rate is > 0
+		if err != nil { // The key store validates rates before admission.
 			return ks
 		}
 		ks.Bucket = b
@@ -304,6 +308,9 @@ type SourceRegistry struct {
 // NewSourceRegistry builds a bounded per-source pre-auth limiter. rate
 // must be > 0; cap is the maximum number of distinct sources held.
 func NewSourceRegistry(rate float64, burst, cap int) (*SourceRegistry, error) {
+	if !config.FiniteRate(rate) {
+		return nil, fmt.Errorf("limiter: preauth rate must be finite, got %v", rate)
+	}
 	if rate <= 0 {
 		return nil, fmt.Errorf("limiter: preauth rate must be > 0, got %v", rate)
 	}

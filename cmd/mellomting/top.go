@@ -79,12 +79,7 @@ func topCmd(args []string) int {
 			opt.Usage, _ = usagehist.Open(path, time.Now())
 		}
 	} else {
-		resolved, _, err := ResolveConfigPath(configPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
-			return 1
-		}
-		cfg, err := config.Load(resolved)
+		cfg, err := loadCommandConfig(configPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: top: %v\n", err)
 			return 1
@@ -226,29 +221,15 @@ func newAdminSource(c *http.Client) *adminSource { return &adminSource{client: c
 
 func (a *adminSource) Stats(ctx context.Context, since, logsAfter int64) (adminapi.Stats, error) {
 	var st adminapi.Stats
-	u := "http://admin/stats?since=" + strconv.FormatInt(since, 10)
+	path := "/stats?since=" + strconv.FormatInt(since, 10)
 	if logsAfter >= 0 {
-		u += "&logs_after=" + strconv.FormatInt(logsAfter, 10)
+		path += "&logs_after=" + strconv.FormatInt(logsAfter, 10)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return st, err
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return st, adminReachError(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
+	status, err := readAdmin(ctx, a.client, path, adminapi.MaxStatsReply, &st)
+	if status == http.StatusNotFound {
 		return st, errOldDaemon
 	}
-	if resp.StatusCode != http.StatusOK {
-		return st, fmt.Errorf("admin socket returned %s", resp.Status)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, adminapi.MaxStatsReply)).Decode(&st); err != nil {
-		return st, fmt.Errorf("invalid admin response: %w", err)
-	}
-	return st, nil
+	return st, err
 }
 
 // openUsage opens the accounting log for the Usage view, or says why
@@ -318,22 +299,27 @@ func unixClient(sock string) *http.Client {
 
 func fetchInflight(ctx context.Context, client *http.Client) (adminapi.Snapshot, error) {
 	var snap adminapi.Snapshot
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://admin/inflight", nil)
+	_, err := readAdmin(ctx, client, "/inflight", 1<<22, &snap)
+	return snap, err
+}
+
+func readAdmin(ctx context.Context, client *http.Client, path string, limit int64, dst any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://admin"+path, nil)
 	if err != nil {
-		return snap, err
+		return 0, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return snap, adminReachError(err)
+		return 0, adminReachError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return snap, fmt.Errorf("admin socket returned %s", resp.Status)
+		return resp.StatusCode, fmt.Errorf("admin socket returned %s", resp.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<22)).Decode(&snap); err != nil {
-		return snap, fmt.Errorf("invalid admin response: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(dst); err != nil {
+		return resp.StatusCode, fmt.Errorf("invalid admin response: %w", err)
 	}
-	return snap, nil
+	return resp.StatusCode, nil
 }
 
 // render draws one frame. clear is false for a single snapshot, so the

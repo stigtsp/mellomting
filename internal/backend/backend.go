@@ -486,11 +486,14 @@ func dialError(err error) error {
 // headers (Host, Authorization, X-Api-Key, *Forwarded*) are never part of
 // a Request.
 type Request struct {
-	Method  string
-	Path    string // e.g. "/v1/chat/completions"
-	Body    []byte
-	Headers map[string][]string
-	Stream  bool
+	Method string
+	Path   string // e.g. "/v1/chat/completions"
+	Body   []byte
+	// RetainBody holds the request byte budget for one outgoing body until
+	// the transport closes it. Rewinds receive independent holds.
+	RetainBody func() func()
+	Headers    map[string][]string
+	Stream     bool
 	// Admitted, when set, is called once this request holds a backend
 	// concurrency slot and is about to be sent upstream. Waiting for a
 	// slot and waiting for the model are both "slow" from outside and
@@ -572,17 +575,11 @@ func (c *Client) acquire(ctx context.Context) (*hold, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	default:
-		// Queue is full: still honour a cancelled context so a client
-		// disconnect while the queue is full is classified as a
-		// disconnect, not as queue exhaustion (T-L14) — the two have
-		// different operational meanings (capacity planning vs. client
-		// churn).
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-			return nil, ErrQueueFull
+		// Prefer a concurrent client disconnect to a queue refusal.
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		return nil, ErrQueueFull
 	}
 	defer func() { <-a.queue }()
 
@@ -596,16 +593,10 @@ func (c *Client) acquire(ctx context.Context) (*hold, error) {
 	case <-a.drain:
 		return nil, ErrDraining
 	case <-timer.C:
-		// The timer (queue_timeout) and a client disconnect can fire in
-		// the same instant; Go's select picks randomly among ready
-		// cases, so re-check the context before reporting a queue
-		// timeout (T-L14).
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-			return nil, ErrQueueTimeout
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		return nil, ErrQueueTimeout
 	}
 }
 
@@ -619,42 +610,76 @@ func (c *Client) Forward(ctx context.Context, req Request) (*Result, error) {
 		req.Admitted()
 	}
 
+	// Plain requests have one total deadline. A requested stream gets a
+	// body deadline only if the response turns out to be buffered.
+	var cancelBuffered context.CancelCauseFunc
+	if c.requestTimeout > 0 {
+		if req.Stream {
+			ctx, cancelBuffered = context.WithCancelCause(ctx)
+		} else {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
+			defer cancel()
+		}
+	}
+	resp, err := c.send(ctx, req)
+	if err != nil {
+		if cancelBuffered != nil {
+			cancelBuffered(nil)
+		}
+		h.release()
+		return nil, err
+	}
+	result := &Result{Status: resp.StatusCode, Header: resp.Header}
+	if req.Stream && resp.StatusCode == http.StatusOK && isEventStream(resp) {
+		result.Body, result.hold = resp.Body, h
+		if cancelBuffered != nil {
+			result.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: func() { cancelBuffered(nil) }}
+		}
+		return result, nil
+	}
+
+	defer resp.Body.Close()
+	defer h.release()
+	if cancelBuffered != nil {
+		defer cancelBuffered(nil)
+		timer := time.AfterFunc(c.requestTimeout, func() { cancelBuffered(ErrTimeout) })
+		defer timer.Stop()
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(c.maxResponseBytes)+1))
+	if err != nil {
+		if cancelBuffered != nil && context.Cause(ctx) == ErrTimeout {
+			return nil, ErrTimeout
+		}
+		return nil, bodyReadError(err)
+	}
+	if len(data) > c.maxResponseBytes {
+		return nil, ErrTooLarge
+	}
+	result.BodyBytes = data
+	// Redirects are terminal upstream errors; never relay their Location.
+	if resp.StatusCode >= 300 {
+		return result, &Upstream{Status: resp.StatusCode, Detail: upstreamDetail(data)}
+	}
+	return result, nil
+}
+
+func (c *Client) send(ctx context.Context, req Request) (*http.Response, error) {
 	path := req.Path
 	if c.base.Path != "" {
 		path = c.base.Path + strings.TrimLeft(req.Path, "/")
 	}
 	u := &url.URL{Scheme: c.base.Scheme, Host: c.base.Host, Path: path}
 
-	fctx := ctx
-	var cancel context.CancelFunc
-	var boundTimer *time.Timer
-	var timeoutFired <-chan struct{}
-	if c.requestTimeout > 0 {
-		if !req.Stream {
-			fctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
-			defer cancel()
-		} else {
-			// R1 (FIX-03 eval): a stream-flagged request may still be
-			// answered with plain content, taking the buffered path,
-			// where the streaming branch sets no request deadline. Keep a
-			// cancelable request context so that read can be bounded by
-			// request_timeout once the headers have arrived; a genuine
-			// stream keeps it live. The timer is created here (so cancel
-			// escapes the lostcancel check) but disarmed until the
-			// buffered path re-arms it.
-			fired := make(chan struct{})
-			timeoutFired = fired
-			fctx, cancel = context.WithCancel(ctx)
-			boundTimer = time.AfterFunc(c.requestTimeout, func() { close(fired); cancel() })
-			boundTimer.Stop()
-			defer boundTimer.Stop()
-		}
-	}
-
-	outReq, err := http.NewRequestWithContext(fctx, req.Method, u.String(), bytes.NewReader(req.Body))
+	outReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), bytes.NewReader(req.Body))
 	if err != nil {
-		h.release()
 		return nil, ErrConnect
+	}
+	if req.RetainBody != nil && len(req.Body) > 0 {
+		upload := &uploadSource{data: req.Body, retain: req.RetainBody}
+		outReq.GetBody = upload.open
+		outReq.Body, _ = upload.open()
+		defer upload.forget()
 	}
 	for k, vs := range req.Headers {
 		for _, v := range vs {
@@ -671,70 +696,66 @@ func (c *Client) Forward(ctx context.Context, req Request) (*Result, error) {
 	}
 	resp, err := httpClient.Do(outReq)
 	if err != nil {
-		h.release()
 		return nil, requestError(err, req.Stream)
 	}
-	// Response liveness needs both the client's stream flag and the
-	// response's Content-Type. FIX-03/N3 of FIX_REVIEW_2026-08-22 is the
-	// narrowing direction: a stream-flagged request answered with plain
-	// application/json (e.g. /v1/embeddings, which OpenAI never streams)
-	// is buffered, never fed to the SSE pump where it would charge zero
-	// tokens. The widening one is req.Stream: a caller
-	// that did not ask for a stream must never be handed a live body,
-	// because the non-stream path holds a request-timeout context whose
-	// deferred cancel fires the moment Forward returns — the body would
-	// die mid-read, delivering a truncated 200 and accounting nothing.
-	streamBody := req.Stream && resp.StatusCode == http.StatusOK && isEventStream(resp)
-	if !streamBody {
-		defer resp.Body.Close()
-		if boundTimer != nil {
-			// R1 (FIX-03 eval): the streaming branch sets no deadline, so
-			// a stream-flagged response buffered here would otherwise hold
-			// its admission slots until the client hung up. Arm the bound
-			// now that liveness is known; cancelling the request context
-			// is the only reliable way to interrupt a blocked body read.
-			boundTimer.Reset(c.requestTimeout)
-		}
-		data, rerr := io.ReadAll(io.LimitReader(resp.Body, int64(c.maxResponseBytes)+1))
-		if rerr != nil {
-			// Partial-body read failure: the buffered body cannot be
-			// trusted, so only the sanitized class comes back. When our
-			// request_timeout bound fired, report it directly — the
-			// ErrTimeout sentinel is not a net.Error, so passing it
-			// through bodyReadError would misclassify it as ErrConnect.
-			if timeoutFired != nil {
-				select {
-				case <-timeoutFired:
-					h.release()
-					return nil, ErrTimeout
-				default:
-				}
-			}
-			h.release()
-			return nil, bodyReadError(rerr)
-		}
-		if len(data) > c.maxResponseBytes {
-			h.release()
-			return nil, ErrTooLarge
-		}
-		// Any 3xx is an upstream error: with CheckRedirect set to
-		// ErrUseLastResponse the redirect was not followed, so the
-		// Location response (and never the redirect target) is what we
-		// hold; it must be surfaced as a sanitized error, never relayed
-		// as a success body (X3).
-		if resp.StatusCode >= 300 {
-			h.release()
-			return &Result{Status: resp.StatusCode, Header: resp.Header, BodyBytes: data}, &Upstream{Status: resp.StatusCode, Detail: upstreamDetail(data)}
-		}
-		h.release()
-		return &Result{Status: resp.StatusCode, Header: resp.Header, BodyBytes: data}, nil
+	// Inference never upgrades protocols. An informational or malformed
+	// status cannot be the final response written to the client.
+	if resp.StatusCode < http.StatusOK {
+		resp.Body.Close()
+		return nil, errors.New("backend did not return a final status")
 	}
+	return resp, nil
+}
 
-	// 2xx stream: keep live, and hold the admission slot for the
-	// lifetime of the response (PLAN §22 bounds streaming work per
-	// backend). The caller must Close the Result once the body has
-	// been fully drained.
-	return &Result{Status: resp.StatusCode, Header: resp.Header, Body: resp.Body, hold: h}, nil
+// GetBody can rewind while Client.Do is running. After it returns, the
+// response may retain the request, but only still-open readers need its bytes.
+type uploadSource struct {
+	mu     sync.Mutex
+	data   []byte
+	retain func() func()
+}
+
+func (u *uploadSource) open() (io.ReadCloser, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.data == nil {
+		return nil, net.ErrClosed
+	}
+	return &uploadBody{source: u, reader: bytes.NewReader(u.data), release: u.retain()}, nil
+}
+
+func (u *uploadSource) forget() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.data, u.retain = nil, nil
+}
+
+type uploadBody struct {
+	source  *uploadSource
+	reader  *bytes.Reader
+	release func()
+}
+
+func (b *uploadBody) Read(p []byte) (int, error) {
+	b.source.mu.Lock()
+	defer b.source.mu.Unlock()
+	if b.reader == nil {
+		return 0, net.ErrClosed
+	}
+	return b.reader.Read(p)
+}
+
+// Close may race a read or be called twice. Drop the backing slice before
+// releasing its budget, even when the response keeps this body reachable.
+func (b *uploadBody) Close() error {
+	b.source.mu.Lock()
+	defer b.source.mu.Unlock()
+	if b.reader != nil {
+		b.reader = nil
+		b.release()
+		b.release = nil
+	}
+	return nil
 }
 
 // isEventStream reports whether the backend is sending a Server-Sent

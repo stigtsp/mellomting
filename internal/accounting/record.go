@@ -68,61 +68,40 @@ type Usage struct {
 	Present   bool
 }
 
-// usageBody is the OpenAI Chat/Completions usage object shape.
-type usageBody struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
-	PromptDetails    *struct {
-		CachedTokens int64 `json:"cached_tokens"`
-	} `json:"prompt_tokens_details"`
-	CompletionDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
+type inputDetails struct {
+	Cached int64 `json:"cached_tokens"`
+}
+type outputDetails struct {
+	Reasoning int64 `json:"reasoning_tokens"`
 }
 
-// responsesUsage is the OpenAI Responses API usage object shape.
-type responsesUsage struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	TotalTokens  int64 `json:"total_tokens"`
-	InputDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
-	} `json:"input_tokens_details"`
-	OutputDetails *struct {
-		ReasoningTokens int64 `json:"reasoning_tokens"`
-	} `json:"output_tokens_details"`
+// ParseUsage recognizes both Chat/Completions and Responses usage by field name.
+func ParseUsage(body []byte) Usage {
+	u, _ := ParseStreamChunk(body)
+	return u
 }
 
-// ParseUsage parses token usage from a backend response body. endpoint is
-// not consulted: the Chat/Completions and the Responses usage shapes are
-// both recognized, by their field names. Present is false when the body
-// carries no usage.
-func ParseUsage(body []byte, endpoint string) Usage {
-	if len(body) == 0 {
-		return Usage{}
-	}
+// ParseStreamChunk also reports a non-null top-level usage field, including
+// counts we cannot interpret. Only such a frame can be a synthetic usage chunk.
+func ParseStreamChunk(body []byte) (Usage, bool) {
 	var top struct {
 		Usage    json.RawMessage `json:"usage"`
 		Response struct {
 			Usage json.RawMessage `json:"usage"`
 		} `json:"response"`
 	}
-	if err := json.Unmarshal(body, &top); err != nil {
-		return Usage{}
-	}
-	var u Usage
-	if len(top.Usage) > 0 {
-		if u = fromUsageJSON(top.Usage); u.Present {
-			return u
+	err := json.Unmarshal(body, &top)
+	reported := len(top.Usage) > 0 && string(top.Usage) != "null"
+	if err == nil {
+		for _, raw := range [...]json.RawMessage{top.Usage, top.Response.Usage} {
+			if len(raw) > 0 {
+				if u := fromUsageJSON(raw); u.Present {
+					return u, reported
+				}
+			}
 		}
 	}
-	if len(top.Response.Usage) > 0 {
-		if u = fromUsageJSON(top.Response.Usage); u.Present {
-			return u
-		}
-	}
-	return Usage{}
+	return Usage{}, reported
 }
 
 // maxUsageTokens bounds a single backend-reported usage value. It is far
@@ -134,90 +113,61 @@ const maxUsageTokens int64 = 1 << 40
 // malformed or malicious backend report cannot inject negatives or values
 // that overflow the quota windows (PLAN §39).
 func clampUsage(v int64) int64 {
-	if v < 0 {
-		return 0
-	}
-	if v > maxUsageTokens {
-		return maxUsageTokens
-	}
-	return v
+	return min(max(v, 0), maxUsageTokens)
 }
 
 func fromUsageJSON(raw json.RawMessage) Usage {
-	// Decide the shape by the presence of shape-specific field names
-	// rather than by values, so a chat body is never misread as a
-	// responses body (which would zero out prompt/completion tokens).
-	var keyCheck struct {
-		InputTokens  json.RawMessage `json:"input_tokens"`
-		PromptTokens json.RawMessage `json:"prompt_tokens"`
+	// A field from the other schema is unknown, even if its type is invalid.
+	// Choose the schema before decoding counts; chat takes precedence.
+	var shape struct {
+		Prompt json.RawMessage `json:"prompt_tokens"`
+		Input  json.RawMessage `json:"input_tokens"`
 	}
-	_ = json.Unmarshal(raw, &keyCheck)
-	if len(keyCheck.PromptTokens) > 0 {
-		// Chat / Completions shape.
-		var ub usageBody
-		if err := json.Unmarshal(raw, &ub); err != nil {
-			return Usage{}
-		}
-		if ub.PromptTokens == 0 && ub.CompletionTokens == 0 && ub.TotalTokens == 0 {
-			return Usage{}
-		}
-		u := Usage{
-			Input:   clampUsage(ub.PromptTokens),
-			Output:  clampUsage(ub.CompletionTokens),
-			Total:   clampUsage(ub.TotalTokens),
-			Present: true,
-		}
-		if ub.PromptDetails != nil {
-			u.Cached = clampUsage(ub.PromptDetails.CachedTokens)
-		}
-		if ub.CompletionDetails != nil {
-			u.Reasoning = clampUsage(ub.CompletionDetails.ReasoningTokens)
-		}
-		if u.Total == 0 {
-			u.Total = satAdd(u.Input, u.Output)
-		}
-		return u
+	if json.Unmarshal(raw, &shape) != nil {
+		return Usage{}
 	}
-	if len(keyCheck.InputTokens) > 0 {
-		// Responses shape.
-		var ru responsesUsage
-		if err := json.Unmarshal(raw, &ru); err != nil {
-			return Usage{}
+	switch {
+	case len(shape.Prompt) > 0:
+		var u struct {
+			Input      int64          `json:"prompt_tokens"`
+			Output     int64          `json:"completion_tokens"`
+			Total      int64          `json:"total_tokens"`
+			Prompt     *inputDetails  `json:"prompt_tokens_details"`
+			Completion *outputDetails `json:"completion_tokens_details"`
 		}
-		if ru.InputTokens == 0 && ru.OutputTokens == 0 && ru.TotalTokens == 0 {
-			return Usage{}
+		if json.Unmarshal(raw, &u) == nil {
+			return normalizeUsage(u.Input, u.Output, u.Total, u.Prompt, u.Completion)
 		}
-		u := Usage{
-			Input:   clampUsage(ru.InputTokens),
-			Output:  clampUsage(ru.OutputTokens),
-			Total:   clampUsage(ru.TotalTokens),
-			Present: true,
+	case len(shape.Input) > 0:
+		var u struct {
+			Input      int64          `json:"input_tokens"`
+			Output     int64          `json:"output_tokens"`
+			Total      int64          `json:"total_tokens"`
+			Prompt     *inputDetails  `json:"input_tokens_details"`
+			Completion *outputDetails `json:"output_tokens_details"`
 		}
-		if ru.InputDetails != nil {
-			u.Cached = clampUsage(ru.InputDetails.CachedTokens)
+		if json.Unmarshal(raw, &u) == nil {
+			return normalizeUsage(u.Input, u.Output, u.Total, u.Prompt, u.Completion)
 		}
-		if ru.OutputDetails != nil {
-			u.Reasoning = clampUsage(ru.OutputDetails.ReasoningTokens)
-		}
-		if u.Total == 0 {
-			u.Total = satAdd(u.Input, u.Output)
-		}
-		return u
 	}
 	return Usage{}
 }
 
-// ParseStreamChunk parses a single SSE data payload for token usage
-// (PLAN §38). It recognizes a top-level "usage" object (Chat/Completions
-// final chunk) and the Responses API's nested response.usage.
-func ParseStreamChunk(data string) Usage {
-	return ParseUsage([]byte(data), "")
-}
-
-// MarshalJSON serializes the record with the canonical field set.
-func (r Record) MarshalJSON() ([]byte, error) {
-	type alias Record
-	return json.Marshal(alias(r))
+func normalizeUsage(input, output, total int64, prompt *inputDetails, completion *outputDetails) Usage {
+	if input == 0 && output == 0 && total == 0 {
+		return Usage{}
+	}
+	u := Usage{Input: clampUsage(input), Output: clampUsage(output), Total: clampUsage(total), Present: true}
+	if u.Total == 0 {
+		u.Total = satAdd(u.Input, u.Output)
+	}
+	if prompt != nil {
+		u.Cached = clampUsage(prompt.Cached)
+	}
+	if completion != nil {
+		u.Reasoning = clampUsage(completion.Reasoning)
+	}
+	return u
 }
 
 // hourKey is the start of the fixed UTC hour window for a time.

@@ -36,19 +36,19 @@ type env struct {
 // buildEnv assembles the full HTTP surface in front of a fake backend.
 // mod, when non-nil, tweaks the effective configuration before wiring;
 // k1lim is the per-key limit block of the model-a key.
-func buildEnv(t *testing.T, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits) *env {
+func buildEnv(t testing.TB, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits) *env {
 	return buildEnvWithLog(t, behaviour, mod, k1lim, testsupport.DiscardLogger())
 }
 
 // buildEnvWithLog is buildEnv with a caller-supplied logger (used to
 // assert bounded log output, e.g. T-M4's invalid-auth flood).
-func buildEnvWithLog(t *testing.T, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits, log *slog.Logger) *env {
+func buildEnvWithLog(t testing.TB, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits, log *slog.Logger) *env {
 	return buildEnvWithUsers(t, behaviour, mod, k1lim, log, nil)
 }
 
 // buildEnvWithUsers additionally lets the caller mutate the users file
 // before the store is built (e.g. to add disabled or expired keys).
-func buildEnvWithUsers(t *testing.T, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits, log *slog.Logger, usersFn func(*auth.UsersFile)) *env {
+func buildEnvWithUsers(t testing.TB, behaviour http.HandlerFunc, mod func(*config.Config), k1lim auth.KeyLimits, log *slog.Logger, usersFn func(*auth.UsersFile)) *env {
 	t.Helper()
 	// The fake backend is served in memory, so these tests run where
 	// loopback ports cannot be bound.
@@ -1550,7 +1550,7 @@ func TestCompletionsAndEmbeddingsRoutes(t *testing.T) {
 	}
 }
 
-// T-T9: responsesID / isSafeSegment are the only response-path parsing the
+// T-T9: responsesID / proxy.ValidResponseID are the only response-path parsing the
 // route table relies on; pin their contract directly (safe id, cancel
 // suffix, and the unsafe forms: dot segments, separators, oversized ids).
 func TestResponsesIDAndSafeSegment(t *testing.T) {
@@ -1580,15 +1580,15 @@ func TestResponsesIDAndSafeSegment(t *testing.T) {
 		}
 	}
 
-	// isSafeSegment: only [A-Za-z0-9_-], non-empty, at most 256 bytes.
+	// proxy.ValidResponseID: only [A-Za-z0-9_-], non-empty, at most 256 bytes.
 	for _, good := range []string{"resp_x", "AbC123", "a-b_c0", "r" + strings.Repeat("e", 255)} {
-		if !isSafeSegment(good) {
-			t.Fatalf("isSafeSegment rejected %q", good)
+		if !proxy.ValidResponseID(good) {
+			t.Fatalf("proxy.ValidResponseID rejected %q", good)
 		}
 	}
 	for _, bad := range []string{"", ".", "..", "a.b", "a/b", "a b", "a~b", "a*b", strings.Repeat("a", 257)} {
-		if isSafeSegment(bad) {
-			t.Fatalf("isSafeSegment accepted %q", bad)
+		if proxy.ValidResponseID(bad) {
+			t.Fatalf("proxy.ValidResponseID accepted %q", bad)
 		}
 	}
 }

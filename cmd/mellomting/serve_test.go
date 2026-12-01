@@ -154,10 +154,14 @@ func shortTempDir(t *testing.T) string {
 // landlockMode is the security.landlock.mode of the written config.
 func serveFixture(t *testing.T, landlockMode string) (bin, cfgPath, sock string, key string) {
 	t.Helper()
+	return serveBackendFixture(t, landlockMode, fakeChatBackend(t).URL, "")
+}
+
+func serveBackendFixture(t *testing.T, landlockMode, backendURL, extraConfig string) (bin, cfgPath, sock, key string) {
+	t.Helper()
 	bin = buildCLI(t)
 	dir := shortTempDir(t)
 
-	backend := fakeChatBackend(t)
 	sock = filepath.Join(dir, "mellomting.sock")
 	cfgPath = filepath.Join(dir, "config.yaml")
 	usersPath := filepath.Join(dir, "users.yaml")
@@ -212,8 +216,8 @@ models:
     upstream_model: Qwen/Qwen3-Coder
     servers:
       - local-a
-`, sock, usersPath, pepperPath, landlockMode, backend.URL)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+`, sock, usersPath, pepperPath, landlockMode, backendURL)
+	if err := os.WriteFile(cfgPath, []byte(cfg+extraConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return bin, cfgPath, sock, key
@@ -1447,76 +1451,26 @@ models:
 // swallowed) and still flush accounting, even when an active stream would
 // otherwise hold the drain open until the grace deadline.
 func TestServeSecondSignalForcesShutdown(t *testing.T) {
-	bin := buildCLI(t)
-	dir := shortTempDir(t)
+	testInterruptedStream(t, true)
+}
+
+func TestServeGraceDeadlineFlushesAccounting(t *testing.T) {
+	testInterruptedStream(t, false)
+}
+
+func testInterruptedStream(t *testing.T, secondSignal bool) {
+	t.Helper()
 	release := make(chan struct{})
-	backend := slowChatBackend(t, release)
+	upstream := slowChatBackend(t, release)
 	t.Cleanup(func() { close(release) })
-	sock := filepath.Join(dir, "mellomting.sock")
-	cfgPath := filepath.Join(dir, "config.yaml")
-	usersPath := filepath.Join(dir, "users.yaml")
-	pepperPath := filepath.Join(dir, "auth.pepper")
-	accPath := filepath.Join(dir, "usage.jsonl")
-
-	pepper := []byte("force-pepper-long-enough-16b")
-	if err := os.WriteFile(pepperPath, pepper, 0o600); err != nil {
-		t.Fatal(err)
+	accPath := filepath.Join(t.TempDir(), "usage.jsonl")
+	grace := 250 * time.Millisecond
+	if secondSignal {
+		grace = 30 * time.Second
 	}
-	key, id, err := auth.Generate("e2e")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = auth.Update(usersPath, func(uf *auth.UsersFile) error {
-		uf.Keys = append(uf.Keys, auth.Key{
-			ID: id, Name: "e2e",
-			SecretHash: auth.FormatHashValue(auth.Hash(pepper, key)),
-			Enabled:    true, Models: []string{"qwen-coder"},
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := fmt.Sprintf(`version: 1
-
-server:
-  listen:
-    network: unix
-    address: %s
-    mode: "0660"
-
-auth:
-  users_file: %s
-  pepper_file: %s
-
-security:
-  landlock:
-    mode: disabled
-  seatbelt:
-    mode: disabled
-
-accounting:
-  enabled: true
-  path: %s
-
-servers:
-  local-a:
-    url: %s
-
-models:
-  qwen-coder:
-    type: generation
-    strategy: single
-    upstream_model: Qwen/Qwen3-Coder
-    servers:
-      - local-a
-`, sock, usersPath, pepperPath, accPath, backend.URL)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := startServe(t, bin, cfgPath)
+	extra := fmt.Sprintf("\naccounting:\n  enabled: true\n  path: %s\nshutdown:\n  grace_period: %s\n", accPath, grace)
+	bin, cfgPath, sock, key := serveBackendFixture(t, "disabled", upstream.URL, extra)
+	cmd, log := startServeWithLog(t, bin, cfgPath)
 	client := waitReady(t, sock)
 
 	// One completed request so there is an accounting record to flush.
@@ -1535,46 +1489,50 @@ models:
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
-	doneReq := make(chan error, 1)
-	go func() { _, err := client.Do(req); doneReq <- err }()
-	// Give the request time to reach the backend and start streaming.
-	time.Sleep(300 * time.Millisecond)
-
-	// First SIGTERM: the graceful drain starts but is held open by the
-	// active stream.
+	stream, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("stream status %d", stream.StatusCode)
+	}
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
-	// Second SIGTERM: must force a prompt exit with an accounting flush,
-	// not be swallowed.
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
+	if secondSignal {
+		// Standard signals can coalesce. Wait until the first started the drain.
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(log.String(), `"shutting down"`) {
+			if time.Now().After(deadline) {
+				t.Fatal("serve did not start draining")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	done := make(chan error, 1)
-	start := time.Now()
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
-		if err != nil && !isExit(err, 0) {
+		if err != nil {
 			t.Fatalf("serve wait: %v", err)
 		}
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Fatalf("second SIGTERM did not force prompt exit; took %s", elapsed)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("serve did not exit after the second SIGTERM")
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not finish draining")
 	}
-
-	// Accounting was flushed on the forced path: the completed request's
-	// record is in the log.
 	data, err := os.ReadFile(accPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"model":"qwen-coder"`) {
-		t.Fatalf("accounting not flushed on forced shutdown: %q", data)
+	for _, h := range []http.Header{resp.Header, stream.Header} {
+		id := h.Get("X-Request-ID")
+		if id == "" || strings.Count(string(data), `"request_id":"`+id+`"`) != 1 {
+			t.Fatalf("want one accounting record for %q, got %s", id, data)
+		}
 	}
 }
 
