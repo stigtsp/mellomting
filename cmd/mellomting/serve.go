@@ -345,12 +345,11 @@ func serveCmd(args []string) int {
 		select {
 		case <-usersPoll.C:
 			d.refreshUsers(false)
-		case err := <-errCh:
-			if err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error("server stopped", "error_class", "server")
-				return 1
-			}
-			return 0
+		case <-errCh:
+			// Serve returns before the drain only on failure; the drain
+			// still runs, so buffered accounting is flushed.
+			log.Error("server stopped", "error_class", "server")
+			exitCode, stopping = 1, true
 		case err := <-httpErr:
 			log.Error("port 80 server stopped", "error_class", "server", "error", err)
 			exitCode, stopping = 1, true
@@ -385,6 +384,7 @@ func serveCmd(args []string) int {
 		_ = srv.Shutdown(gctx)
 		close(shutdownDone)
 	}()
+	forced := false
 	select {
 	case <-shutdownDone:
 	case sig := <-sigCh:
@@ -392,16 +392,14 @@ func serveCmd(args []string) int {
 		// 4. cancel whatever remains.
 		srv.Close()
 		<-shutdownDone
+		forced = true
 	}
 	// The manager stops at its next check of the context, but an attempt
 	// in progress saves its order and attempt record first; give it what
-	// is left of the grace period rather than cut a write short.
-	select {
-	case <-certsDone:
-	case <-gctx.Done():
-		log.Warn("acme manager still running at the end of the grace period")
-	case sig := <-sigCh:
-		log.Warn("second signal during drain; forcing shutdown", "signal", sig.String())
+	// is left of the grace period rather than cut a write short. A forced
+	// shutdown does not wait.
+	if !forced {
+		waitCerts(certsDone, gctx, sigCh, log)
 	}
 	// 7. close listener. Shutdown already closed it on the clean path,
 	// so "use of closed network connection" is expected, not a WARN
@@ -418,6 +416,25 @@ func serveCmd(args []string) int {
 	}
 	log.Info("shutdown complete")
 	return exitCode
+}
+
+// waitCerts waits for the ACME manager to return, until the grace period
+// ends or a second signal arrives. A manager already done is seen first:
+// otherwise a grace period that ran out during srv.Shutdown would race it
+// and warn about a manager that has stopped.
+func waitCerts(done <-chan struct{}, grace context.Context, sigCh <-chan os.Signal, log *slog.Logger) {
+	select {
+	case <-done:
+		return
+	default:
+	}
+	select {
+	case <-done:
+	case <-grace.Done():
+		log.Warn("acme manager still running at the end of the grace period")
+	case sig := <-sigCh:
+		log.Warn("second signal during drain; forcing shutdown", "signal", sig.String())
+	}
 }
 
 // openAdminSocket binds the admin socket, or none when it is disabled.

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -362,5 +363,22 @@ func TestAmbientBindService(t *testing.T) {
 	}
 	if ambientBindService("") {
 		t.Error("empty status counted as held")
+	}
+}
+
+// A manager that has returned is not reported as still running when the
+// grace period has also run out.
+func TestWaitCertsPrefersDone(t *testing.T) {
+	done := make(chan struct{})
+	close(done)
+	grace, cancel := context.WithCancel(context.Background())
+	cancel()
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	for range 100 {
+		waitCerts(done, grace, nil, log)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("warned about a stopped manager: %s", buf.String())
 	}
 }
