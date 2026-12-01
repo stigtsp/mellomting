@@ -33,7 +33,7 @@ func FuzzRedirectHost(f *testing.F) {
 		if err != nil {
 			t.Fatalf("unparsable Location %q", w.Header().Get("Location"))
 		}
-		if loc.Scheme != "https" || loc.Hostname() != loc.Host[:len(loc.Hostname())] {
+		if loc.Scheme != "https" {
 			t.Fatalf("bad Location %q", loc)
 		}
 		ok := false

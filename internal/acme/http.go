@@ -2,6 +2,7 @@ package acme
 
 import (
 	"net/http"
+	pathpkg "path"
 	"strconv"
 	"strings"
 
@@ -37,6 +38,7 @@ func NormalizeHost(h string) string {
 // robots.txt, and a redirect to HTTPS for everything else. domains are
 // validated lower-case names; the first is the redirect target for a Host
 // that names none of them, so the Location never contains attacker text.
+// domains must be non-empty.
 func HTTPHandler(domains []string, ingressPort int, ch Challenges) http.Handler {
 	known := make(map[string]bool, len(domains))
 	for _, d := range domains {
@@ -62,14 +64,18 @@ func HTTPHandler(domains []string, ingressPort int, ch Challenges) http.Handler 
 			text(http.StatusBadRequest, "bad request\n")
 			return
 		}
-		// A client never sends '#' in a target; copied into Location it
-		// would start a fragment and change what the redirect means.
+		// A conforming client never sends '#' (RFC 9112 origin-form has no
+		// fragment); a hostile one would otherwise get it into Location,
+		// where it starts a fragment and changes what the redirect means.
 		if strings.Contains(r.RequestURI, "#") {
 			text(http.StatusBadRequest, "bad request\n")
 			return
 		}
 		host := NormalizeHost(r.Host)
 		path := r.URL.Path
+		// Clean for the /v1/ test only: /./v1/ and //v1/ reach the API once
+		// the client is on HTTPS, so they get the same refusal.
+		cleaned := pathpkg.Clean(path) + "/"
 
 		switch {
 		case strings.HasPrefix(path, challengePrefix):
@@ -88,7 +94,7 @@ func HTTPHandler(domains []string, ingressPort int, ch Challenges) http.Handler 
 			text(http.StatusNotFound, "not found\n")
 		case path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			text(http.StatusOK, httpapi.RobotsTxt)
-		case strings.HasPrefix(path, "/v1/"):
+		case strings.HasPrefix(cleaned, "/v1/"):
 			// Refuse rather than redirect: a client sending its key over
 			// plain HTTP must not be silently carried into working.
 			text(http.StatusForbidden, msgUseHTTPS)

@@ -132,10 +132,19 @@ func TestV1Refused(t *testing.T) {
 		{"GET", "/v1/models"},
 		{"DELETE", "/v1/x"},
 		{"GET", "/%76%31/models"},
+		{"GET", "/./v1/models"},
+		{"GET", "//v1/models"},
+		{"HEAD", "/v1/models"},
 	} {
 		w := do(t, 443, c.method, c.path, "llm.example.net")
 		if w.Code != 403 || w.Header().Get("Location") != "" {
 			t.Fatalf("%s %s: %d", c.method, c.path, w.Code)
+		}
+		if c.method == "HEAD" {
+			if w.Body.Len() != 0 {
+				t.Fatal("HEAD has a body")
+			}
+			continue
 		}
 		if !strings.Contains(w.Body.String(), "HTTPS") {
 			t.Fatalf("body %q", w.Body.String())
