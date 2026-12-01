@@ -532,14 +532,18 @@ func TestConfigCheckWarnsStorageOutsideStateDir(t *testing.T) {
 	}
 }
 
-func testHome(k string) string { return map[string]string{"HOME": "/home/op"}[k] }
+// testHomeDir does not exist, so the file-system checks of config check have
+// nothing to look at, wherever the tests run.
+var testHomeDir = filepath.Join(os.TempDir(), "mellomting-test-home-absent")
+
+func testHome(k string) string { return map[string]string{"HOME": testHomeDir}[k] }
 
 // config check refuses the overlap serve would refuse once it fills in the
 // default storage_dir.
 func TestACMEFindingsDefaultStorageOverlap(t *testing.T) {
 	c := &config.Config{}
 	c.Server.TLS.ACME = &config.ACME{}
-	c.Auth.UsersFile = "/home/op/.local/state/mellomting/acme/users.yaml"
+	c.Auth.UsersFile = filepath.Join(testHomeDir, ".local/state/mellomting/acme/users.yaml")
 	if _, errs := acmeFindings(c, "", false, false, testHome); len(errs) != 1 || !strings.Contains(errs[0], "auth.users_file") {
 		t.Fatalf("errs = %v, want the users file overlap", errs)
 	}

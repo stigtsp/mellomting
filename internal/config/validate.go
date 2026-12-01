@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -516,98 +517,90 @@ func ACMEStorageConflicts(c *Config) []string {
 
 // ACMEStorageOverlaps is ACMEStorageConflicts against the file system, for
 // the paths in the configuration plus extra (the configuration file and the
-// executable, which only the caller knows). The sandbox grants the resolved
-// storage_dir, so it is compared by identity with each protected file's
-// resolved directory and every ancestor of it: a symlink, a bind mount or a
-// different spelling on a case-insensitive file system does not hide an
-// overlap. A protected file reached through symlinks is checked at every
-// hop, since replacing any link in the chain replaces what is read. A
-// relative protected
-// path (accounting.path may be one) is taken against the working directory,
-// as serve opens it, and refused when that cannot be found. A storage_dir
-// that does not exist yet has nothing to compare.
+// executable, which only the caller knows). It holds two rules:
+//
+//  1. each protected file, symlinks resolved, lies neither in the resolved
+//     storage_dir nor below it, compared by identity (os.SameFile) so a bind
+//     mount or another spelling on a case-insensitive file system is caught;
+//  2. nothing under storage_dir is a symlink.
+//
+// Together they are complete: a lookup that passes through an entry under
+// storage_dir either follows a symlink there (rule 2) or ends there (rule
+// 1). Once confined the daemon cannot add a symlink there (Landlock has no
+// MakeSym; Seatbelt creates regular files only) nor remove a directory, so
+// neither rule can be undone. A relative path is taken against the working
+// directory, as serve opens it. A resolution error other than "does not
+// exist" refuses. A storage_dir that does not exist yet has nothing to
+// compare.
 func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 	a := c.Server.TLS.ACME
 	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
 		return nil
 	}
-	sd, err := os.Stat(a.StorageDir)
-	if err != nil {
+	root, err := filepath.EvalSymlinks(a.StorageDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	var sd os.FileInfo
+	if err == nil {
+		sd, err = os.Stat(root)
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("server.tls.acme.storage_dir: %v", err)}
 	}
 	var errs []string
 	for _, o := range append(acmeProtected(c), extra...) {
 		if o.Path == "" {
 			continue
 		}
-		p, err := filepath.Abs(o.Path)
+		dir, err := resolvedParent(o.Path)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
 			continue
 		}
-		dirs, err := linkChainDirs(p)
+		for d := dir; d != ""; d = parentDir(d) {
+			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
+				errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
+				break
+			}
+		}
+	}
+	err = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
-			continue
+			return err
 		}
-		if d := overlapping(dirs, sd); d != "" {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
+		if e.Type()&fs.ModeSymlink != 0 {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is a symlink; nothing under storage_dir may be one", p))
 		}
+		return nil
+	})
+	if err != nil {
+		errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %v", err))
 	}
 	return errs
 }
 
-// maxLinkHops matches the kernel's limit on symlinks in one lookup.
-const maxLinkHops = 40
-
-// linkChainDirs returns the resolved directory of p and of each symlink it
-// leads through, one hop at a time, final target included.
-func linkChainDirs(p string) ([]string, error) {
-	var dirs []string
-	for range maxLinkHops {
-		dir := resolvedDir(filepath.Dir(p))
-		dirs = append(dirs, dir)
-		fi, err := os.Lstat(p)
-		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			return dirs, nil
-		}
-		t, err := os.Readlink(p)
-		if err != nil {
-			return nil, err
-		}
-		if !filepath.IsAbs(t) {
-			t = filepath.Join(dir, t)
-		}
-		p = filepath.Clean(t)
+// resolvedParent is the directory p resolves into: that of p with every
+// symlink followed, or, while p does not exist yet (an accounting log before
+// its first write), its directory resolved. "" when neither exists, since
+// the confined daemon cannot create a directory.
+func resolvedParent(p string) (string, error) {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
 	}
-	return nil, fmt.Errorf("more than %d symlinks", maxLinkHops)
-}
-
-// overlapping returns the first of dirs, or of their ancestors, that is the
-// directory sd, or "".
-func overlapping(dirs []string, sd os.FileInfo) string {
-	for _, start := range dirs {
-		for d := start; d != ""; d = parentDir(d) {
-			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
-				return d
-			}
-		}
+	r, err := filepath.EvalSymlinks(p)
+	if err == nil {
+		return filepath.Dir(r), nil
 	}
-	return ""
-}
-
-// resolvedDir resolves the symlinks in dir, or in its nearest existing
-// ancestor when dir does not exist yet, so that the lexical ancestors of the
-// result are its real ancestors. "" when nothing resolves.
-func resolvedDir(dir string) string {
-	for {
-		if r, err := filepath.EvalSymlinks(dir); err == nil {
-			return r
-		}
-		if dir = parentDir(dir); dir == "" {
-			return ""
-		}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
+	r, err = filepath.EvalSymlinks(filepath.Dir(p))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return r, err
 }
 
 // parentDir is dir's parent, or "" at the root.

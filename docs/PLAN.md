@@ -2868,9 +2868,11 @@ server:
   file, pepper, EAB MAC key, CA roots, accounting log, configuration file
   or executable: the sandbox grants it write and remove. Validation
   compares paths; serve, once the directory exists and before the sandbox,
-  and `config check` where it exists, compare resolved directories with
-  `os.SameFile`, which a symlink or a case-insensitive file system cannot
-  get past.
+  and `config check` where it exists, compare each protected file's
+  resolved directory and its ancestors with the resolved `storage_dir` by
+  `os.SameFile`, and refuse any symlink under `storage_dir`; the confined
+  daemon can create neither a symlink nor a directory there, so no lookup
+  can later be redirected through it.
 
 ## 68.2 Ports and capabilities
 

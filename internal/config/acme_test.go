@@ -207,117 +207,117 @@ func TestACMEStorageOverlap(t *testing.T) {
 // check, and the sandbox would still grant it.
 func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
-	keys := filepath.Join(tmp, "keys")
-	if err := os.Mkdir(keys, 0o700); err != nil {
-		t.Fatal(err)
+	mkdir := func(p string) string {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
 	}
-	link := func(name, target string) string {
-		p := filepath.Join(tmp, name)
+	symlink := func(target, p string) string {
 		if err := os.Symlink(target, p); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	cfgFor := func(storage string) *Config {
-		c := &Config{}
+	check := func(c *Config, want string, extra ...NamedPath) {
+		t.Helper()
+		if errs := ACMEStorageConflicts(c); len(errs) != 0 {
+			t.Fatalf("lexical check already refuses it: %v", errs)
+		}
+		errs := strings.Join(ACMEStorageOverlaps(c, extra...), "; ")
+		if want == "" && errs != "" || !strings.Contains(errs, want) {
+			t.Errorf("storage_dir %s: errs %q, want %q", c.Server.TLS.ACME.StorageDir, errs, want)
+		}
+	}
+	// Each case has its own tree, so rule 2 sees only its own links.
+	setup := func() (tmp, keys string, c *Config) {
+		tmp = t.TempDir()
+		keys = mkdir(filepath.Join(tmp, "keys"))
+		c = &Config{}
 		c.Auth.UsersFile = filepath.Join(keys, "users.yaml")
-		c.Auth.PepperFile = filepath.Join(tmp, "secret", "auth.pepper") // does not exist
-		c.Server.TLS.ACME = &ACME{StorageDir: storage}
-		return c
+		c.Server.TLS.ACME = &ACME{}
+		return tmp, keys, c
 	}
-	under := filepath.Join(keys, "acme")
-	if err := os.Mkdir(under, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	tests := []struct {
-		name, storage, wantErr string
-	}{
-		{"symlink to users dir", link("to-keys", keys), "auth.users_file"},
-		{"symlink to an ancestor", link("to-tmp", tmp), "auth.pepper_file"},
-		{"below users dir", under, ""},
-		{"missing", filepath.Join(tmp, "nope"), ""},
-	}
+
+	// Rule 1: storage_dir is a symlink to the users file's directory, or to
+	// an ancestor of it.
+	_, keys, c := setup()
+	c.Server.TLS.ACME.StorageDir = symlink(keys, filepath.Join(t.TempDir(), "to-keys"))
+	check(c, "auth.users_file")
+	tmp, _, c := setup()
+	c.Server.TLS.ACME.StorageDir = symlink(tmp, filepath.Join(t.TempDir(), "to-tmp"))
+	check(c, "auth.users_file")
+
+	// Below the users file's directory is allowed, and so is a storage_dir
+	// that does not exist yet.
+	_, keys, c = setup()
+	c.Server.TLS.ACME.StorageDir = mkdir(filepath.Join(keys, "acme"))
+	check(c, "")
+	tmp, _, c = setup()
+	c.Server.TLS.ACME.StorageDir = filepath.Join(tmp, "nope")
+	check(c, "")
+
+	// Rule 1: another spelling, where the file system ignores case.
+	_, keys, c = setup()
 	if fi, err := os.Stat(strings.ToUpper(keys)); err == nil {
 		if ki, _ := os.Stat(keys); os.SameFile(fi, ki) {
-			tests = append(tests, struct{ name, storage, wantErr string }{"other case", strings.ToUpper(keys), "auth.users_file"})
-		}
-	}
-	for _, tt := range tests {
-		c := cfgFor(tt.storage)
-		if errs := ACMEStorageConflicts(c); len(errs) != 0 {
-			t.Fatalf("%s: lexical check already refuses it: %v", tt.name, errs)
-		}
-		errs := ACMEStorageOverlaps(c)
-		if tt.wantErr == "" {
-			if len(errs) != 0 {
-				t.Errorf("%s: %v", tt.name, errs)
-			}
-			continue
-		}
-		if len(errs) == 0 || !strings.Contains(strings.Join(errs, "; "), tt.wantErr) {
-			t.Errorf("%s: errs %v do not name %s", tt.name, errs, tt.wantErr)
+			c.Server.TLS.ACME.StorageDir = strings.ToUpper(keys)
+			check(c, "auth.users_file")
 		}
 	}
 
-	// A protected file that is a symlink into storage_dir: replacing the
-	// target replaces what is read.
-	store := filepath.Join(tmp, "store")
-	if err := os.Mkdir(store, 0o700); err != nil {
+	// Rule 1: a protected file that is a symlink into storage_dir.
+	tmp, _, c = setup()
+	store := mkdir(filepath.Join(tmp, "store"))
+	if err := os.WriteFile(filepath.Join(store, "users.yaml"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(store, "users.yaml")
-	if err := os.WriteFile(target, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c := cfgFor(store)
-	c.Auth.UsersFile = link("users-link.yaml", target)
-	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "auth.users_file") {
-		t.Errorf("symlinked users file into storage_dir: errs = %v", errs)
-	}
+	c.Server.TLS.ACME.StorageDir = store
+	c.Auth.UsersFile = symlink(filepath.Join(store, "users.yaml"), filepath.Join(tmp, "users-link.yaml"))
+	check(c, "auth.users_file")
 
-	// A chain whose middle link lives in storage_dir: replacing that link
-	// replaces what is read, though both ends are outside.
-	elsewhere := filepath.Join(tmp, "elsewhere")
-	if err := os.Mkdir(elsewhere, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	realFile := filepath.Join(elsewhere, "users.yaml")
+	// Rule 2: a chain whose middle link lives in storage_dir; replacing
+	// that link would replace what is read, though both ends are outside.
+	tmp, keys, c = setup()
+	store = mkdir(filepath.Join(tmp, "store"))
+	realFile := filepath.Join(keys, "real.yaml")
 	if err := os.WriteFile(realFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(realFile, filepath.Join(store, "hop")); err != nil {
-		t.Fatal(err)
-	}
-	c = cfgFor(store)
-	c.Auth.UsersFile = link("users-hop.yaml", filepath.Join(store, "hop"))
-	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "auth.users_file") {
-		t.Errorf("two-hop chain through storage_dir: errs = %v", errs)
-	}
+	c.Server.TLS.ACME.StorageDir = store
+	c.Auth.UsersFile = symlink(symlink(realFile, filepath.Join(store, "hop")), filepath.Join(tmp, "users-hop.yaml"))
+	check(c, "is a symlink")
 
-	// A symlink loop cannot be checked, so it is refused.
-	loop := link("loop", filepath.Join(tmp, "loop"))
-	c = cfgFor(store)
-	c.Auth.UsersFile = loop
-	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "symlinks") {
-		t.Errorf("symlink loop: errs = %v", errs)
-	}
+	// Rule 2 on its own: any symlink below storage_dir, however deep.
+	tmp, _, c = setup()
+	store = mkdir(filepath.Join(tmp, "store", "issuer", "a.example"))
+	symlink("/", filepath.Join(store, "certificate.pem"))
+	c.Server.TLS.ACME.StorageDir = filepath.Join(tmp, "store")
+	check(c, "is a symlink")
+
+	// A resolution error other than "does not exist" refuses.
+	tmp, _, c = setup()
+	c.Server.TLS.ACME.StorageDir = mkdir(filepath.Join(tmp, "store"))
+	c.Auth.UsersFile = symlink(filepath.Join(tmp, "loop"), filepath.Join(tmp, "loop"))
+	check(c, "cannot be checked")
 
 	// A relative path is what the process opens from its working directory.
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c = cfgFor(wd)
+	_, _, c = setup()
+	c.Server.TLS.ACME.StorageDir = wd
 	c.Accounting.Enabled, c.Accounting.Path = true, "usage.jsonl"
 	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "accounting.path") {
 		t.Errorf("relative accounting path in storage_dir: errs = %v", errs)
 	}
 
-	extra := NamedPath{Name: "the mellomting executable", Path: filepath.Join(tmp, "bin", "mellomting")}
-	if errs := ACMEStorageOverlaps(cfgFor(link("to-tmp2", tmp)), extra); !strings.Contains(strings.Join(errs, "; "), extra.Name) {
-		t.Errorf("extra path not checked: %v", errs)
-	}
+	// extra is checked like the configuration's paths.
+	tmp, _, c = setup()
+	bin := mkdir(filepath.Join(tmp, "bin"))
+	c.Server.TLS.ACME.StorageDir = symlink(tmp, filepath.Join(t.TempDir(), "to-tmp"))
+	check(c, "the mellomting executable", NamedPath{Name: "the mellomting executable", Path: filepath.Join(bin, "mellomting")})
 }
 
 func TestACMEUnknownKeyRefused(t *testing.T) {
