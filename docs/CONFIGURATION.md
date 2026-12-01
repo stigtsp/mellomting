@@ -226,7 +226,9 @@ on a host with a C compiler is not unless `CGO_ENABLED=0` is set, and
 before enabling it.
 
 Any ingress answers `GET /robots.txt` with a fixed body that disallows all
-crawling. `/` is a 404 unless `server.root` sets exactly one of:
+crawling. Without `server.root`, `/` is like any path outside the
+allow-list: 401 without a valid key, 404 with one. `server.root` sets
+exactly one of:
 
 ```yaml
 server:

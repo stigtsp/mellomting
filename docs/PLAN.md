@@ -603,7 +603,8 @@ about backends or keys (§69):
 - `/`, only when `server.root` is set: a 302 to the configured URL, or the
   configured text as `text/plain`. Both send `X-Content-Type-Options:
   nosniff` and `Cache-Control: no-store`. Nothing from the request reaches
-  the answer, so it cannot become an open redirect. Unset, `/` is 404.
+  the answer, so it cannot become an open redirect. Unset, `/` meets
+  authentication like any other path: 401 without a valid key, 404 with one.
 
 They are independent of TLS and ACME. With `tls.acme`, the port-80 listener
 (§68) is a separate `http.Server` with its own handler, so no ingress route

@@ -198,8 +198,9 @@ type Server struct {
 	// which depend on the API key alone.
 	TrustedProxies []string `yaml:"trusted_proxies,omitempty"`
 
-	// Root answers GET / on any ingress. Unset, / is a 404 like every
-	// other path outside the allow-list.
+	// Root answers GET / on any ingress. Unset, / is like every other
+	// path outside the allow-list: authentication runs first, so 401
+	// without a valid key and 404 with one.
 	Root *Root `yaml:"root,omitempty"`
 }
 
