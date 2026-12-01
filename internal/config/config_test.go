@@ -2126,3 +2126,10 @@ func TestAdminSocketDefault(t *testing.T) {
 		t.Errorf("attach: AdminSocketPath = %q, want empty", got)
 	}
 }
+
+func TestTrustedProxyPrefixes(t *testing.T) {
+	got := TrustedProxyPrefixes([]string{TrustedProxyUnix, "10.0.0.0/8", "2001:db8::/32"})
+	if len(got) != 2 || got[0].String() != "10.0.0.0/8" || got[1].String() != "2001:db8::/32" {
+		t.Fatalf("TrustedProxyPrefixes = %v", got)
+	}
+}

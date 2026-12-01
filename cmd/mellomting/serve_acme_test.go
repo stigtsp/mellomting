@@ -423,6 +423,11 @@ func TestConnSource(t *testing.T) {
 			t.Errorf("sourceOf(%v) = %q, want %q", tc.addr, got, tc.want)
 		}
 	}
+	// An address that does not parse is counted, even with everything exempt.
+	l.exempt = config.TrustedProxyPrefixes([]string{"0.0.0.0/0", "::/0"})
+	if got := l.sourceOf(&net.UnixAddr{Name: "@x"}); got == "" {
+		t.Error("unparsed peer escaped the per-source cap")
+	}
 }
 
 // fakeConnFrom is the server end of a pipe that claims a TCP peer; the
@@ -478,7 +483,7 @@ func TestConnLimitDisplacesIdle(t *testing.T) {
 
 // A trusted proxy carries every client, so it is not capped per source.
 func TestConnLimitExemptsTrustedProxy(t *testing.T) {
-	l := limitConnections(&http.Server{}, 10, 1, trustedProxyPrefixes([]string{"10.0.0.0/8", config.TrustedProxyUnix}))
+	l := limitConnections(&http.Server{}, 10, 1, config.TrustedProxyPrefixes([]string{"10.0.0.0/8", config.TrustedProxyUnix}))
 	for range 3 {
 		s, c := fakeConnFrom(t, "10.1.2.3")
 		l.state(s, http.StateNew)

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"mellomting/internal/config"
@@ -31,16 +32,8 @@ type trustedPeers struct {
 // which guarantees "unix" appears only with a unix listener and CIDRs
 // only with a TCP one.
 func newTrustedPeers(network string, entries []string) trustedPeers {
-	var t trustedPeers
-	for _, entry := range entries {
-		if entry == config.TrustedProxyUnix {
-			t.unix = network == "unix"
-			continue
-		}
-		if p, err := netip.ParsePrefix(entry); err == nil {
-			t.nets = append(t.nets, p.Masked())
-		}
-	}
+	t := trustedPeers{nets: config.TrustedProxyPrefixes(entries)}
+	t.unix = network == "unix" && slices.Contains(entries, config.TrustedProxyUnix)
 	return t
 }
 

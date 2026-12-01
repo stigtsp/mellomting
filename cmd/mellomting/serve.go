@@ -825,7 +825,7 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 		ReadTimeout:       cfg.Server.ReadHeaderTimeout.Duration() + cfg.Server.ReadBodyTimeout.Duration(),
 		IdleTimeout:       cfg.Server.IdleTimeout.Duration(),
 	}
-	limitConnections(srv, cfg.Server.MaxConnections, ingressPerSource(cfg), trustedProxyPrefixes(cfg.Server.TrustedProxies))
+	limitConnections(srv, cfg.Server.MaxConnections, ingressPerSource(cfg), config.TrustedProxyPrefixes(cfg.Server.TrustedProxies))
 	return srv
 }
 
@@ -943,14 +943,15 @@ func (l *connLimit) releaseLocked(c net.Conn) {
 }
 
 // sourceOf is the key a connection counts under per source, "" when it is
-// not counted: no per-source cap, or a peer in exempt.
+// not counted: no per-source cap, or a peer in exempt. A TCP peer always
+// parses; anything else shares one counted key rather than escaping the cap.
 func (l *connLimit) sourceOf(a net.Addr) string {
 	if l.perSource <= 0 {
 		return ""
 	}
 	ap, err := netip.ParseAddrPort(a.String())
 	if err != nil {
-		return connSource(a)
+		return "unparsed"
 	}
 	ip := ap.Addr().Unmap()
 	for _, p := range l.exempt {
@@ -959,26 +960,6 @@ func (l *connLimit) sourceOf(a net.Addr) string {
 		}
 	}
 	return limiter.SourceKey(ip.String())
-}
-
-// connSource is the per-source key of an address net/netip cannot parse.
-func connSource(a net.Addr) string {
-	if host, _, err := net.SplitHostPort(a.String()); err == nil {
-		return limiter.SourceKey(host)
-	}
-	return a.String()
-}
-
-// trustedProxyPrefixes is server.trusted_proxies as prefixes; the "unix"
-// entry names no address.
-func trustedProxyPrefixes(entries []string) []netip.Prefix {
-	var out []netip.Prefix
-	for _, e := range entries {
-		if p, err := netip.ParsePrefix(e); err == nil {
-			out = append(out, p.Masked())
-		}
-	}
-	return out
 }
 
 // sandboxPolicy builds the post-startup policy from validated

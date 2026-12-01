@@ -296,6 +296,18 @@ func validateTrustedProxies(s *Server) []string {
 	return errs
 }
 
+// TrustedProxyPrefixes is the CIDR entries of a validated
+// server.trusted_proxies; the "unix" entry names no address.
+func TrustedProxyPrefixes(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range entries {
+		if p, err := netip.ParsePrefix(e); err == nil {
+			out = append(out, p.Masked())
+		}
+	}
+	return out
+}
+
 func validateServer(s *Server) []string {
 	var errs []string
 
