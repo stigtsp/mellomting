@@ -152,7 +152,7 @@ func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger
 	if err != nil {
 		return nil, err
 	}
-	client, err := acme.NewHTTPClient(a.DirectoryURL, roots, 1, 5)
+	client, err := acme.NewHTTPClient(a.DirectoryURL, roots)
 	if err != nil {
 		return nil, err
 	}

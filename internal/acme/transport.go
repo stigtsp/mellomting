@@ -18,11 +18,10 @@ import (
 // maxResponseBody bounds every CA response body.
 const maxResponseBody = 1 << 20
 
-// maxRate and maxBurst keep the bucket's duration arithmetic far from
-// overflow; the real settings are 1 and 5.
+// The CA request rate the design fixes, across all domains (PLAN §68.6).
 const (
-	maxRate  = 1000
-	maxBurst = 1000
+	requestsPerSecond = 1
+	requestBurst      = 5
 )
 
 // errBodyTooLarge is returned by a response body read past maxResponseBody.
@@ -44,15 +43,10 @@ func caDialer() *net.Dialer {
 // redirects are refused. Unlike backend dials, no address class is refused:
 // the operator named the CA host, and a private CA on a private address
 // must work.
-func NewHTTPClient(directoryURL string, roots *x509.CertPool, perSecond float64, burst int) (*http.Client, error) {
-	if perSecond > maxRate || burst > maxBurst {
-		return nil, fmt.Errorf("acme: request rate and burst are capped at %d", maxRate)
-	}
+func NewHTTPClient(directoryURL string, roots *x509.CertPool) (*http.Client, error) {
 	if roots == nil {
 		return nil, errors.New("acme: no root pool for the CA connection")
 	}
-	// A plain dialer rather than the backend package's: that one is welded
-	// to security.backend_network, which must not govern the CA.
 	d := caDialer()
 	inner := &http.Transport{
 		Proxy:                  nil,
@@ -64,7 +58,7 @@ func NewHTTPClient(directoryURL string, roots *x509.CertPool, perSecond float64,
 		MaxResponseHeaderBytes: 64 << 10,
 		ForceAttemptHTTP2:      true,
 	}
-	p, err := newPinnedTransport(directoryURL, inner, perSecond, burst)
+	p, err := newPinnedTransport(directoryURL, inner)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +76,7 @@ type pinnedTransport struct {
 	bucket             *tokenBucket
 }
 
-func newPinnedTransport(directoryURL string, inner http.RoundTripper, perSecond float64, burst int) (*pinnedTransport, error) {
+func newPinnedTransport(directoryURL string, inner http.RoundTripper) (*pinnedTransport, error) {
 	u, err := url.Parse(directoryURL)
 	if err != nil {
 		return nil, fmt.Errorf("acme: directory URL: %w", err)
@@ -90,12 +84,8 @@ func newPinnedTransport(directoryURL string, inner http.RoundTripper, perSecond 
 	if u.Scheme != "https" || u.Hostname() == "" {
 		return nil, errors.New("acme: directory URL must be https with a host")
 	}
-	// Written as !(x > 0) so NaN is rejected too.
-	if !(perSecond > 0) || burst < 1 {
-		return nil, errors.New("acme: request rate and burst must be positive")
-	}
 	scheme, host, port := pinKey(u)
-	return &pinnedTransport{inner: inner, scheme: scheme, host: host, port: port, bucket: newTokenBucket(perSecond, burst)}, nil
+	return &pinnedTransport{inner: inner, scheme: scheme, host: host, port: port, bucket: newTokenBucket(requestsPerSecond, requestBurst)}, nil
 }
 
 func pinKey(u *url.URL) (scheme, host, port string) {

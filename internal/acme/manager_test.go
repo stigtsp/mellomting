@@ -708,10 +708,11 @@ func TestStatusRedacted(t *testing.T) {
 func TestThroughLimiter(t *testing.T) {
 	e := newEnv(t)
 	s := e.store("api.example.net")
-	p, err := newPinnedTransport(e.ca.directoryURL(), inProcess{e.ca}, 50, 5)
+	p, err := newPinnedTransport(e.ca.directoryURL(), inProcess{e.ca})
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.bucket = newTokenBucket(50, 5)
 	client := &http.Client{Transport: p}
 	m := e.managerFrom(e.config(s, client, "api.example.net"))
 	m.cycle(context.Background())

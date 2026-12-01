@@ -2,14 +2,10 @@ package acme
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -275,7 +271,7 @@ func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
 	if err != nil {
 		return nil, CertMeta{}, err
 	}
-	cert, err := tls.X509KeyPair(chain, key)
+	cert, err := loadPair(domain, chain, key)
 	if err != nil {
 		ob, oerr := readPrivate(filepath.Join(dir, fileOrder))
 		var o orderFile
@@ -283,30 +279,18 @@ func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
 			return nil, CertMeta{}, err
 		}
 		var err2 error
-		if cert, err2 = tls.X509KeyPair(chain, []byte(o.Key)); err2 != nil {
+		if cert, err2 = loadPair(domain, chain, []byte(o.Key)); err2 != nil {
 			return nil, CertMeta{}, err
 		}
 	}
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, CertMeta{}, err
-	}
-	if !namesExactly(leaf, domain) {
-		return nil, CertMeta{}, fmt.Errorf("certificate does not name exactly %s", domain)
-	}
-	cert.Leaf = leaf
+	leaf := cert.Leaf
 	meta := CertMeta{NotAfter: leaf.NotAfter}
 	if mb, err := securefile.ReadPublic(filepath.Join(dir, fileMeta), maxFileSize); err == nil {
 		if m, err := parseCertMeta(mb); err == nil && m.NotAfter.Equal(leaf.NotAfter) {
 			meta = m
 		}
 	}
-	return &cert, meta, nil
-}
-
-func namesExactly(leaf *x509.Certificate, domain string) bool {
-	return len(leaf.DNSNames) == 1 && strings.EqualFold(leaf.DNSNames[0], domain) &&
-		len(leaf.IPAddresses) == 0 && len(leaf.EmailAddresses) == 0 && len(leaf.URIs) == 0
+	return cert, meta, nil
 }
 
 // parseAttempts decodes attempts.json. On any error it returns the "failed
@@ -393,17 +377,13 @@ func (s *Store) ClearOrder(domain string) error {
 	return err
 }
 
-// SaveAccountKey writes the account key (ECDSA P-256, PKCS#8 PEM).
+// SaveAccountKey writes the account key.
 func (s *Store) SaveAccountKey(key crypto.Signer) error {
-	k, ok := key.(*ecdsa.PrivateKey)
-	if !ok || k.Curve != elliptic.P256() {
-		return errors.New("account key must be ECDSA P-256")
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(k)
+	b, err := encodeKey(key)
 	if err != nil {
-		return err
+		return fmt.Errorf("account key: %w", err)
 	}
-	return writeFileAtomic(s.root, fileAcctKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	return writeFileAtomic(s.root, fileAcctKey, b)
 }
 
 func (s *Store) SaveAccountURL(accountURL string) error {
@@ -425,17 +405,9 @@ func (s *Store) LoadAccount() (key crypto.Signer, accountURL string, err error) 
 	if err != nil {
 		return nil, "", err
 	}
-	block, _ := pem.Decode(kb)
-	if block == nil {
-		return nil, "", errors.New("account key is not PEM")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	k, err := parseKey(kb)
 	if err != nil {
 		return nil, "", fmt.Errorf("account key: %w", err)
-	}
-	k, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || k.Curve != elliptic.P256() {
-		return nil, "", errors.New("account key is not ECDSA P-256")
 	}
 	ub, err := securefile.ReadPublic(filepath.Join(s.root, fileAcctURL), maxFileSize)
 	if err != nil {

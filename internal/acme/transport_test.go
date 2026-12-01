@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -33,10 +32,11 @@ func (f *fakeRT) RoundTrip(r *http.Request) (*http.Response, error) {
 func newFakePinned(t *testing.T, dir string, perSecond float64, burst int) (*pinnedTransport, *fakeRT) {
 	t.Helper()
 	f := &fakeRT{}
-	p, err := newPinnedTransport(dir, f, perSecond, burst)
+	p, err := newPinnedTransport(dir, f)
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.bucket = newTokenBucket(perSecond, burst)
 	return p, f
 }
 
@@ -156,25 +156,18 @@ func TestNewHTTPClientValidation(t *testing.T) {
 		name  string
 		dir   string
 		roots *x509.CertPool
-		rate  float64
-		burst int
 	}{
-		{"nil roots", "https://ca.example/dir", nil, 1, 5},
-		{"http url", "http://ca.example/dir", pool, 1, 5},
-		{"bad url", "://", pool, 1, 5},
-		{"no host", "https:///dir", pool, 1, 5},
-		{"zero rate", "https://ca.example/dir", pool, 0, 5},
-		{"NaN rate", "https://ca.example/dir", pool, math.NaN(), 5},
-		{"huge rate", "https://ca.example/dir", pool, 1e9, 5},
-		{"huge burst", "https://ca.example/dir", pool, 1, 1 << 30},
-		{"zero burst", "https://ca.example/dir", pool, 1, 0},
+		{"nil roots", "https://ca.example/dir", nil},
+		{"http url", "http://ca.example/dir", pool},
+		{"bad url", "://", pool},
+		{"no host", "https:///dir", pool},
 	}
 	for _, c := range cases {
-		if _, err := NewHTTPClient(c.dir, c.roots, c.rate, c.burst); err == nil {
+		if _, err := NewHTTPClient(c.dir, c.roots); err == nil {
 			t.Errorf("%s: no error", c.name)
 		}
 	}
-	if _, err := NewHTTPClient("https://ca.example/dir", pool, 1, 5); err != nil {
+	if _, err := NewHTTPClient("https://ca.example/dir", pool); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -183,7 +176,7 @@ func tlsClient(t *testing.T, srv *httptest.Server) *http.Client {
 	t.Helper()
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
-	c, err := NewHTTPClient(srv.URL+"/dir", pool, 100, 100)
+	c, err := NewHTTPClient(srv.URL+"/dir", pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +191,7 @@ func TestTransportRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	c, err := NewHTTPClient(srv.URL+"/dir", x509.NewCertPool(), 100, 100)
+	c, err := NewHTTPClient(srv.URL+"/dir", x509.NewCertPool())
 	if err != nil {
 		t.Fatal(err)
 	}

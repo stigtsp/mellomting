@@ -2,6 +2,7 @@ package acme
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -70,27 +71,44 @@ func (m *Manager) entry(domain string) certEntry {
 // or served: the pair loads, the key matches, the leaf names exactly the
 // domain and has not expired. A start time in the future is allowed.
 func checkIssued(domain string, chainPEM, keyPEM []byte, now time.Time) (*tls.Certificate, error) {
-	c, err := tls.X509KeyPair(chainPEM, keyPEM)
+	c, err := loadPair(domain, chainPEM, keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("issued certificate: %w", err)
+	}
+	if leaf := c.Leaf; !leaf.NotAfter.After(leaf.NotBefore) || !leaf.NotAfter.After(now) {
+		return nil, errors.New("issued certificate is already expired")
+	}
+	return c, nil
+}
+
+// loadPair loads a chain and its key, refusing a leaf that does not name
+// exactly domain.
+func loadPair(domain string, chainPEM, keyPEM []byte) (*tls.Certificate, error) {
+	c, err := tls.X509KeyPair(chainPEM, keyPEM)
+	if err != nil {
+		return nil, err
 	}
 	leaf, err := x509.ParseCertificate(c.Certificate[0])
 	if err != nil {
-		return nil, fmt.Errorf("issued certificate: %w", err)
+		return nil, err
 	}
 	if !namesExactly(leaf, domain) {
-		return nil, fmt.Errorf("issued certificate does not name exactly %s", domain)
-	}
-	if !leaf.NotAfter.After(leaf.NotBefore) || !leaf.NotAfter.After(now) {
-		return nil, errors.New("issued certificate is already expired")
+		return nil, fmt.Errorf("certificate does not name exactly %s", domain)
 	}
 	c.Leaf = leaf
 	return &c, nil
 }
 
+func namesExactly(leaf *x509.Certificate, domain string) bool {
+	return len(leaf.DNSNames) == 1 && strings.EqualFold(leaf.DNSNames[0], domain) &&
+		len(leaf.IPAddresses) == 0 && len(leaf.EmailAddresses) == 0 && len(leaf.URIs) == 0
+}
+
+// encodeKey writes a key as PKCS#8 PEM. Every key Mellomting keeps, the
+// account's and each certificate's, is ECDSA P-256.
 func encodeKey(k any) ([]byte, error) {
-	if _, ok := k.(*ecdsa.PrivateKey); !ok {
-		return nil, errors.New("certificate key is not ECDSA")
+	if ek, ok := k.(*ecdsa.PrivateKey); !ok || ek.Curve != elliptic.P256() {
+		return nil, errors.New("key is not ECDSA P-256")
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(k)
 	if err != nil {
@@ -135,7 +153,7 @@ func capDetail(s string, n int) string {
 	return strings.TrimRightFunc(s[:cut], unicode.IsSpace) + "…"
 }
 
-// parseKey reads a certificate key written by encodeKey.
+// parseKey reads a key written by encodeKey.
 func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 	block, _ := pem.Decode(keyPEM)
 	if block == nil {
@@ -146,8 +164,8 @@ func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	ek, ok := k.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("not an ECDSA key")
+	if !ok || ek.Curve != elliptic.P256() {
+		return nil, errors.New("not an ECDSA P-256 key")
 	}
 	return ek, nil
 }
