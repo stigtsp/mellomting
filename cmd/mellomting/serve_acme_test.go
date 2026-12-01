@@ -103,21 +103,21 @@ func TestDefaultACMEStorage(t *testing.T) {
 	env := map[string]string{"HOME": "/home/op", "XDG_STATE_HOME": "/home/op/state"}
 	getenv := func(k string) string { return env[k] }
 
-	got, err := defaultACMEStorage(originSystem, getenv)
+	got, err := defaultACMEStorage(true, getenv)
 	if err != nil || got != "/var/lib/mellomting/acme" {
-		t.Errorf("system origin: %q, %v; want /var/lib/mellomting/acme", got, err)
+		t.Errorf("system: %q, %v; want /var/lib/mellomting/acme", got, err)
 	}
-	got, err = defaultACMEStorage(originUser, getenv)
+	got, err = defaultACMEStorage(false, getenv)
 	if err != nil || got != "/home/op/state/mellomting/acme" {
-		t.Errorf("user origin: %q, %v; want the XDG state directory", got, err)
+		t.Errorf("user: %q, %v; want the XDG state directory", got, err)
 	}
 	delete(env, "XDG_STATE_HOME")
-	got, err = defaultACMEStorage(originFlag, getenv)
+	got, err = defaultACMEStorage(false, getenv)
 	if err != nil || got != "/home/op/.local/state/mellomting/acme" {
-		t.Errorf("flag origin: %q, %v; want ~/.local/state/mellomting/acme", got, err)
+		t.Errorf("user without XDG_STATE_HOME: %q, %v; want ~/.local/state/mellomting/acme", got, err)
 	}
 	delete(env, "HOME")
-	if got, err := defaultACMEStorage(originUser, getenv); err == nil {
+	if got, err := defaultACMEStorage(false, getenv); err == nil {
 		t.Errorf("no HOME: %q, want an error", got)
 	}
 }
@@ -320,30 +320,25 @@ func TestHTTP01ServerClosesAfterOneRequest(t *testing.T) {
 	}
 }
 
-func TestCapsHeld(t *testing.T) {
-	const status = "Name:\tmellomting\nUmask:\t0022\nState:\tS (sleeping)\n" +
-		"CapInh:\t0000000000000000\nCapPrm:\t%s\nCapEff:\t%s\n" +
-		"CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\n"
+func TestAmbientBindService(t *testing.T) {
+	const status = "Name:\tmellomting\nCapInh:\t0000000000000000\n" +
+		"CapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t000001ffffffffff\nCapAmb:\t%s\nNoNewPrivs:\t1\n"
 	for _, tc := range []struct {
-		prm, eff string
-		want     bool
+		name, prm, amb string
+		want           bool
 	}{
-		{"0000000000000000", "0000000000000000", false},
-		{"0000000000000400", "0000000000000400", true}, // CAP_NET_BIND_SERVICE
-		{"0000000000000400", "0000000000000000", true},
-		{"0000000000000000", "000001ffffffffff", true},
-		{"garbage", "0000000000000000", false},
+		{"none", "0000000000000000", "0000000000000000", false},
+		{"drop-in", "0000000000000400", "0000000000000400", true},
+		// Root without the drop-in: full permitted set, empty ambient.
+		{"root", "000001ffffffffff", "0000000000000000", false},
+		{"other ambient", "0000000000001000", "0000000000001000", false},
+		{"garbage", "0000000000000400", "garbage", false},
 	} {
-		if got := capsHeld(fmt.Sprintf(status, tc.prm, tc.eff)); got != tc.want {
-			t.Errorf("CapPrm %s CapEff %s: capsHeld = %v, want %v", tc.prm, tc.eff, got, tc.want)
+		if got := ambientBindService(fmt.Sprintf(status, tc.prm, tc.prm, tc.amb)); got != tc.want {
+			t.Errorf("%s: ambientBindService = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	// The bounding set is systemd's and full by default; it is not a
-	// capability the process holds.
-	if capsHeld("CapBnd:\t000001ffffffffff\n") {
-		t.Error("bounding set counted as held")
-	}
-	if capsHeld("") {
+	if ambientBindService("") {
 		t.Error("empty status counted as held")
 	}
 }

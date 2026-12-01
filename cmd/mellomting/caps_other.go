@@ -7,4 +7,4 @@ package main
 // after startup.
 func dropCapabilities() error { return nil }
 
-func holdsCapabilities() bool { return false }
+func holdsAmbientBindService() bool { return false }

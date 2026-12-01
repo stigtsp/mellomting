@@ -5,30 +5,32 @@ import (
 	"strings"
 
 	"mellomting/internal/config"
+	"mellomting/internal/systemd"
 )
 
-// acmeStateDir is the only writable state the systemd unit grants (its
-// ReadWritePaths and StateDirectory).
-const acmeStateDir = "/var/lib/mellomting"
+// acmeCgoRefusal is why serve and config check refuse tls.acme on a cgo
+// build for Linux.
+const acmeCgoRefusal = "server.tls.acme needs a build without cgo (CGO_ENABLED=0): a cgo build cannot drop the port-binding capability from every thread"
 
 // acmeFindings reports what `config check` should say about tls.acme
 // beyond validity. cgo is acmeRefusedForCgo, as in serve: on Linux serve
 // drops CAP_NET_BIND_SERVICE with syscall.AllThreadsSyscall, which cgo
-// refuses, so serve would refuse to start. A storage_dir outside the state directory of a system install
-// is a warning, not an error, because only the unit (not this process)
-// makes that path read-only.
+// refuses, so serve would refuse to start. A storage_dir outside the state
+// directory of a system install is a warning, not an error: the unit's
+// ReadWritePaths is the only writable state it grants, and only the unit
+// (not this process) makes other paths read-only.
 func acmeFindings(cfg *config.Config, system, cgo bool) (warns, errs []string) {
 	a := cfg.Server.TLS.ACME
 	if !config.ACMEConfigured(cfg.Server.TLS) {
 		return nil, nil
 	}
 	if cgo {
-		errs = append(errs, "server.tls.acme needs a build without cgo (CGO_ENABLED=0): serve cannot drop its port-binding capability on a cgo build and will refuse to start")
+		errs = append(errs, acmeCgoRefusal)
 	}
 	if system && a.StorageDir != "" {
-		rel, err := filepath.Rel(acmeStateDir, filepath.Clean(a.StorageDir))
+		rel, err := filepath.Rel(systemd.StateDir, filepath.Clean(a.StorageDir))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			warns = append(warns, "server.tls.acme.storage_dir "+a.StorageDir+" is outside "+acmeStateDir+", which the systemd unit's ProtectSystem=strict leaves read-only; certificates cannot be stored there unless the unit's ReadWritePaths includes it")
+			warns = append(warns, "server.tls.acme.storage_dir "+a.StorageDir+" is outside "+systemd.StateDir+", which the systemd unit's ProtectSystem=strict leaves read-only; certificates cannot be stored there unless the unit's ReadWritePaths includes it")
 		}
 	}
 	return warns, errs

@@ -49,9 +49,9 @@ const acmeHandshakeLogEvery = time.Minute
 // defaultACMEStorage is storage_dir when the configuration leaves it out:
 // the state directory the systemd unit grants for a system install, else
 // the per-user state directory.
-func defaultACMEStorage(configOrigin string, getenv func(string) string) (string, error) {
-	if configOrigin == originSystem {
-		return filepath.Join(acmeStateDir, "acme"), nil
+func defaultACMEStorage(system bool, getenv func(string) string) (string, error) {
+	if system {
+		return filepath.Join(systemd.StateDir, "acme"), nil
 	}
 	dir, err := userStateDir(getenv)
 	if err != nil {
@@ -68,14 +68,10 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 		return nil
 	}
 	if acmeRefusedForCgo {
-		return errors.New("server.tls.acme needs a build without cgo (CGO_ENABLED=0): a cgo build cannot drop the port-binding capability from every thread")
+		return errors.New(acmeCgoRefusal)
 	}
 	if a.StorageDir == "" {
-		origin := originUser
-		if system {
-			origin = originSystem
-		}
-		dir, err := defaultACMEStorage(origin, getenv)
+		dir, err := defaultACMEStorage(system, getenv)
 		if err != nil {
 			return err
 		}
@@ -84,30 +80,33 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 	return nil
 }
 
-// warnLeftoverCapabilities warns when serve starts holding a capability
-// without tls.acme, which alone needs one. Such a process still drops
-// nothing, so the capability stays with it under the sandbox; under systemd
-// the usual cause is the ACME drop-in outliving the configuration that
-// needed it.
+// warnLeftoverCapabilities warns when serve starts with the ACME drop-in's
+// grant but without tls.acme. Such a process drops nothing, so the
+// capability stays with it under the sandbox. The usual cause is the drop-in
+// outliving the configuration that needed it; the installer does not
+// remove it, so this warning is the one place that notices.
 func warnLeftoverCapabilities(cfg *config.Config, log *slog.Logger) {
-	if cfg.Server.TLS.ACME == nil && holdsCapabilities() {
-		log.Warn("process holds Linux capabilities, which only server.tls.acme uses; a leftover systemd drop-in is the likely cause",
+	if cfg.Server.TLS.ACME == nil && holdsAmbientBindService() {
+		log.Warn("process holds CAP_NET_BIND_SERVICE, which only server.tls.acme uses; a leftover systemd drop-in is the likely cause",
 			"drop_in", systemd.ACMEDropInPath)
 	}
 }
 
-// capsHeld reports whether a /proc/<pid>/status text shows a permitted or
-// effective capability. Anything unreadable counts as none: the answer only
-// decides a warning.
-func capsHeld(status string) bool {
+// capNetBindService is CAP_NET_BIND_SERVICE's bit (linux/capability.h).
+const capNetBindService = 10
+
+// ambientBindService reports whether a /proc/<pid>/status text shows
+// CAP_NET_BIND_SERVICE in the ambient set: what the drop-in grants, and
+// what root without it does not have, so root alone is not warned about.
+// Anything unreadable counts as absent: the answer only decides a warning.
+func ambientBindService(status string) bool {
 	for line := range strings.SplitSeq(status, "\n") {
 		name, val, ok := strings.Cut(line, ":")
-		if !ok || (name != "CapPrm" && name != "CapEff") {
+		if !ok || name != "CapAmb" {
 			continue
 		}
-		if v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64); err == nil && v != 0 {
-			return true
-		}
+		v, err := strconv.ParseUint(strings.TrimSpace(val), 16, 64)
+		return err == nil && v&(1<<capNetBindService) != 0
 	}
 	return false
 }

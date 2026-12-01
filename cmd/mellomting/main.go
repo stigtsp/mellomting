@@ -116,7 +116,7 @@ func configCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "mellomting: config %s failed: %v\n", sub, err)
 			return 1
 		}
-		system := origin == originSystem || resolved == systemConfigPath
+		system := isSystemConfig(origin, resolved)
 		warns, errs := acmeFindings(cfg, system, acmeRefusedForCgo)
 		for _, w := range warns {
 			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)

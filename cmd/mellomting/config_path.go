@@ -31,6 +31,12 @@ func actsAsRoot(uid, euid int) bool { return euid == 0 || uid != euid }
 // not depend on the host's /etc.
 var systemConfigPath = config.DefaultConfigPath
 
+// isSystemConfig reports a system install: the system configuration found
+// by inference, or named by --config (as the systemd unit does).
+func isSystemConfig(origin, resolved string) bool {
+	return origin == originSystem || resolved == systemConfigPath
+}
+
 // ResolveConfigPath finds the configuration a command reads (D1). An
 // explicit --config PATH always wins and never falls back, even when it
 // does not exist. Otherwise root reads the system configuration only,

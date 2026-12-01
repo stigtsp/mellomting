@@ -314,7 +314,6 @@ func (m *Manager) cycle(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		m.promote(d)
 		m.refreshARI(ctx, d)
 		m.checkExpiry(d)
 		if m.due(d) {
@@ -341,15 +340,6 @@ func (m *Manager) applyRetries() {
 		if err := m.store.SaveAttempts(d, a); err != nil {
 			m.log.Warn("acme attempt record not saved", "domain", d, "error", err)
 		}
-	}
-}
-
-// promote makes a certificate whose start time has come the current one.
-// GetCertificate already serves it from then on; this tidies the entry.
-func (m *Manager) promote(d string) {
-	e := m.entry(d)
-	if e.next != nil && !m.now().Before(e.next.Leaf.NotBefore) {
-		m.setCert(d, certEntry{cur: e.next})
 	}
 }
 

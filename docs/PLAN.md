@@ -2864,9 +2864,10 @@ The unit keeps `CapabilityBoundingSet=` empty. The drop-in
 `deploy/mellomting-acme.conf`, installed as
 `/etc/systemd/system/mellomting.service.d/acme.conf`, adds
 `CAP_NET_BIND_SERVICE` to the bounding and ambient sets. `install
---systemd` writes it when the configuration has `tls.acme`, and removes it
-when `tls.acme` is gone and the file is still the shipped one; a changed
-file is left with a warning. The Debian package does not install it.
+--systemd` writes it when the configuration has `tls.acme`, and never
+removes it; serve without `tls.acme` warns when it starts with
+`CAP_NET_BIND_SERVICE` in its ambient set. The Debian package does not
+install it.
 
 serve binds the ingress and `:80` (all addresses, both families, MPTCP
 off), then clears every capability set on every thread (§57 step 13b), so

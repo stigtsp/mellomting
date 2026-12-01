@@ -130,7 +130,7 @@ func serveCmd(args []string) int {
 
 	// Decided before the first bind, the admin socket's included: a cgo
 	// build refuses tls.acme before it holds any socket.
-	system := origin == originSystem || resolved == systemConfigPath
+	system := isSystemConfig(origin, resolved)
 	if err := prepareACME(cfg, system, os.Getenv); err != nil {
 		log.Error("startup failed", "error_class", "startup")
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)

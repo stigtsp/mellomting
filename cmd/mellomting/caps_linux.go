@@ -44,9 +44,7 @@ func capsError(op string, errno syscall.Errno) error {
 	return fmt.Errorf("drop capabilities: %s: %w", op, errno)
 }
 
-// holdsCapabilities reports whether this process starts with a permitted
-// or effective capability.
-func holdsCapabilities() bool {
+func holdsAmbientBindService() bool {
 	b, err := os.ReadFile("/proc/self/status")
-	return err == nil && capsHeld(string(b))
+	return err == nil && ambientBindService(string(b))
 }

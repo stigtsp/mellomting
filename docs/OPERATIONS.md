@@ -418,12 +418,12 @@ them without a reverse proxy, taking ports 80 and 443. Before enabling it:
 - **Capability.** On Linux, binding ports below 1024 needs
   `CAP_NET_BIND_SERVICE`. `sudo mellomting install --systemd` writes the
   drop-in `/etc/systemd/system/mellomting.service.d/acme.conf` that grants it
-  when the configuration already has `tls.acme`, and removes it again once
-  `tls.acme` is gone. When you enable ACME later, or installed the Debian
-  package (which does not install the drop-in), copy
+  when the configuration already has `tls.acme`. When you enable ACME later,
+  or installed the Debian package (which does not install the drop-in), copy
   `deploy/mellomting-acme.conf` from the source tree to that path, then run
   `sudo systemctl daemon-reload` and restart. serve drops the capability
-  once both ports are bound.
+  once both ports are bound. When you turn ACME off, remove the drop-in
+  yourself; serve warns at startup while it is still in place.
 - **Without root.** A per-user daemon on Linux can bind the ports only after
   lowering the sysctl `net.ipv4.ip_unprivileged_port_start` to the lowest
   port it listens on (80), which applies to every user on the host. macOS
