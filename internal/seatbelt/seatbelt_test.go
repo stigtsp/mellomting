@@ -208,7 +208,8 @@ func TestProfileStateDir(t *testing.T) {
 	for _, path := range forms {
 		for _, rule := range []string{
 			`(allow file-read* (subpath %s))`,
-			`(allow file-write-create file-write-data file-write-unlink (subpath %s))`,
+			`(allow file-write-data (subpath %s))`,
+			`(allow file-write-create file-write-unlink (require-all (subpath %s) (vnode-type REGULAR-FILE)))`,
 		} {
 			if want := fmt.Sprintf(rule, quote(path)); !strings.Contains(p, want) {
 				t.Fatalf("profile is missing %s\n%s", want, p)
@@ -217,5 +218,10 @@ func TestProfileStateDir(t *testing.T) {
 	}
 	if strings.Count(p, "file-write-unlink") != len(forms) {
 		t.Fatalf("unlink granted beyond the state directory:\n%s", p)
+	}
+	// A hard link would give a name in the state directory to an inode
+	// from anywhere; file-link is its own operation and stays denied.
+	if strings.Contains(p, "file-link") {
+		t.Fatalf("profile grants file-link:\n%s", p)
 	}
 }

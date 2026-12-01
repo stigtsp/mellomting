@@ -385,12 +385,19 @@ func TestApplyEnforcesStateDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, "cert.pem"), []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// An existing file outside the grant, which a hard link would
+	// otherwise give a name inside it.
+	foreign := filepath.Join(dir, "foreign.pepper")
+	if err := os.WriteFile(foreign, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$")
 	cmd.Env = append(os.Environ(),
 		"MELLOMTING_SEATBELT_STATE_CHILD=1",
 		"SB_STATE_DIR="+state,
 		"SB_OUTSIDE_FILE="+filepath.Join(dir, "outside.pem"),
+		"SB_FOREIGN_FILE="+foreign,
 	)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -440,6 +447,8 @@ func TestApplyEnforcesStateDir(t *testing.T) {
 		"STATE-READBACK ok",
 		"STATE-REMOVE ok",
 		"OUTSIDE-CREATE denied",
+		"STATE-MKDIR denied",
+		"STATE-LINK denied",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in confined child output:\n%s", want, out)
@@ -447,6 +456,11 @@ func TestApplyEnforcesStateDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "outside.pem")); err == nil {
 		t.Fatal("the confined child created a file outside the state directory")
+	}
+	for _, name := range []string{"sub", "linked.pem"} {
+		if _, err := os.Lstat(filepath.Join(state, name)); err == nil {
+			t.Fatalf("the confined child created %s in the state directory", name)
+		}
 	}
 }
 
@@ -517,6 +531,19 @@ func confinedStateChild() {
 	} else {
 		f.Close()
 		fmt.Println("OUTSIDE-CREATE LEAKED")
+	}
+
+	// The grant is for regular files only: no directory, and no hard
+	// link naming an inode from outside the directory.
+	if err := os.Mkdir(filepath.Join(state, "sub"), 0o700); err != nil {
+		fmt.Println("STATE-MKDIR denied")
+	} else {
+		fmt.Println("STATE-MKDIR LEAKED")
+	}
+	if err := os.Link(os.Getenv("SB_FOREIGN_FILE"), filepath.Join(state, "linked.pem")); err != nil {
+		fmt.Println("STATE-LINK denied")
+	} else {
+		fmt.Println("STATE-LINK LEAKED")
 	}
 }
 

@@ -66,13 +66,18 @@ func Profile(pol sandbox.Policy) string {
 		}
 	}
 	// A state directory is saved to by creating a temporary file and
-	// renaming it over the final name. file-write-create also covers
-	// mkdir and file-write-unlink rmdir: SBPL does not split them the
-	// way Landlock does, so this grant is wider than its Landlock twin.
+	// renaming it over the final name. file-write-create would also
+	// cover mkdir, and file-write-unlink rmdir — of the state directory
+	// itself included — so both are limited to regular files, as
+	// Landlock's MakeReg and RemoveFile are; system.sb limits core dump
+	// creation the same way. A hard link is the separate file-link
+	// operation, which is never granted, so link(2) cannot give an
+	// inode from elsewhere a name in here.
 	for _, p := range pol.StateDirs {
 		for _, path := range pathForms(p) {
 			b.WriteString("(allow file-read* (subpath " + quote(path) + "))\n")
-			b.WriteString("(allow file-write-create file-write-data file-write-unlink (subpath " + quote(path) + "))\n")
+			b.WriteString("(allow file-write-data (subpath " + quote(path) + "))\n")
+			b.WriteString("(allow file-write-create file-write-unlink (require-all (subpath " + quote(path) + ") (vnode-type REGULAR-FILE)))\n")
 		}
 	}
 
