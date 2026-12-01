@@ -1103,6 +1103,12 @@ func (h *headerRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	if resp.StatusCode >= 400 {
 		h.raValue = resp.Header.Get("Retry-After")
 	}
+	// acmez follows every rel="up" and rel="alternate" Link of a
+	// certificate download, recursively and without a depth or loop limit,
+	// so a misconfigured CA linking a certificate to itself would loop.
+	// Mellomting serves the first chain, which RFC 8555 §7.4.2 delivers
+	// whole as PEM, and acmez reads Link for nothing else.
+	resp.Header.Del("Link")
 	resp.Body = &recordedBody{ReadCloser: resp.Body, h: h}
 	return resp, nil
 }

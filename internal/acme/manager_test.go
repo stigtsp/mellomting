@@ -147,6 +147,26 @@ func TestIssueOnFirstRun(t *testing.T) {
 	}
 }
 
+// A misconfigured CA's Link headers must not make the download follow them:
+// acmez would fetch every rel="up" and rel="alternate", loops included.
+func TestCertificateLinksNotFollowed(t *testing.T) {
+	e := newEnv(t)
+	e.ca.certLinks = true
+	m, s := e.manager("api.example.net")
+	m.cycle(context.Background())
+
+	if n := e.ca.count(func() int { return e.ca.certFetches }); n != 1 {
+		t.Fatalf("certificate fetched %d times, want 1", n)
+	}
+	cert, _, _, err := s.LoadCert("api.example.net")
+	if err != nil {
+		t.Fatalf("stored certificate: %v\n%s", err, e.logs)
+	}
+	if len(cert.Certificate) != 2 {
+		t.Fatalf("stored chain holds %d certificates, want the 2 delivered", len(cert.Certificate))
+	}
+}
+
 func TestNoOrderWithValidCert(t *testing.T) {
 	e := newEnv(t)
 	s := e.store("api.example.net")

@@ -142,12 +142,14 @@ type fakeCA struct {
 	blockOrder      chan struct{}
 	enteredOrder    chan struct{}
 	dateOffset      time.Duration
+	certLinks       bool // send Link rel="up" and rel="alternate" pointing back at the certificate
 
 	// Counters.
 	requests      int
 	newOrders     int // orders created
 	refusedOrders int
 	newAccounts   int
+	certFetches   int
 	replaces      []string
 	inOrder       int
 	maxInOrder    int
@@ -454,6 +456,16 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 		ca.withOrder(w, path, "/order/", func(o *fakeOrder) { ca.writeOrder(w, http.StatusOK, o) })
 	case strings.HasPrefix(path, "/cert/"):
 		ca.withOrder(w, path, "/cert/", func(o *fakeOrder) {
+			ca.mu.Lock()
+			ca.certFetches++
+			// The self-loop stops after a few rounds so a client that
+			// follows it fails the test instead of running away.
+			if ca.certLinks && ca.certFetches <= 3 {
+				self := ca.base + path
+				w.Header().Add("Link", "<"+self+`>;rel="up"`)
+				w.Header().Add("Link", "<"+self+`>;rel="alternate"`)
+			}
+			ca.mu.Unlock()
 			w.Header().Set("Content-Type", "application/pem-certificate-chain")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: o.leaf}), ca.caPEM...))
