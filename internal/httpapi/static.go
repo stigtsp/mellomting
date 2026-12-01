@@ -34,6 +34,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
 	if r.URL.Path == "/" {
 		h.Set("Cache-Control", "no-store")
 	}
@@ -45,7 +46,6 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {

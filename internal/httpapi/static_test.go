@@ -85,6 +85,9 @@ func TestRootRedirect(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("%s Cache-Control = %q", m, cc)
 		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s missing nosniff", m)
+		}
 	}
 	if rec := doStatic(e, http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST status = %d, want 405", rec.Code)
