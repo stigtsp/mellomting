@@ -101,6 +101,10 @@ type fakeCA struct {
 	failValidation  map[string]bool
 	failType        string        // problem type of a failed validation; connection when empty
 	orderGetErrors  int           // answer order fetches with 503 while positive
+	orderGetPlain   bool          // answer order fetches with a plain-text 404
+	processingPolls int           // a finalized order reports processing this many times
+	dropFinalize    bool          // drop finalize unprocessed, then every request until down is cleared
+	replacesRA      string        // Retry-After sent with a refused replaces
 	echoKeyAuth     bool          // put the expected key authorization in the failure detail
 	notBeforeOffset time.Duration // issued certificates start this far from now
 	lifetime        time.Duration
@@ -126,14 +130,15 @@ type fakeCA struct {
 }
 
 type fakeOrder struct {
-	id      int
-	acct    string
-	domain  string
-	token   string
-	status  string // pending, ready, valid, invalid
-	authz   string // pending, valid, invalid
-	chalErr *acmez.Problem
-	leaf    []byte
+	id         int
+	acct       string
+	domain     string
+	token      string
+	status     string // pending, ready, valid, invalid
+	authz      string // pending, valid, invalid
+	chalErr    *acmez.Problem
+	leaf       []byte
+	processing int
 }
 
 type jwk struct {
@@ -395,6 +400,12 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusServiceUnavailable, "serverInternal", "try later")
 			return
 		}
+		if ca.count(func() int { return b2i(ca.orderGetPlain) }) > 0 {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("gone"))
+			return
+		}
 		ca.withOrder(w, path, "/order/", func(o *fakeOrder) { ca.writeOrder(w, http.StatusOK, o) })
 	case strings.HasPrefix(path, "/cert/"):
 		ca.withOrder(w, path, "/cert/", func(o *fakeOrder) {
@@ -462,6 +473,9 @@ func (ca *fakeCA) newOrder(w http.ResponseWriter, acct string, payload []byte) {
 	if req.Replaces != "" && ca.refuseReplaces > 0 {
 		ca.refuseReplaces--
 		ca.refusedOrders++
+		if ca.replacesRA != "" {
+			w.Header().Set("Retry-After", ca.replacesRA)
+		}
 		problem(w, http.StatusConflict, "alreadyReplaced", "certificate already replaced")
 		return
 	}
@@ -535,14 +549,19 @@ func (ca *fakeCA) writeOrder(w http.ResponseWriter, code int, o *fakeOrder) {
 }
 
 func (ca *fakeCA) writeOrderLocked(w http.ResponseWriter, code int, o *fakeOrder) {
+	status := o.status
+	if status == "valid" && o.processing > 0 {
+		o.processing--
+		status = "processing"
+	}
 	v := map[string]any{
-		"status":         o.status,
+		"status":         status,
 		"expires":        ca.clock.Now().Add(7 * 24 * time.Hour),
 		"identifiers":    []acmez.Identifier{{Type: "dns", Value: o.domain}},
 		"authorizations": []string{fmt.Sprintf("%s/authz/%d", ca.base, o.id)},
 		"finalize":       fmt.Sprintf("%s/order/%d/finalize", ca.base, o.id),
 	}
-	if o.status == "valid" {
+	if status == "valid" {
 		v["certificate"] = fmt.Sprintf("%s/cert/%d", ca.base, o.id)
 	}
 	w.Header().Set("Location", fmt.Sprintf("%s/order/%d", ca.base, o.id))
@@ -614,6 +633,12 @@ func (ca *fakeCA) finalize(w http.ResponseWriter, o *fakeOrder, payload []byte) 
 		return
 	}
 	ca.mu.Lock()
+	if ca.dropFinalize {
+		ca.dropFinalize, ca.down = false, true
+		ca.mu.Unlock()
+		w.Header().Set(dropHeader, "1")
+		return
+	}
 	if o.status != "ready" {
 		ca.mu.Unlock()
 		problem(w, http.StatusForbidden, "orderNotReady", "order is "+o.status)
@@ -627,6 +652,7 @@ func (ca *fakeCA) finalize(w http.ResponseWriter, o *fakeOrder, payload []byte) 
 	nb := ca.clock.Now().Add(ca.notBeforeOffset)
 	o.leaf = ca.sign(ca.t, o.domain, csr.PublicKey, nb, nb.Add(ca.lifetime))
 	o.status = "valid"
+	o.processing = ca.processingPolls
 	drop := ca.dropAfterFinal
 	if drop {
 		ca.dropAfterFinal = false
@@ -656,4 +682,11 @@ func (l *logBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

@@ -144,3 +144,20 @@ func capDetail(s string, n int) string {
 	}
 	return strings.TrimRightFunc(s[:cut], unicode.IsSpace) + "…"
 }
+
+// parseKey reads a certificate key written by encodeKey.
+func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
+	block, _ := pem.Decode(keyPEM)
+	if block == nil {
+		return nil, errors.New("not PEM")
+	}
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	ek, ok := k.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("not an ECDSA key")
+	}
+	return ek, nil
+}

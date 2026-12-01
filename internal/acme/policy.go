@@ -74,6 +74,9 @@ type Attempts struct {
 	Failures    int         `json:"failures"`
 	NextAttempt time.Time   `json:"next_attempt"`
 	Orders      []time.Time `json:"orders"`
+	// RetryAfter is the CA's own Retry-After, kept apart from NextAttempt so
+	// that clearing the backoff on the operator's request leaves it alone.
+	RetryAfter time.Time `json:"retry_after,omitzero"`
 }
 
 // Backoff returns the wait after the nth consecutive failure: 10 minutes,
@@ -101,14 +104,18 @@ func (a Attempts) Failed(now time.Time, retryAfter time.Duration, operator bool)
 	if operator {
 		wait = day
 	}
+	if retryAfter > 0 {
+		a.RetryAfter = later(a.RetryAfter, now.Add(min(retryAfter, maxRetryAfter)))
+	}
 	wait = max(wait, min(retryAfter, maxRetryAfter))
 	a.NextAttempt = now.Add(wait)
 	a.Orders = pruned(a.Orders, now)
 	return a
 }
 
-// Succeeded clears the failure schedule. Orders stay: the ceilings count
-// successful orders too.
+// Succeeded clears the failure schedule; Retry uses it too. Orders stay,
+// since the ceilings count successful orders, and so does the CA's
+// RetryAfter, which only time clears.
 func (a Attempts) Succeeded() Attempts {
 	a.Failures = 0
 	a.NextAttempt = time.Time{}
@@ -117,11 +124,11 @@ func (a Attempts) Succeeded() Attempts {
 
 // Allowed reports whether an order may be placed for domain now and, when it
 // may not, the earliest time every rule would permit it: the backoff
-// schedule, 3 orders an hour and 10 a day for the domain, and 10 an hour
-// across all domains. all holds every domain's record, including domain's own.
+// schedule, the CA's Retry-After, 3 orders an hour and 10 a day for the
+// domain, and 10 an hour across all domains. all holds every domain's record, including domain's own.
 // When allowed, the returned time is now.
 func Allowed(now time.Time, domain Attempts, all []Attempts) (time.Time, bool) {
-	at := domain.NextAttempt
+	at := later(domain.NextAttempt, domain.RetryAfter)
 	at = later(at, ceiling(domain.Orders, now, time.Hour, hourlyPerDomain))
 	at = later(at, ceiling(domain.Orders, now, day, dailyPerDomain))
 	var total []time.Time

@@ -281,3 +281,26 @@ func TestFailedThenAllowed(t *testing.T) {
 		t.Fatal("not allowed at now+10m")
 	}
 }
+
+func TestRetryAfterKeptApart(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	a := Attempts{}.Failed(t0, 2*time.Hour, false)
+	if !a.RetryAfter.Equal(t0.Add(2 * time.Hour)) {
+		t.Fatalf("RetryAfter = %v", a.RetryAfter)
+	}
+	a = a.Succeeded()
+	if !a.RetryAfter.Equal(t0.Add(2 * time.Hour)) {
+		t.Fatal("clearing the backoff cleared the CA's Retry-After")
+	}
+	if at, ok := Allowed(t0.Add(time.Hour), a, []Attempts{a}); ok || !at.Equal(t0.Add(2*time.Hour)) {
+		t.Fatalf("Allowed = %v %v, want the CA's Retry-After", at, ok)
+	}
+	if _, ok := Allowed(t0.Add(2*time.Hour), a, []Attempts{a}); !ok {
+		t.Fatal("refused after the CA's Retry-After passed")
+	}
+	// A later failure without Retry-After never shortens it.
+	b := a.Failed(t0.Add(time.Minute), 0, false)
+	if !b.RetryAfter.Equal(t0.Add(2 * time.Hour)) {
+		t.Fatal("RetryAfter shortened")
+	}
+}

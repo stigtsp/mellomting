@@ -335,21 +335,28 @@ func TestAttemptsRoundTrip(t *testing.T) {
 
 func TestOrderRoundTrip(t *testing.T) {
 	s := openTestStore(t, t.TempDir(), "a.example")
-	if _, _, ok := s.LoadOrder("a.example"); ok {
+	if _, ok := s.LoadOrder("a.example"); ok {
 		t.Fatal("order before save")
 	}
 	key := []byte("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
-	if err := s.SaveOrder("a.example", "https://ca.example/order/1", key); err != nil {
+	if err := s.SaveOrder("a.example", StoredOrder{URL: "https://ca.example/order/1", Key: key}); err != nil {
 		t.Fatal(err)
 	}
-	url, k, ok := s.LoadOrder("a.example")
-	if !ok || url != "https://ca.example/order/1" || string(k) != string(key) {
-		t.Errorf("%q %q %v", url, k, ok)
+	o, ok := s.LoadOrder("a.example")
+	if !ok || o.URL != "https://ca.example/order/1" || string(o.Key) != string(key) || o.ResumeFailures != 0 {
+		t.Errorf("%+v %v", o, ok)
+	}
+	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := s.SaveOrder("a.example", StoredOrder{URL: o.URL, Key: o.Key, Created: created, ResumeFailures: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if o, ok = s.LoadOrder("a.example"); !ok || !o.Created.Equal(created) || o.ResumeFailures != 2 {
+		t.Errorf("%+v %v", o, ok)
 	}
 	if err := s.ClearOrder("a.example"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.LoadOrder("a.example"); ok {
+	if _, ok := s.LoadOrder("a.example"); ok {
 		t.Error("order after clear")
 	}
 	if err := s.ClearOrder("a.example"); err != nil {
@@ -359,13 +366,13 @@ func TestOrderRoundTrip(t *testing.T) {
 
 func TestOrderRefusesOpenKey(t *testing.T) {
 	s := openTestStore(t, t.TempDir(), "a.example")
-	if err := s.SaveOrder("a.example", "u", []byte("k")); err != nil {
+	if err := s.SaveOrder("a.example", StoredOrder{URL: "u", Key: []byte("k")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(filepath.Join(s.root, "a.example", "order.json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.LoadOrder("a.example"); ok {
+	if _, ok := s.LoadOrder("a.example"); ok {
 		t.Error("world-readable order accepted")
 	}
 }
@@ -508,7 +515,7 @@ func TestKeyFilesRefuseGroupBits(t *testing.T) {
 	if err := s.SaveAccountKey(k); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveOrder("a.example", "u", []byte("k")); err != nil {
+	if err := s.SaveOrder("a.example", StoredOrder{URL: "u", Key: []byte("k")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{
@@ -526,7 +533,7 @@ func TestKeyFilesRefuseGroupBits(t *testing.T) {
 	if _, _, err := s.LoadAccount(); err == nil || !strings.Contains(err.Error(), "mode 0640") {
 		t.Errorf("0640 account.key: %v", err)
 	}
-	if _, _, ok := s.LoadOrder("a.example"); ok {
+	if _, ok := s.LoadOrder("a.example"); ok {
 		t.Error("0640 order.json accepted")
 	}
 }
@@ -538,7 +545,7 @@ func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
 	if err := s.SaveCert("a.example", old.chain, old.key, CertMeta{NotAfter: old.notAfter}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveOrder("a.example", "https://ca.example/o/1", next.key); err != nil {
+	if err := s.SaveOrder("a.example", StoredOrder{URL: "https://ca.example/o/1", Key: next.key}); err != nil {
 		t.Fatal(err)
 	}
 	// Crash after the chain rename, before the key rename.

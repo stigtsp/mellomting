@@ -339,14 +339,26 @@ func (s *Store) SaveAttempts(domain string, a Attempts) error {
 }
 
 type orderFile struct {
-	URL string `json:"url"`
-	Key string `json:"key"`
+	URL            string    `json:"url"`
+	Key            string    `json:"key"`
+	Created        time.Time `json:"created,omitzero"`
+	ResumeFailures int       `json:"resume_failures,omitempty"`
 }
 
-// SaveOrder records the in-flight order and the certificate key chosen for
-// it, so a restart can resume rather than place a second order.
-func (s *Store) SaveOrder(domain, orderURL string, keyPEM []byte) error {
-	b, err := json.Marshal(orderFile{URL: orderURL, Key: string(keyPEM)})
+// StoredOrder is order.json: the in-flight order, the certificate key chosen
+// for it, when it was placed and how many attempts to resume it have failed,
+// so a stored order that never resolves is eventually given up.
+type StoredOrder struct {
+	URL            string
+	Key            []byte
+	Created        time.Time
+	ResumeFailures int
+}
+
+// SaveOrder records the in-flight order so a restart can resume rather than
+// place a second order.
+func (s *Store) SaveOrder(domain string, o StoredOrder) error {
+	b, err := json.Marshal(orderFile{URL: o.URL, Key: string(o.Key), Created: o.Created, ResumeFailures: o.ResumeFailures})
 	if err != nil {
 		return err
 	}
@@ -356,16 +368,16 @@ func (s *Store) SaveOrder(domain, orderURL string, keyPEM []byte) error {
 // LoadOrder returns the stored order. ok is false when there is none or it
 // cannot be trusted (unreadable, malformed, or readable by others, since it
 // carries a private key).
-func (s *Store) LoadOrder(domain string) (orderURL string, keyPEM []byte, ok bool) {
+func (s *Store) LoadOrder(domain string) (StoredOrder, bool) {
 	b, err := readPrivate(filepath.Join(s.domainDir(domain), fileOrder))
 	if err != nil {
-		return "", nil, false
+		return StoredOrder{}, false
 	}
 	var o orderFile
-	if json.Unmarshal(b, &o) != nil || o.URL == "" || o.Key == "" {
-		return "", nil, false
+	if json.Unmarshal(b, &o) != nil || o.URL == "" || o.Key == "" || o.ResumeFailures < 0 {
+		return StoredOrder{}, false
 	}
-	return o.URL, []byte(o.Key), true
+	return StoredOrder{URL: o.URL, Key: []byte(o.Key), Created: o.Created, ResumeFailures: o.ResumeFailures}, true
 }
 
 // ClearOrder removes the stored order; a missing one is not an error.

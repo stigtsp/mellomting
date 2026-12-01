@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -42,6 +43,11 @@ const (
 	pollTimeout  = 2 * time.Minute
 
 	downloadTries = 3
+
+	// A stored order is given up after this many failed resumes or this
+	// age, so one the CA never resolves cannot block renewal for good.
+	maxResumeFailures = 3
+	maxOrderAge       = 7 * 24 * time.Hour
 )
 
 // Config is what the manager needs from serve.
@@ -78,7 +84,6 @@ type domainState struct {
 	cert      *tls.Certificate
 	meta      CertMeta
 	attempts  Attempts
-	caUntil   time.Time // the CA's Retry-After, which Retry leaves alone
 	lastError string
 	retry     bool
 	nextARI   time.Time
@@ -319,18 +324,13 @@ func (m *Manager) cycle(ctx context.Context) {
 }
 
 func (m *Manager) applyRetries() {
-	now := m.now()
 	for _, d := range m.domains {
 		m.mu.Lock()
 		st := m.state[d]
 		pending := st.retry
 		if pending {
 			st.retry = false
-			st.attempts.Failures = 0
-			st.attempts.NextAttempt = time.Time{}
-			if st.caUntil.After(now) {
-				st.attempts.NextAttempt = st.caUntil
-			}
+			st.attempts = st.attempts.Succeeded()
 		}
 		a := st.attempts
 		m.mu.Unlock()
@@ -388,7 +388,7 @@ func (m *Manager) maybeAttempt(ctx context.Context, d string) {
 	m.mu.Lock()
 	st := m.state[d]
 	at, ok := Allowed(now, st.attempts, m.allAttemptsLocked())
-	ceiling := !ok && at.After(later(st.attempts.NextAttempt, st.caUntil))
+	ceiling := !ok && at.After(later(st.attempts.NextAttempt, st.attempts.RetryAfter))
 	logCeiling := ceiling && !st.ceilingLogged.Equal(at)
 	if logCeiling {
 		st.ceilingLogged = at
@@ -417,7 +417,7 @@ func (m *Manager) attempt(parent context.Context, d string) {
 	// The attempt is on disk before the CA hears of it, so a restart loop or
 	// a failing disk cannot turn into a stream of orders.
 	if err := m.recordOrder(d); err != nil {
-		m.fail(d, fmt.Errorf("storage: recording the attempt: %w", err), run)
+		m.fail(d, err, run)
 		return
 	}
 	m.mu.Lock()
@@ -440,7 +440,7 @@ func (m *Manager) recordOrder(d string) error {
 	a := m.state[d].attempts.Ordered(m.now())
 	m.mu.Unlock()
 	if err := m.store.SaveAttempts(d, a); err != nil {
-		return err
+		return localf("storage: recording the attempt: %w", err)
 	}
 	m.mu.Lock()
 	m.state[d].attempts = a
@@ -467,6 +467,10 @@ func (m *Manager) obtain(ctx, parent context.Context, d string, old *tls.Certifi
 		if acct, err = m.register(ctx, acct.PrivateKey); err != nil {
 			return nil, err
 		}
+		// The order that follows is a second one in this attempt.
+		if err := m.admit(d); err != nil {
+			return nil, err
+		}
 		res, err = m.order(ctx, parent, d, old, acct, run)
 	}
 	return res, err
@@ -483,14 +487,14 @@ func (m *Manager) ensureAccount(ctx context.Context) (acme.Account, error) {
 	key, accountURL, err := m.store.LoadAccount()
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			return acme.Account{}, fmt.Errorf("storage: account key: %w", err)
+			return acme.Account{}, localf("storage: account key: %w", err)
 		}
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return acme.Account{}, err
 		}
 		if err := m.store.SaveAccountKey(k); err != nil {
-			return acme.Account{}, fmt.Errorf("storage: saving the account key: %w", err)
+			return acme.Account{}, localf("storage: saving the account key: %w", err)
 		}
 		key = k
 	}
@@ -534,25 +538,24 @@ func (m *Manager) register(ctx context.Context, key any) (acme.Account, error) {
 	return a, nil
 }
 
-// order resumes a stored valid order, or places a new one and carries it
-// through validation, finalize and download.
+// admit checks the ceilings again and records an order, for a second
+// order within one attempt.
+func (m *Manager) admit(d string) error {
+	now := m.now()
+	m.mu.Lock()
+	at, ok := Allowed(now, m.state[d].attempts, m.allAttemptsLocked())
+	m.mu.Unlock()
+	if !ok {
+		return localf("order ceiling reached; next order possible at %s", at.Format(time.RFC3339))
+	}
+	return m.recordOrder(d)
+}
+
+// order resumes a stored order, or places a new one and carries it through
+// validation, finalize and download.
 func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account, run *attemptRun) (*issued, error) {
-	if orderURL, keyPEM, ok := m.store.LoadOrder(d); ok {
-		o, err := m.client.GetOrder(ctx, acct, acme.Order{Location: orderURL})
-		// Without an answer about the stored order, a new one could be a
-		// duplicate; only a definite answer lets the attempt move on.
-		if p, ok := problemOf(err); (ok && p.Type == acme.ProblemTypeAccountDoesNotExist) || (err != nil && isTransient(err)) {
-			return nil, err
-		}
-		if err == nil && o.Status == acme.StatusValid && o.Certificate != "" &&
-			(o.Expires.IsZero() || o.Expires.After(m.now())) {
-			m.log.Info("acme resuming a stored order", "domain", d)
-			res, err := m.download(ctx, d, acct, o.Certificate, keyPEM)
-			if err != nil && !isTransient(err) {
-				_ = m.store.ClearOrder(d)
-			}
-			return res, err
-		}
+	if res, err, done := m.resume(ctx, parent, d, old, acct); done {
+		return res, err
 	}
 
 	o := acme.Order{Identifiers: []acme.Identifier{{Type: "dns", Value: d}}}
@@ -565,8 +568,8 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 	if p, ok := problemOf(err); ok && o.Replaces != "" &&
 		(p.Type == acme.ProblemTypeAlreadyReplaced || p.Status == http.StatusConflict) {
 		m.log.Warn("acme CA refused the replacement; ordering once without it", "domain", d, "problem", p.Type)
-		if err := m.recordOrder(d); err != nil {
-			return nil, fmt.Errorf("storage: recording the attempt: %w", err)
+		if err := m.admit(d); err != nil {
+			return nil, err
 		}
 		o.Replaces = ""
 		placed, err = m.client.NewOrder(ctx, acct, o)
@@ -575,7 +578,7 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 		return nil, err
 	}
 	if placed.Location == "" {
-		return nil, errors.New("CA returned no order URL")
+		return nil, localf("CA returned no order URL")
 	}
 	for _, az := range placed.Authorizations {
 		if err := m.authorize(ctx, d, acct, az, run); err != nil {
@@ -591,30 +594,129 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 	if err != nil {
 		return nil, err
 	}
+	// Stored before finalizing: a crash or lost response after this point
+	// resumes the order instead of placing another.
+	if err := m.store.SaveOrder(d, StoredOrder{URL: placed.Location, Key: keyPEM, Created: m.now()}); err != nil {
+		return nil, localf("storage: saving the order: %w", err)
+	}
+	return m.finalize(ctx, parent, d, acct, placed, key, keyPEM)
+}
+
+// finalize sends the CSR and downloads the certificate. Finalize gets at
+// least a minute even late in the attempt.
+func (m *Manager) finalize(ctx, parent context.Context, d string, acct acme.Account, o acme.Order, key *ecdsa.PrivateKey, keyPEM []byte) (*issued, error) {
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{d}}, key)
 	if err != nil {
 		return nil, err
 	}
-	// Stored before finalizing: a crash or lost response after this point
-	// resumes the order instead of placing another.
-	if err := m.store.SaveOrder(d, placed.Location, keyPEM); err != nil {
-		return nil, fmt.Errorf("storage: saving the order: %w", err)
-	}
-	// Finalize gets at least a minute even late in the attempt.
 	budget := finalizeMin
 	if dl, ok := ctx.Deadline(); ok {
 		budget = max(budget, time.Until(dl))
 	}
 	fctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
-	final, err := m.client.FinalizeOrder(fctx, acct, placed, csr)
+	final, err := m.client.FinalizeOrder(fctx, acct, o, csr)
 	if err != nil {
 		return nil, err
 	}
 	if final.Certificate == "" {
-		return nil, errors.New("CA returned no certificate URL")
+		return nil, localf("CA returned no certificate URL")
 	}
 	return m.download(fctx, d, acct, final.Certificate, keyPEM)
+}
+
+// errNotResumable marks a stored order the CA no longer offers a
+// certificate for.
+var errNotResumable = errors.New("stored order cannot be resumed")
+
+// resume tries the stored order. When done is false there is none worth
+// keeping (it is cleared) and a new order follows within the same attempt;
+// when true the attempt ends with res and err. Only a definite answer from
+// the CA clears the order: without one, a new order could be a duplicate.
+// An order that keeps failing, or is older than a week, is given up so it
+// cannot block renewal for good.
+func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account) (res *issued, err error, done bool) {
+	so, ok := m.store.LoadOrder(d)
+	if !ok {
+		return nil, nil, false
+	}
+	if so.ResumeFailures >= maxResumeFailures || m.now().Sub(so.Created) > maxOrderAge {
+		m.log.Warn("acme giving up on a stored order", "domain", d, "resume_failures", so.ResumeFailures)
+		m.clearOrder(d)
+		return nil, nil, false
+	}
+	res, err = m.resumeOrder(ctx, parent, d, acct, so)
+	switch {
+	case err == nil && old != nil && bytes.Equal(res.cert.Leaf.Raw, old.Leaf.Raw):
+		// Left behind when clearing it failed: it holds what is already
+		// served, so renewing needs a new order.
+		m.log.Info("acme stored order holds the served certificate; placing a new order", "domain", d)
+		m.clearOrder(d)
+		return nil, nil, false
+	case err == nil:
+		return res, nil, true
+	case isProblemType(err, acme.ProblemTypeAccountDoesNotExist):
+		return nil, err, true
+	case errors.Is(err, errNotResumable) || m.definitive(err):
+		_, detail := describe(err, nil)
+		m.log.Info("acme stored order not reusable; placing a new order", "domain", d, "detail", detail)
+		m.clearOrder(d)
+		return nil, nil, false
+	}
+	so.ResumeFailures++
+	if serr := m.store.SaveOrder(d, so); serr != nil {
+		m.log.Warn("acme stored order not updated", "domain", d, "error", serr)
+	}
+	return nil, err, true
+}
+
+func (m *Manager) resumeOrder(ctx, parent context.Context, d string, acct acme.Account, so StoredOrder) (*issued, error) {
+	o, err := m.client.GetOrder(ctx, acct, acme.Order{Location: so.URL})
+	if err != nil {
+		return nil, err
+	}
+	if !o.Expires.IsZero() && !o.Expires.After(m.now()) {
+		return nil, errNotResumable
+	}
+	m.log.Info("acme resuming a stored order", "domain", d, "status", o.Status)
+	switch o.Status {
+	case acme.StatusReady:
+		key, err := parseKey(so.Key)
+		if err != nil {
+			return nil, localf("stored order key: %w", err)
+		}
+		return m.finalize(ctx, parent, d, acct, o, key, so.Key)
+	case acme.StatusProcessing:
+		if o, err = m.pollOrder(ctx, acct, o); err != nil {
+			return nil, err
+		}
+	}
+	if o.Status != acme.StatusValid || o.Certificate == "" {
+		return nil, errNotResumable
+	}
+	return m.download(ctx, d, acct, o.Certificate, so.Key)
+}
+
+// pollOrder waits for a processing order to settle, within the attempt.
+func (m *Manager) pollOrder(ctx context.Context, acct acme.Account, o acme.Order) (acme.Order, error) {
+	for o.Status == acme.StatusProcessing {
+		select {
+		case <-ctx.Done():
+			return o, ctx.Err()
+		case <-time.After(m.pause):
+		}
+		var err error
+		if o, err = m.client.GetOrder(ctx, acct, o); err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
+
+func (m *Manager) clearOrder(d string) {
+	if err := m.store.ClearOrder(d); err != nil {
+		m.log.Warn("acme stored order not removed", "domain", d, "error", err)
+	}
 }
 
 func (m *Manager) authorize(ctx context.Context, d string, acct acme.Account, authzURL string, run *attemptRun) error {
@@ -675,9 +777,9 @@ func (m *Manager) download(ctx context.Context, d string, acct acme.Account, cer
 		}
 		chains, err = m.client.GetCertificateChain(ctx, acct, certURL)
 		if err == nil && len(chains) == 0 {
-			err = errors.New("CA returned no certificate chain")
+			err = localf("CA returned no certificate chain")
 		}
-		if err == nil || !isTransient(err) {
+		if err == nil || m.definitive(err) {
 			break
 		}
 	}
@@ -687,7 +789,7 @@ func (m *Manager) download(ctx context.Context, d string, acct acme.Account, cer
 	c := chains[0]
 	cert, err := checkIssued(d, c.ChainPEM, keyPEM, m.now())
 	if err != nil {
-		return nil, err
+		return nil, localError{err}
 	}
 	res := &issued{cert: cert, chain: c.ChainPEM, key: keyPEM}
 	// acmez fetches ARI with the chain when the directory offers it.
@@ -713,7 +815,7 @@ func (m *Manager) install(d string, res *issued) {
 	st := m.state[d]
 	st.cert, st.meta = res.cert, meta
 	st.attempts = st.attempts.Succeeded()
-	st.caUntil, st.lastError, st.retry = time.Time{}, "", false
+	st.lastError, st.retry = "", false
 	st.nextARI = NextARICheck(now, 0, m.rnd)
 	a := st.attempts
 	m.mu.Unlock()
@@ -733,11 +835,16 @@ func (m *Manager) install(d string, res *issued) {
 }
 
 // fail records a failed attempt. The schedule comes from Attempts.Failed;
-// the CA's Retry-After, when the failing response had one, is a floor.
+// the CA's Retry-After, when the response that failed had one, is kept as
+// well. A Retry that arrived during the attempt stays pending, so the next
+// cycle applies it.
 func (m *Manager) fail(d string, err error, run *attemptRun) {
 	now := m.now()
 	typ, detail := describe(err, run.secrets)
-	ra := m.headers.retryAfter(now)
+	var ra time.Duration
+	if !errors.As(err, new(localError)) {
+		ra = m.headers.retryAfter(now)
+	}
 	operator := OperatorClass(typ)
 	msg := detail
 	if typ != "" {
@@ -747,10 +854,7 @@ func (m *Manager) fail(d string, err error, run *attemptRun) {
 	m.mu.Lock()
 	st := m.state[d]
 	st.attempts = st.attempts.Failed(now, ra, operator)
-	if ra > 0 {
-		st.caUntil = now.Add(min(ra, maxRetryAfter))
-	}
-	st.lastError, st.retry = msg, false
+	st.lastError = msg
 	renewal := st.cert != nil
 	a := st.attempts
 	m.mu.Unlock()
@@ -862,13 +966,39 @@ func problemOf(err error) (acme.Problem, bool) {
 	return acme.Problem{}, false
 }
 
-// isTransient reports whether retrying within the attempt may help: not
-// for a 4xx problem, which the CA will repeat.
-func isTransient(err error) bool {
-	if p, ok := problemOf(err); ok {
-		return p.Status == 0 || p.Status >= 500
+func isProblemType(err error, typ string) bool {
+	p, ok := problemOf(err)
+	return ok && p.Type == typ
+}
+
+// localError marks a failure of Mellomting's own (storage, a certificate
+// that fails its checks, a ceiling) rather than a CA response, so no CA
+// Retry-After is attributed to it.
+type localError struct{ err error }
+
+func (e localError) Error() string { return e.err.Error() }
+func (e localError) Unwrap() error { return e.err }
+
+func localf(format string, args ...any) error {
+	return localError{fmt.Errorf(format, args...)}
+}
+
+// definitive reports whether err is an answer that retrying will not
+// change: a 4xx from the CA, with or without a problem document, or a local
+// failure. A lost connection, a 5xx or a timeout is not.
+func (m *Manager) definitive(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
-	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+	if errors.As(err, new(localError)) {
+		return true
+	}
+	if p, ok := problemOf(err); ok {
+		// Status 0: a problem carried inside an order or authorization.
+		return p.Status < 500
+	}
+	s := m.headers.lastStatus()
+	return s >= 400 && s < 500
 }
 
 // describe turns an error into a problem type and a detail fit for a log
@@ -888,40 +1018,48 @@ func describe(err error, secrets []string) (typ, detail string) {
 	return typ, capDetail(detail, maxDetail)
 }
 
-// headerRecorder wraps the CA client's transport to keep the Date of the
-// last response, for the clock-skew check, and the Retry-After of the last
-// error response, which acmez does not pass on.
+// headerRecorder wraps the CA client's transport to keep what acmez does
+// not pass on: the Date of the last response, for the clock-skew check, and
+// the status and Retry-After of the last round trip, which belong to the
+// response that failed when a call fails.
 type headerRecorder struct {
 	inner http.RoundTripper
 
 	mu      sync.Mutex
 	date    time.Time
+	status  int // 0 after a round trip with no response
 	raValue string
 	raDate  time.Time
 }
 
 func (h *headerRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := h.inner.RoundTrip(r)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.status, h.raValue, h.raDate = 0, "", time.Time{}
 	if err != nil {
 		return resp, err
 	}
 	date, _ := http.ParseTime(resp.Header.Get("Date"))
-	h.mu.Lock()
 	if !date.IsZero() {
 		h.date = date
 	}
+	h.status, h.raDate = resp.StatusCode, date
 	if resp.StatusCode >= 400 {
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			h.raValue, h.raDate = ra, date
-		}
+		h.raValue = resp.Header.Get("Retry-After")
 	}
-	h.mu.Unlock()
 	return resp, nil
+}
+
+func (h *headerRecorder) lastStatus() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.status
 }
 
 func (h *headerRecorder) reset() {
 	h.mu.Lock()
-	h.date, h.raValue, h.raDate = time.Time{}, "", time.Time{}
+	h.date, h.status, h.raValue, h.raDate = time.Time{}, 0, "", time.Time{}
 	h.mu.Unlock()
 }
 
