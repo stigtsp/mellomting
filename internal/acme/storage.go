@@ -1,0 +1,418 @@
+package acme
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"mellomting/internal/securefile"
+)
+
+// maxFileSize bounds every read from the storage directory.
+const maxFileSize = 1 << 20
+
+const (
+	fileCert     = "certificate.pem"
+	fileKey      = "certificate.key"
+	fileMeta     = "certificate.json"
+	fileOrder    = "order.json"
+	fileAttempts = "attempts.json"
+	fileAcctKey  = "account.key"
+	fileAcctURL  = "account.json"
+)
+
+// IssuerDir names the per-issuer directory: the directory URL's host and
+// path with "/" as "-". A port other than 443 is kept as host_port. Anything
+// outside a conservative character set becomes "_", so the name is always one
+// path element.
+func IssuerDir(directoryURL string) string {
+	u, err := url.Parse(directoryURL)
+	if err != nil {
+		return "issuer"
+	}
+	host := strings.ToLower(u.Hostname())
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	name := strings.TrimRight(host+strings.ReplaceAll(u.Path, "/", "-"), "-")
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
+			return r
+		}
+		return '_'
+	}, name)
+	if name == "" || strings.Trim(name, ".") == "" {
+		return "issuer"
+	}
+	return name
+}
+
+// Store is the on-disk state of one issuer under one storage directory. It
+// does no locking: one goroutine owns all issuance, and one Mellomting owns
+// the directory.
+type Store struct {
+	parent string // storage_dir
+	issuer string // IssuerDir name
+	root   string // parent/issuer
+	fresh  map[string]bool
+}
+
+// OpenStore creates storageDir/<issuer>/<domain> (0700) for every domain and
+// records which were created now. Directories are made here and nowhere
+// else: the sandbox applied afterwards denies mkdir.
+func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error) {
+	if !filepath.IsAbs(storageDir) {
+		return nil, fmt.Errorf("acme storage_dir %q is not absolute", storageDir)
+	}
+	issuer := IssuerDir(directoryURL)
+	s := &Store{
+		parent: filepath.Clean(storageDir),
+		issuer: issuer,
+		root:   filepath.Join(filepath.Clean(storageDir), issuer),
+		fresh:  make(map[string]bool, len(domains)),
+	}
+	if err := os.MkdirAll(s.root, 0o700); err != nil {
+		return nil, fmt.Errorf("acme storage: %w", err)
+	}
+	if err := requireDir(s.root); err != nil {
+		return nil, err
+	}
+	for _, d := range domains {
+		if d == "" || d == "." || d == ".." || strings.ContainsAny(d, "/\\\x00") || strings.Contains(d, "..") {
+			return nil, fmt.Errorf("acme storage: %q is not a usable directory name", d)
+		}
+		dir := filepath.Join(s.root, d)
+		fi, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return nil, fmt.Errorf("acme storage: %w", err)
+			}
+			s.fresh[d] = true
+		case err != nil:
+			return nil, fmt.Errorf("acme storage: %w", err)
+		case !fi.IsDir():
+			return nil, fmt.Errorf("acme storage: %s is not a directory", dir)
+		}
+	}
+	return s, nil
+}
+
+func requireDir(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return fmt.Errorf("acme storage: %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("acme storage: %s is not a directory", p)
+	}
+	return nil
+}
+
+// WasNew reports whether OpenStore created the domain's directory, meaning
+// it has never been attempted.
+func (s *Store) WasNew(domain string) bool { return s.fresh[domain] }
+
+func (s *Store) domainDir(domain string) string { return filepath.Join(s.root, domain) }
+
+// tempSuffix is a variable so tests can force a collision.
+var tempSuffix = func() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// writeFileAtomic writes name in dir through a fresh temporary file that is
+// fsynced and renamed into place. The temporary is created O_EXCL and never
+// truncated, so a leftover cannot be clobbered or followed; the directory is
+// not fsynced (a lost last write counts as a failed attempt).
+func writeFileAtomic(dir, name string, data []byte) (err error) {
+	var f *os.File
+	var tmp string
+	for range 8 {
+		tmp = filepath.Join(dir, "."+name+".tmp-"+tempSuffix())
+		f, err = os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, name))
+}
+
+// CertMeta is certificate.json.
+type CertMeta struct {
+	NotAfter time.Time `json:"not_after"`
+	ARI      *Window   `json:"ari,omitempty"`
+	RenewAt  time.Time `json:"renew_at"`
+}
+
+func parseCertMeta(b []byte) (CertMeta, error) {
+	var m CertMeta
+	if err := json.Unmarshal(b, &m); err != nil {
+		return CertMeta{}, err
+	}
+	return m, nil
+}
+
+// SaveCert stores the chain, key and metadata. The key goes first so a
+// certificate is never on disk without its key.
+func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) error {
+	dir := s.domainDir(domain)
+	mb, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(dir, fileKey, keyPEM); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(dir, fileCert, chainPEM); err != nil {
+		return err
+	}
+	return writeFileAtomic(dir, fileMeta, mb)
+}
+
+// LoadCert reads the domain's certificate. It refuses one whose leaf does
+// not name exactly the domain. Unreadable metadata does not make a usable
+// certificate unusable: the metadata falls back to the leaf's expiry with no
+// ARI window and no renewal time, which the scheduler treats as due by the
+// default rule.
+func (s *Store) LoadCert(domain string) (*tls.Certificate, CertMeta, error) {
+	return loadCertFrom(s.domainDir(domain), domain)
+}
+
+func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
+	chain, err := securefile.ReadPublic(filepath.Join(dir, fileCert), maxFileSize)
+	if err != nil {
+		return nil, CertMeta{}, err
+	}
+	key, err := securefile.Read(filepath.Join(dir, fileKey), maxFileSize)
+	if err != nil {
+		return nil, CertMeta{}, err
+	}
+	cert, err := tls.X509KeyPair(chain, key)
+	if err != nil {
+		return nil, CertMeta{}, err
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, CertMeta{}, err
+	}
+	if !namesExactly(leaf, domain) {
+		return nil, CertMeta{}, fmt.Errorf("certificate does not name exactly %s", domain)
+	}
+	cert.Leaf = leaf
+	meta := CertMeta{NotAfter: leaf.NotAfter}
+	if mb, err := securefile.ReadPublic(filepath.Join(dir, fileMeta), maxFileSize); err == nil {
+		if m, err := parseCertMeta(mb); err == nil && !m.NotAfter.IsZero() {
+			meta = m
+		}
+	}
+	return &cert, meta, nil
+}
+
+func namesExactly(leaf *x509.Certificate, domain string) bool {
+	return len(leaf.DNSNames) == 1 && strings.EqualFold(leaf.DNSNames[0], domain) &&
+		len(leaf.IPAddresses) == 0 && len(leaf.EmailAddresses) == 0 && len(leaf.URIs) == 0
+}
+
+// parseAttempts decodes attempts.json. On any error it returns the "failed
+// just now" record alongside it, so a caller that only logs the error is
+// still safe.
+func parseAttempts(b []byte, now time.Time) (Attempts, error) {
+	var a Attempts
+	if err := json.Unmarshal(b, &a); err != nil || a.Failures < 0 {
+		if err == nil {
+			err = errors.New("negative failure count")
+		}
+		return Attempts{}.Failed(now, 0, false), err
+	}
+	return a, nil
+}
+
+// LoadAttempts returns the domain's record. A directory created in this run
+// means never attempted. In an older directory a missing or unreadable record
+// means the last attempt failed just now, so a restart never resets the
+// backoff; the error is for logging and the value is always safe to use.
+func (s *Store) LoadAttempts(domain string, now time.Time) (Attempts, error) {
+	b, err := securefile.ReadPublic(filepath.Join(s.domainDir(domain), fileAttempts), maxFileSize)
+	if err != nil {
+		if s.fresh[domain] && errors.Is(err, fs.ErrNotExist) {
+			return Attempts{}, nil
+		}
+		return Attempts{}.Failed(now, 0, false), err
+	}
+	return parseAttempts(b, now)
+}
+
+func (s *Store) SaveAttempts(domain string, a Attempts) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.domainDir(domain), fileAttempts, b)
+}
+
+type orderFile struct {
+	URL string `json:"url"`
+	Key string `json:"key"`
+}
+
+// SaveOrder records the in-flight order and the certificate key chosen for
+// it, so a restart can resume rather than place a second order.
+func (s *Store) SaveOrder(domain, orderURL string, keyPEM []byte) error {
+	b, err := json.Marshal(orderFile{URL: orderURL, Key: string(keyPEM)})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.domainDir(domain), fileOrder, b)
+}
+
+// LoadOrder returns the stored order. ok is false when there is none or it
+// cannot be trusted (unreadable, malformed, or readable by others, since it
+// carries a private key).
+func (s *Store) LoadOrder(domain string) (orderURL string, keyPEM []byte, ok bool) {
+	b, err := securefile.Read(filepath.Join(s.domainDir(domain), fileOrder), maxFileSize)
+	if err != nil {
+		return "", nil, false
+	}
+	var o orderFile
+	if json.Unmarshal(b, &o) != nil || o.URL == "" || o.Key == "" {
+		return "", nil, false
+	}
+	return o.URL, []byte(o.Key), true
+}
+
+// ClearOrder removes the stored order; a missing one is not an error.
+func (s *Store) ClearOrder(domain string) error {
+	err := os.Remove(filepath.Join(s.domainDir(domain), fileOrder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// SaveAccountKey writes the account key (ECDSA P-256, PKCS#8 PEM).
+func (s *Store) SaveAccountKey(key crypto.Signer) error {
+	k, ok := key.(*ecdsa.PrivateKey)
+	if !ok || k.Curve != elliptic.P256() {
+		return errors.New("account key must be ECDSA P-256")
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.root, fileAcctKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func (s *Store) SaveAccountURL(accountURL string) error {
+	b, err := json.Marshal(struct {
+		URL string `json:"url"`
+	}{accountURL})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.root, fileAcctURL, b)
+}
+
+// LoadAccount returns the account key and URL. A missing key is an error
+// wrapping fs.ErrNotExist. A key without a URL is returned with an empty URL:
+// the key is written before registering, so that is the state after a crash
+// in between.
+func (s *Store) LoadAccount() (key crypto.Signer, accountURL string, err error) {
+	kb, err := securefile.Read(filepath.Join(s.root, fileAcctKey), maxFileSize)
+	if err != nil {
+		return nil, "", err
+	}
+	block, _ := pem.Decode(kb)
+	if block == nil {
+		return nil, "", errors.New("account key is not PEM")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("account key: %w", err)
+	}
+	k, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || k.Curve != elliptic.P256() {
+		return nil, "", errors.New("account key is not ECDSA P-256")
+	}
+	ub, err := securefile.ReadPublic(filepath.Join(s.root, fileAcctURL), maxFileSize)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return k, "", nil
+		}
+		return nil, "", err
+	}
+	var a struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(ub, &a); err != nil {
+		return nil, "", fmt.Errorf("account url: %w", err)
+	}
+	return k, a.URL, nil
+}
+
+// PreviousIssuerCerts returns, for the given domains, certificates stored
+// under other issuer directories of the same storage directory that are still
+// valid at now and name exactly that domain. It is what keeps serving after
+// directory_url changes. Where several issuers hold one, the latest expiry
+// wins. Only real directories are scanned, one level deep.
+func (s *Store) PreviousIssuerCerts(domains []string, now time.Time) map[string]*tls.Certificate {
+	out := map[string]*tls.Certificate{}
+	ents, err := os.ReadDir(s.parent)
+	if err != nil {
+		return out
+	}
+	slices.SortFunc(ents, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, e := range ents {
+		if !e.IsDir() || e.Name() == s.issuer {
+			continue
+		}
+		for _, d := range domains {
+			dir := filepath.Join(s.parent, e.Name(), d)
+			if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+				continue
+			}
+			cert, _, err := loadCertFrom(dir, d)
+			if err != nil || !cert.Leaf.NotAfter.After(now) {
+				continue
+			}
+			if cur := out[d]; cur == nil || cert.Leaf.NotAfter.After(cur.Leaf.NotAfter) {
+				out[d] = cert
+			}
+		}
+	}
+	return out
+}

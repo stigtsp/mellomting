@@ -1,0 +1,486 @@
+package acme
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"io/fs"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testDirectory = "https://ca.example/directory"
+
+type testCert struct {
+	chain, key []byte
+	notAfter   time.Time
+}
+
+func makeCert(t *testing.T, notAfter time.Time, names ...string) testCert {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: names[0]},
+		DNSNames:     names,
+		NotBefore:    notAfter.Add(-90 * 24 * time.Hour),
+		NotAfter:     notAfter,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testCert{
+		chain:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		key:      pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}),
+		notAfter: notAfter.UTC().Truncate(time.Second),
+	}
+}
+
+func openTestStore(t *testing.T, dir string, domains ...string) *Store {
+	t.Helper()
+	s, err := OpenStore(dir, testDirectory, domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestIssuerDir(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://acme-v02.api.letsencrypt.org/directory": "acme-v02.api.letsencrypt.org-directory",
+		"https://ca.example/":                            "ca.example",
+		"https://ca.example":                             "ca.example",
+		"https://ca.example:8443/acme/dir/":              "ca.example_8443-acme-dir",
+		"https://ca.example:443/directory":               "ca.example-directory",
+	} {
+		if got := IssuerDir(in); got != want {
+			t.Errorf("IssuerDir(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOpenStoreCreatesAndRecordsNew(t *testing.T) {
+	root := t.TempDir()
+	s := openTestStore(t, root, "a.example", "b.example")
+	for _, d := range []string{"a.example", "b.example"} {
+		fi, err := os.Stat(filepath.Join(root, IssuerDir(testDirectory), d))
+		if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("%s: %v %v", d, fi, err)
+		}
+		if !s.WasNew(d) {
+			t.Errorf("%s should be new", d)
+		}
+	}
+	s = openTestStore(t, root, "a.example", "c.example")
+	if s.WasNew("a.example") || !s.WasNew("c.example") {
+		t.Error("WasNew after reopen wrong")
+	}
+	if s.WasNew("unknown.example") {
+		t.Error("unknown domain must not be new")
+	}
+}
+
+func TestOpenStoreRefuses(t *testing.T) {
+	if _, err := OpenStore("relative/dir", testDirectory, []string{"a.example"}); err == nil {
+		t.Error("relative storage dir accepted")
+	}
+	for _, bad := range []string{"", "a/b", "..", ".", "a..b/c"} {
+		if _, err := OpenStore(t.TempDir(), testDirectory, []string{bad}); err == nil {
+			t.Errorf("domain %q accepted", bad)
+		}
+	}
+	root := t.TempDir()
+	issuer := filepath.Join(root, IssuerDir(testDirectory))
+	if err := os.MkdirAll(issuer, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(issuer, "file.example"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(root, testDirectory, []string{"file.example"}); err == nil {
+		t.Error("regular file as domain dir accepted")
+	}
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(issuer, "link.example")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(root, testDirectory, []string{"link.example"}); err == nil {
+		t.Error("symlink as domain dir accepted")
+	}
+}
+
+func TestAtomicWritePerms(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFileAtomic(dir, "f", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(dir, "f", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "f"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "two" {
+		t.Errorf("content %q", b)
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 {
+		t.Errorf("leftover files: %v", ents)
+	}
+}
+
+func TestAtomicWriteNoTruncate(t *testing.T) {
+	dir := t.TempDir()
+	old := tempSuffix
+	defer func() { tempSuffix = old }()
+	n := 0
+	tempSuffix = func() string {
+		n++
+		if n == 1 {
+			return "fixed"
+		}
+		return "fresh"
+	}
+	victim := filepath.Join(dir, ".f.tmp-fixed")
+	if err := os.WriteFile(victim, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(dir, "f", []byte("data")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "precious" {
+		t.Errorf("existing temp file was touched: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "data" {
+		t.Errorf("content %q", b)
+	}
+}
+
+func TestAtomicWriteGivesUp(t *testing.T) {
+	dir := t.TempDir()
+	old := tempSuffix
+	defer func() { tempSuffix = old }()
+	tempSuffix = func() string { return "same" }
+	if err := os.WriteFile(filepath.Join(dir, ".f.tmp-same"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(dir, "f", []byte("x")); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestAtomicWriteCleansUpOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	// Renaming a file over a non-empty directory fails.
+	if err := os.MkdirAll(filepath.Join(dir, "f", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(dir, "f", []byte("x")); err == nil {
+		t.Fatal("expected error")
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 {
+		t.Errorf("temp file left behind: %v", ents)
+	}
+}
+
+func TestCertRoundTrip(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(48*time.Hour), "a.example")
+	meta := CertMeta{
+		NotAfter: c.notAfter,
+		ARI:      &Window{Start: t0, End: t0.Add(time.Hour)},
+		RenewAt:  t0.Add(30 * time.Minute),
+	}
+	if err := s.SaveCert("a.example", c.chain, c.key, meta); err != nil {
+		t.Fatal(err)
+	}
+	cert, got, err := s.LoadCert("a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert.Leaf == nil || got.ARI == nil || !got.ARI.Start.Equal(meta.ARI.Start) || !got.RenewAt.Equal(meta.RenewAt) || !got.NotAfter.Equal(meta.NotAfter) {
+		t.Errorf("round trip: %+v", got)
+	}
+	fi, _ := os.Stat(filepath.Join(s.root, "a.example", "certificate.key"))
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("key mode %v", fi.Mode())
+	}
+}
+
+func TestLoadCertMissing(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	if _, _, err := s.LoadCert("a.example"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("want ErrNotExist, got %v", err)
+	}
+}
+
+func TestLoadCertNameMismatch(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "b.example")
+	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
+	if err := s.SaveCert("b.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("b.example"); err == nil {
+		t.Fatal("certificate for another name accepted")
+	}
+	two := makeCert(t, time.Now().Add(time.Hour), "b.example", "extra.example")
+	if err := s.SaveCert("b.example", two.chain, two.key, CertMeta{NotAfter: two.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("b.example"); err == nil {
+		t.Fatal("certificate with an extra name accepted")
+	}
+}
+
+func TestLoadCertRefusesOpenKey(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
+	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(s.root, "a.example", "certificate.key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("a.example"); err == nil {
+		t.Fatal("world-readable key accepted")
+	}
+}
+
+func TestLoadCertBadMetaFallsBack(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
+	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.root, "a.example", "certificate.json"), []byte("{garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cert, meta, err := s.LoadCert("a.example")
+	if err != nil || cert == nil {
+		t.Fatalf("usable certificate refused over bad metadata: %v", err)
+	}
+	if !meta.NotAfter.Equal(c.notAfter) || !meta.RenewAt.IsZero() || meta.ARI != nil {
+		t.Errorf("fallback meta %+v", meta)
+	}
+}
+
+func TestAttemptsNewVsExisting(t *testing.T) {
+	root := t.TempDir()
+	s := openTestStore(t, root, "a.example")
+	a, err := s.LoadAttempts("a.example", t0)
+	if err != nil || a.Failures != 0 || !a.NextAttempt.IsZero() {
+		t.Fatalf("new dir: %+v %v", a, err)
+	}
+	want := Attempts{}.Failed(t0, 0, false)
+
+	s = openTestStore(t, root, "a.example") // directory now pre-exists
+	a, err = s.LoadAttempts("a.example", t0)
+	if err == nil {
+		t.Error("missing file should report an error for logging")
+	}
+	if a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) {
+		t.Errorf("missing file: %+v, want %+v", a, want)
+	}
+
+	p := filepath.Join(root, IssuerDir(testDirectory), "a.example", "attempts.json")
+	if err := os.WriteFile(p, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err = s.LoadAttempts("a.example", t0)
+	if err == nil || a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) {
+		t.Errorf("garbage: %+v %v", a, err)
+	}
+}
+
+func TestAttemptsRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	s := openTestStore(t, root, "a.example")
+	in := Attempts{}.Ordered(t0).Failed(t0, 0, false)
+	if err := s.SaveAttempts("a.example", in); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, root, "a.example")
+	out, err := s.LoadAttempts("a.example", t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Failures != 1 || !out.NextAttempt.Equal(in.NextAttempt) || len(out.Orders) != 1 || !out.Orders[0].Equal(t0) {
+		t.Errorf("%+v", out)
+	}
+}
+
+func TestOrderRoundTrip(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	if _, _, ok := s.LoadOrder("a.example"); ok {
+		t.Fatal("order before save")
+	}
+	key := []byte("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+	if err := s.SaveOrder("a.example", "https://ca.example/order/1", key); err != nil {
+		t.Fatal(err)
+	}
+	url, k, ok := s.LoadOrder("a.example")
+	if !ok || url != "https://ca.example/order/1" || string(k) != string(key) {
+		t.Errorf("%q %q %v", url, k, ok)
+	}
+	if err := s.ClearOrder("a.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := s.LoadOrder("a.example"); ok {
+		t.Error("order after clear")
+	}
+	if err := s.ClearOrder("a.example"); err != nil {
+		t.Errorf("clearing a missing order: %v", err)
+	}
+}
+
+func TestOrderRefusesOpenKey(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	if err := s.SaveOrder("a.example", "u", []byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(s.root, "a.example", "order.json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := s.LoadOrder("a.example"); ok {
+		t.Error("world-readable order accepted")
+	}
+}
+
+func TestAccountRoundTrip(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	if _, _, err := s.LoadAccount(); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("want ErrNotExist, got %v", err)
+	}
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err := s.SaveAccountKey(k); err != nil {
+		t.Fatal(err)
+	}
+	got, url, err := s.LoadAccount()
+	if err != nil || url != "" {
+		t.Fatalf("key only: %q %v", url, err)
+	}
+	if !got.(*ecdsa.PrivateKey).Equal(k) {
+		t.Error("key differs")
+	}
+	if err := s.SaveAccountURL("https://ca.example/acct/7"); err != nil {
+		t.Fatal(err)
+	}
+	got, url, err = s.LoadAccount()
+	if err != nil || url != "https://ca.example/acct/7" || !got.(*ecdsa.PrivateKey).Equal(k) {
+		t.Fatalf("%q %v", url, err)
+	}
+	fi, _ := os.Stat(filepath.Join(s.root, "account.key"))
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+}
+
+func TestAccountKeyRejections(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	var _ crypto.Signer = (*ecdsa.PrivateKey)(nil)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err := s.SaveAccountKey(p384); err == nil {
+		t.Error("P-384 key saved")
+	}
+	// A key that is not ECDSA must not be read back.
+	if err := os.WriteFile(filepath.Join(s.root, "account.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadAccount(); err == nil {
+		t.Error("junk key accepted")
+	}
+	if err := os.WriteFile(filepath.Join(s.root, "account.key"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(s.root, "account.key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadAccount(); err == nil {
+		t.Error("world-readable key accepted")
+	}
+}
+
+func TestPreviousIssuerCerts(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	old, err := OpenStore(root, "https://old.example/directory", []string{"a.example", "b.example", "c.example", "d.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := makeCert(t, now.Add(48*time.Hour), "a.example")
+	expired := makeCert(t, now.Add(-time.Hour), "b.example")
+	wrong := makeCert(t, now.Add(48*time.Hour), "other.example")
+	for d, c := range map[string]testCert{"a.example": valid, "b.example": expired, "c.example": wrong} {
+		if err := old.SaveCert(d, c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A domain no longer configured must not be loaded.
+	gone := makeCert(t, now.Add(48*time.Hour), "gone.example")
+	if _, err := OpenStore(root, "https://old.example/directory", []string{"gone.example"}); err != nil {
+		t.Fatal(err)
+	}
+	oldGone := openTestStore2(t, root, "https://old.example/directory", "gone.example")
+	if err := oldGone.SaveCert("gone.example", gone.chain, gone.key, CertMeta{NotAfter: gone.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	// A stray file and a symlinked directory next to the issuers are skipped.
+	if err := os.WriteFile(filepath.Join(root, "stray"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cur := openTestStore(t, root, "a.example", "b.example", "c.example", "d.example")
+	got := cur.PreviousIssuerCerts([]string{"a.example", "b.example", "c.example", "d.example"}, now)
+	if len(got) != 1 || got["a.example"] == nil {
+		t.Fatalf("got %v", got)
+	}
+	if got := cur.PreviousIssuerCerts([]string{"a.example"}, now.Add(72*time.Hour)); len(got) != 0 {
+		t.Errorf("expired at now: %v", got)
+	}
+}
+
+func openTestStore2(t *testing.T, root, dir string, domains ...string) *Store {
+	t.Helper()
+	s, err := OpenStore(root, dir, domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestNoTempFilesMentionKeys(t *testing.T) {
+	// SaveCert goes through writeFileAtomic only; nothing but the final names remains.
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
+	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(filepath.Join(s.root, "a.example"))
+	for _, e := range ents {
+		if strings.Contains(e.Name(), "tmp") {
+			t.Errorf("temp file %s", e.Name())
+		}
+	}
+	if len(ents) != 3 {
+		t.Errorf("%d files", len(ents))
+	}
+}
