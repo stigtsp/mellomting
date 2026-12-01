@@ -1030,8 +1030,8 @@ func TestResumeRateLimitedKeepsOrder(t *testing.T) {
 		t.Fatalf("order requests = %d, want 1: a rate-limited resume must not reorder", n)
 	}
 	o, ok := s.LoadOrder("api.example.net")
-	if !ok || o.ResumeFailures != 1 {
-		t.Fatalf("stored order %+v %v, want kept with one resume failure", o, ok)
+	if !ok || o.ResumeFailures != 0 {
+		t.Fatalf("stored order %+v %v, want kept and not counted as a failed resume", o, ok)
 	}
 	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
 	if want := e.clock.Now().Add(time.Hour); !a.RetryAfter.Equal(want) {
@@ -1064,5 +1064,31 @@ func TestReplacesRefusalRetryAfterKeptWhenCeilingStops(t *testing.T) {
 	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
 	if want := e.clock.Now().Add(2 * time.Hour); !a.RetryAfter.Equal(want) {
 		t.Fatalf("RetryAfter = %v, want %v from the refusal", a.RetryAfter, want)
+	}
+}
+
+func TestRateLimitsDoNotAbandonStoredOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.interrupt(m, func() { e.ca.orderGetRA = "60" })
+	for i := 1; i <= 4; i++ {
+		e.clock.Advance(25 * time.Hour)
+		m.cycle(context.Background())
+	}
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: rate limits abandoned the stored order", n)
+	}
+	if o, ok := s.LoadOrder("api.example.net"); !ok || o.ResumeFailures != 0 {
+		t.Fatalf("stored order %+v %v, want kept with no resume failures", o, ok)
+	}
+	// The CA's answer comes back: the same order is resumed.
+	e.ca.set(func() { e.ca.orderGetRA = "" })
+	e.clock.Advance(25 * time.Hour)
+	m.cycle(context.Background())
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1", n)
+	}
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("stored order not resumed: %v", err)
 	}
 }

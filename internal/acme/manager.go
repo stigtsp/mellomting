@@ -671,8 +671,11 @@ func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certifi
 		m.clearOrder(d)
 		return nil, nil, false
 	}
-	if errors.Is(err, context.Canceled) {
-		// Shutdown says nothing about the order.
+	if errors.Is(err, context.Canceled) || m.saysLater(err) {
+		// Shutdown says nothing about the order, and a rate limit only
+		// that the CA wants a pause, which the persisted Retry-After
+		// already gives; counting either could abandon a good order and
+		// cost a duplicate. The age limit still applies.
 		return nil, err, true
 	}
 	so.ResumeFailures++
@@ -1015,19 +1018,27 @@ func (m *Manager) definitive(err error) bool {
 	if errors.As(err, new(localError)) {
 		return true
 	}
+	if m.saysLater(err) {
+		return false
+	}
 	if p, ok := problemOf(err); ok {
-		if p.Type == acme.ProblemTypeRateLimited || p.Type == acme.ProblemTypeBadNonce {
-			return false
-		}
 		// Status 0: a problem carried inside an order or authorization.
-		return p.Status < 500 && !retryLater(p.Status)
+		return p.Status < 500
 	}
 	s := m.headers.lastStatus()
-	return s >= 400 && s < 500 && !retryLater(s)
+	return s >= 400 && s < 500
 }
 
-func retryLater(status int) bool {
-	return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+// saysLater reports whether the CA answered "not now": rate limiting, a
+// request timeout or a stale nonce.
+func (m *Manager) saysLater(err error) bool {
+	later := func(status int) bool {
+		return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout
+	}
+	if p, ok := problemOf(err); ok {
+		return p.Type == acme.ProblemTypeRateLimited || p.Type == acme.ProblemTypeBadNonce || later(p.Status)
+	}
+	return err != nil && !errors.As(err, new(localError)) && later(m.headers.lastStatus())
 }
 
 // describe turns an error into a problem type and a detail fit for a log
