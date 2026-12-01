@@ -28,6 +28,9 @@ var serviceTemplate string
 //go:embed mellomting.logrotate
 var logrotateAsset []byte
 
+//go:embed mellomting-acme.conf
+var acmeDropInAsset []byte
+
 //go:embed mellomting-config.yaml.example
 var configTemplateAsset []byte
 
@@ -42,6 +45,13 @@ func RenderService(binaryPath string) string {
 // Logrotate returns the accounting-log rotation policy (PLAN §42).
 func Logrotate() []byte {
 	return logrotateAsset
+}
+
+// ACMEDropIn returns the unit drop-in that lets serve bind ports 80 and
+// 443 for tls.acme. It is byte-identical to deploy/mellomting-acme.conf
+// (asserted by the sync test).
+func ACMEDropIn() []byte {
+	return acmeDropInAsset
 }
 
 // ConfigTemplate returns the scaffold written into the config directory

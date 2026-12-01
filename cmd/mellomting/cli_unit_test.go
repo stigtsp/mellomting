@@ -464,3 +464,84 @@ models:
 		t.Fatalf("host enforceable=%v but result says otherwise:\n%s", enforceable, out)
 	}
 }
+
+func TestACMEFindingsStorageOutsideStateDir(t *testing.T) {
+	acme := func(dir string) *config.Config {
+		c := &config.Config{}
+		c.Server.TLS.ACME = &config.ACME{StorageDir: dir}
+		return c
+	}
+	cases := []struct {
+		name   string
+		cfg    *config.Config
+		system bool
+		warn   bool
+	}{
+		{"outside, system", acme("/srv/acme"), true, true},
+		{"inside, system", acme("/var/lib/mellomting/acme"), true, false},
+		{"sibling prefix, system", acme("/var/lib/mellomting-x/acme"), true, true},
+		{"default, system", acme(""), true, false},
+		{"outside, user", acme("/srv/acme"), false, false},
+		{"no acme", &config.Config{}, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			warns, errs := acmeFindings(c.cfg, c.system, false)
+			if len(errs) != 0 {
+				t.Fatalf("errs = %v", errs)
+			}
+			if (len(warns) == 1) != c.warn || len(warns) > 1 {
+				t.Fatalf("warns = %v, want warning: %v", warns, c.warn)
+			}
+			if c.warn && !strings.Contains(warns[0], "ProtectSystem=strict") {
+				t.Errorf("warning %q does not name ProtectSystem=strict", warns[0])
+			}
+		})
+	}
+}
+
+func TestConfigCheckWarnsStorageOutsideStateDir(t *testing.T) {
+	base := writeCLIConfig(t)
+	data, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.Replace(string(data), "    network: unix\n    address: /run/mellomting/mellomting.sock\n    mode: \"0660\"\n",
+		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      domains: [llm.example.net]\n      storage_dir: /srv/acme\n", 1)
+	cfgPath := filepath.Join(filepath.Dir(base), "acme.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := systemConfigPath
+	systemConfigPath = cfgPath
+	t.Cleanup(func() { systemConfigPath = old })
+	code, _, errOut := captureOutput(t, func() int {
+		return configCmd([]string{"check", "-config", cfgPath})
+	})
+	if cgoEnabled {
+		if code != 1 {
+			t.Fatalf("cgo build: exit = %d, want 1", code)
+		}
+		return
+	}
+	if code != 0 {
+		t.Fatalf("exit = %d: %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "ProtectSystem=strict") {
+		t.Fatalf("stderr = %q, want ProtectSystem=strict warning", errOut)
+	}
+}
+
+func TestConfigCheckReportsCgo(t *testing.T) {
+	c := &config.Config{}
+	c.Server.TLS.ACME = &config.ACME{}
+	if _, errs := acmeFindings(c, false, true); len(errs) != 1 || !strings.Contains(errs[0], "cgo") {
+		t.Fatalf("cgo build with acme: errs = %v", errs)
+	}
+	if _, errs := acmeFindings(c, false, false); len(errs) != 0 {
+		t.Fatalf("non-cgo build: errs = %v", errs)
+	}
+	if _, errs := acmeFindings(&config.Config{}, false, true); len(errs) != 0 {
+		t.Fatalf("cgo build without acme: errs = %v", errs)
+	}
+}

@@ -102,15 +102,27 @@ func configCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: config %s: unexpected arguments %q\n", sub, fs.Args())
 		return 2
 	}
-	resolved, _, err := ResolveConfigPath(configPath)
+	resolved, origin, err := ResolveConfigPath(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: config %s failed: %v\n", sub, err)
 		return 1
 	}
 
 	if sub == "check" {
-		if _, err := config.Load(resolved); err != nil {
+		cfg, err := config.Load(resolved)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: config %s failed: %v\n", sub, err)
+			return 1
+		}
+		system := origin == originSystem || resolved == systemConfigPath
+		warns, errs := acmeFindings(cfg, system, cgoEnabled)
+		for _, w := range warns {
+			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)
+		}
+		if len(errs) > 0 {
+			for _, e := range errs {
+				fmt.Fprintf(os.Stderr, "mellomting: config check failed: %s\n", e)
+			}
 			return 1
 		}
 		fmt.Fprintf(os.Stdout, "Configuration at %s is valid.\n", resolved)

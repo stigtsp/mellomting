@@ -822,3 +822,64 @@ func TestIsScaffold(t *testing.T) {
 		t.Fatal("edited scaffold taken for a scaffold")
 	}
 }
+
+func TestEmbeddedACMEDropInMatchesDeploy(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("..", "..", "deploy", "mellomting-acme.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(ACMEDropIn(), want) {
+		t.Error("embedded ACME drop-in differs from deploy/mellomting-acme.conf")
+	}
+	for _, line := range []string{"CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", "AmbientCapabilities=CAP_NET_BIND_SERVICE\n"} {
+		if !strings.Contains(string(want), line) {
+			t.Errorf("drop-in lacks %q", line)
+		}
+	}
+}
+
+func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
+	cases := []struct {
+		name, cfg string
+		want      bool
+	}{
+		{"acme", "server:\n  tls:\n    acme:\n      domains: [a.example.com]\n", true},
+		{"static tls", "server:\n  tls:\n    cert_file: /c\n    key_file: /k\n", false},
+		{"no tls", "server:\n  listen:\n    network: unix\n", false},
+		{"unparseable", "server: [\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(cfg, []byte(c.cfg), 0o640); err != nil {
+				t.Fatal(err)
+			}
+			dropIn := filepath.Join(dir, "mellomting.service.d", "acme.conf")
+			wrote, err := ensureACMEDropIn(cfg, dropIn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, statErr := os.Stat(dropIn)
+			if wrote != c.want || (statErr == nil) != c.want {
+				t.Fatalf("wrote=%v exists=%v, want %v", wrote, statErr == nil, c.want)
+			}
+			if c.want {
+				if st.Mode().Perm() != 0o644 {
+					t.Errorf("mode = %v, want 0644", st.Mode().Perm())
+				}
+				got, _ := os.ReadFile(dropIn)
+				if !bytes.Equal(got, ACMEDropIn()) {
+					t.Error("written drop-in differs from the embedded one")
+				}
+			}
+		})
+	}
+	t.Run("no config", func(t *testing.T) {
+		dir := t.TempDir()
+		wrote, err := ensureACMEDropIn(filepath.Join(dir, "absent.yaml"), filepath.Join(dir, "d", "acme.conf"))
+		if err != nil || wrote {
+			t.Fatalf("wrote=%v err=%v, want false nil", wrote, err)
+		}
+	})
+}

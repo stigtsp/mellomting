@@ -18,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"mellomting/internal/auth"
+	"mellomting/internal/config"
 	"mellomting/internal/securefile"
 )
 
@@ -34,6 +35,8 @@ const (
 	RunDir        = "/run/mellomting"
 	UnitPath      = "/etc/systemd/system/mellomting.service"
 	LogrotatePath = "/etc/logrotate.d/mellomting"
+	// ACMEDropInPath is where the capability drop-in for tls.acme goes.
+	ACMEDropInPath = "/etc/systemd/system/mellomting.service.d/acme.conf"
 )
 
 // UnitName is the systemd unit basename (mellomting.service without the
@@ -85,6 +88,9 @@ type Report struct {
 	ConfigCreated bool
 	PepperCreated bool
 	UsersCreated  bool
+	// ACMEDropIn is set when the capability drop-in for tls.acme was
+	// written because the configuration asks for it.
+	ACMEDropIn bool
 }
 
 // Run performs the systemd provisioning:
@@ -98,7 +104,9 @@ type Report struct {
 //     operator-managed and only a missing artifact it explicitly names at
 //     its exact default path is created;
 //  6. install the unit and logrotate atomically;
-//  7. systemctl daemon-reload so the unit is picked up.
+//  7. write the ACME capability drop-in when the existing configuration
+//     has tls.acme;
+//  8. systemctl daemon-reload so the unit and drop-in are picked up.
 //
 // Every step is create-only-if-absent. It reports what was created so the
 // installer can say what was set up and what was already present.
@@ -153,6 +161,11 @@ func (p *Provision) Run() (r Report, err error) {
 		return Report{}, err
 	}
 	if err := writeFileAtomic(string(Logrotate()), LogrotatePath, 0o644); err != nil {
+		return Report{}, err
+	}
+
+	r.ACMEDropIn, err = ensureACMEDropIn(ConfigPath, ACMEDropInPath)
+	if err != nil {
 		return Report{}, err
 	}
 
@@ -307,35 +320,63 @@ func ensureAuthArtifacts(configCreated bool, configPath, usersPath, pepperPath s
 // recognizing the fixed default paths they name. On any read or decode
 // failure it returns an error; the caller creates no auth files.
 func referencedAuthPaths(path string) (usersFile, pepperFile string, err error) {
-	st, err := os.Lstat(path)
-	if err != nil {
-		return "", "", err
-	}
-	if !st.Mode().IsRegular() {
-		return "", "", fmt.Errorf("%q is not a regular file", path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, configMaxBytes+1))
-	if err != nil {
-		return "", "", err
-	}
-	if len(data) > configMaxBytes {
-		return "", "", fmt.Errorf("%q exceeds maximum size of %d bytes", path, configMaxBytes)
-	}
 	var doc struct {
 		Auth struct {
 			UsersFile  string `yaml:"users_file"`
 			PepperFile string `yaml:"pepper_file"`
 		} `yaml:"auth"`
 	}
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+	if err := decodeConfigSource(path, &doc); err != nil {
 		return "", "", err
 	}
 	return doc.Auth.UsersFile, doc.Auth.PepperFile, nil
+}
+
+// decodeConfigSource decodes the YAML source of an existing config into
+// out without validating it: a regular file (never a symlink), read up
+// to configMaxBytes.
+func decodeConfigSource(path string, out any) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%q is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, configMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > configMaxBytes {
+		return fmt.Errorf("%q exceeds maximum size of %d bytes", path, configMaxBytes)
+	}
+	return yaml.NewDecoder(bytes.NewReader(data)).Decode(out)
+}
+
+// ensureACMEDropIn writes the capability drop-in when the configuration
+// at configPath has tls.acme. Anything short of that, including a missing
+// or unparseable file, writes nothing: the scaffold has no tls block, and
+// an operator who enables ACME later adds the drop-in by hand (the docs
+// say how). A source parse, not config.Load, for the reason D15 gives
+// referencedAuthPaths.
+func ensureACMEDropIn(configPath, dropInPath string) (bool, error) {
+	var doc struct {
+		Server struct {
+			TLS config.TLS `yaml:"tls"`
+		} `yaml:"server"`
+	}
+	if err := decodeConfigSource(configPath, &doc); err != nil || !config.ACMEConfigured(doc.Server.TLS) {
+		return false, nil
+	}
+	if err := writeFileAtomic(string(ACMEDropIn()), dropInPath, 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // resolveBinary returns the first existing regular file among a fixed
