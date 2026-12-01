@@ -856,9 +856,13 @@ func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
 				t.Fatal(err)
 			}
 			dropIn := filepath.Join(dir, "mellomting.service.d", "acme.conf")
-			wrote, err := ensureACMEDropIn(cfg, dropIn)
+			res, err := ensureACMEDropIn(cfg, dropIn)
 			if err != nil {
 				t.Fatal(err)
+			}
+			wrote := res.Written
+			if c.name == "unparseable" && len(res.Notes) != 1 {
+				t.Errorf("unparseable config: notes = %v, want one", res.Notes)
 			}
 			st, statErr := os.Stat(dropIn)
 			if wrote != c.want || (statErr == nil) != c.want {
@@ -877,9 +881,45 @@ func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
 	}
 	t.Run("no config", func(t *testing.T) {
 		dir := t.TempDir()
-		wrote, err := ensureACMEDropIn(filepath.Join(dir, "absent.yaml"), filepath.Join(dir, "d", "acme.conf"))
-		if err != nil || wrote {
-			t.Fatalf("wrote=%v err=%v, want false nil", wrote, err)
+		res, err := ensureACMEDropIn(filepath.Join(dir, "absent.yaml"), filepath.Join(dir, "d", "acme.conf"))
+		if err != nil || res.Written || len(res.Notes) != 0 {
+			t.Fatalf("res=%+v err=%v, want nothing", res, err)
+		}
+	})
+}
+
+func TestInstallRetiresStaleDropIn(t *testing.T) {
+	const noACME = "server:\n  listen:\n    network: unix\n"
+	setup := func(t *testing.T, content string) (cfg, dropIn string) {
+		dir := t.TempDir()
+		cfg = filepath.Join(dir, "config.yaml")
+		if err := os.WriteFile(cfg, []byte(noACME), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		dropIn = filepath.Join(dir, "acme.conf")
+		if err := os.WriteFile(dropIn, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Run("shipped copy is removed", func(t *testing.T) {
+		cfg, dropIn := setup(t, string(ACMEDropIn()))
+		res, err := ensureACMEDropIn(cfg, dropIn)
+		if err != nil || !res.Removed {
+			t.Fatalf("res=%+v err=%v, want Removed", res, err)
+		}
+		if _, err := os.Stat(dropIn); !os.IsNotExist(err) {
+			t.Errorf("drop-in still present: %v", err)
+		}
+	})
+	t.Run("edited copy is kept with a warning", func(t *testing.T) {
+		cfg, dropIn := setup(t, "[Service]\nAmbientCapabilities=CAP_NET_ADMIN\n")
+		res, err := ensureACMEDropIn(cfg, dropIn)
+		if err != nil || res.Removed || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "widens") {
+			t.Fatalf("res=%+v err=%v, want kept with widening note", res, err)
+		}
+		if _, err := os.Stat(dropIn); err != nil {
+			t.Errorf("drop-in gone: %v", err)
 		}
 	})
 }

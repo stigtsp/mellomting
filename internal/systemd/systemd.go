@@ -91,6 +91,11 @@ type Report struct {
 	// ACMEDropIn is set when the capability drop-in for tls.acme was
 	// written because the configuration asks for it.
 	ACMEDropIn bool
+	// ACMEDropInRemoved is set when a shipped drop-in was retired because
+	// the configuration no longer has tls.acme.
+	ACMEDropInRemoved bool
+	// Notes are warnings about the drop-in for the installer to print.
+	Notes []string
 }
 
 // Run performs the systemd provisioning:
@@ -108,8 +113,9 @@ type Report struct {
 //     has tls.acme;
 //  8. systemctl daemon-reload so the unit and drop-in are picked up.
 //
-// Every step is create-only-if-absent. It reports what was created so the
-// installer can say what was set up and what was already present.
+// Except for the unit, logrotate and ACME drop-in, which are rewritten from
+// the embedded copies, every step is create-only-if-absent. It reports what
+// was done so the installer can say what was set up and what was left.
 func (p *Provision) Run() (r Report, err error) {
 	if err := p.preflight(preflightEnv{
 		goos:          runtime.GOOS,
@@ -164,10 +170,13 @@ func (p *Provision) Run() (r Report, err error) {
 		return Report{}, err
 	}
 
-	r.ACMEDropIn, err = ensureACMEDropIn(ConfigPath, ACMEDropInPath)
+	res, err := ensureACMEDropIn(ConfigPath, ACMEDropInPath)
 	if err != nil {
 		return Report{}, err
 	}
+	r.ACMEDropIn = res.Written
+	r.ACMEDropInRemoved = res.Removed
+	r.Notes = res.Notes
 
 	systemctlPath, err := resolveBinary("systemctl", "/usr/bin/systemctl", "/bin/systemctl")
 	if err != nil {
@@ -358,25 +367,58 @@ func decodeConfigSource(path string, out any) error {
 	return yaml.NewDecoder(bytes.NewReader(data)).Decode(out)
 }
 
-// ensureACMEDropIn writes the capability drop-in when the configuration
-// at configPath has tls.acme. Anything short of that, including a missing
-// or unparseable file, writes nothing: the scaffold has no tls block, and
-// an operator who enables ACME later adds the drop-in by hand (the docs
-// say how). A source parse, not config.Load, for the reason D15 gives
-// referencedAuthPaths.
-func ensureACMEDropIn(configPath, dropInPath string) (bool, error) {
+// dropInResult is what ensureACMEDropIn did and what the operator should
+// be told.
+type dropInResult struct {
+	Written, Removed bool
+	Notes            []string
+}
+
+// ensureACMEDropIn keeps the capability drop-in in step with the config at
+// configPath. With tls.acme it writes the drop-in. Without, it retires a
+// drop-in this installer wrote (byte-identical to the shipped one) and only
+// warns about any other content, which is the operator's but widens the
+// unit's capabilities. A missing config writes nothing, since the scaffold
+// has no tls block; an operator enabling ACME later adds the drop-in by hand
+// (docs/OPERATIONS.md). An unparseable config is left alone with a note. A
+// source parse, not config.Load, for the reason D15 gives referencedAuthPaths.
+func ensureACMEDropIn(configPath, dropInPath string) (dropInResult, error) {
+	var res dropInResult
 	var doc struct {
 		Server struct {
 			TLS config.TLS `yaml:"tls"`
 		} `yaml:"server"`
 	}
-	if err := decodeConfigSource(configPath, &doc); err != nil || !config.ACMEConfigured(doc.Server.TLS) {
-		return false, nil
+	if err := decodeConfigSource(configPath, &doc); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			res.Notes = append(res.Notes, "the ACME drop-in was not considered because the configuration did not parse")
+		}
+		return res, nil
 	}
-	if err := writeFileAtomic(string(ACMEDropIn()), dropInPath, 0o644); err != nil {
-		return false, err
+	if config.ACMEConfigured(doc.Server.TLS) {
+		if err := writeFileAtomic(string(ACMEDropIn()), dropInPath, 0o644); err != nil {
+			return res, err
+		}
+		res.Written = true
+		return res, nil
 	}
-	return true, nil
+	st, err := os.Lstat(dropInPath)
+	if err != nil || !st.Mode().IsRegular() {
+		return res, nil
+	}
+	existing, err := os.ReadFile(dropInPath)
+	if err != nil {
+		return res, nil
+	}
+	if bytes.Equal(existing, ACMEDropIn()) {
+		if err := os.Remove(dropInPath); err != nil {
+			return res, fmt.Errorf("remove %q: %w", dropInPath, err)
+		}
+		res.Removed = true
+		return res, nil
+	}
+	res.Notes = append(res.Notes, fmt.Sprintf("%s was not written by this installer and widens the unit's capabilities, but the configuration has no tls.acme; remove it if it is not needed", dropInPath))
+	return res, nil
 }
 
 // resolveBinary returns the first existing regular file among a fixed

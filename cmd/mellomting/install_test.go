@@ -522,3 +522,14 @@ func TestCheckStartupFilesAttachCA(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSystemdNextStepsReportsDropIn(t *testing.T) {
+	got := systemdNextSteps("/usr/bin/mellomting", systemd.Report{ACMEDropIn: true})
+	if !strings.Contains(got, systemd.ACMEDropInPath) || !strings.Contains(got, "CAP_NET_BIND_SERVICE") {
+		t.Errorf("output lacks drop-in line: %q", got)
+	}
+	got = systemdNextSteps("/usr/bin/mellomting", systemd.Report{Notes: []string{"careful"}})
+	if !strings.Contains(got, "Note: careful") {
+		t.Errorf("output lacks note: %q", got)
+	}
+}

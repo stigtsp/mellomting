@@ -293,6 +293,15 @@ func performInstall(src, prefix string) (dest string, code int) {
 func systemdNextSteps(binaryPath string, r systemd.Report) string {
 	var b strings.Builder
 	b.WriteString("Mellomting installed.\n\n")
+	if r.ACMEDropIn {
+		fmt.Fprintf(&b, "Wrote %s: it grants CAP_NET_BIND_SERVICE so serve can bind :80 and :443 for tls.acme, then drops it.\n\n", systemd.ACMEDropInPath)
+	}
+	if r.ACMEDropInRemoved {
+		fmt.Fprintf(&b, "Removed %s: the configuration no longer has tls.acme.\n\n", systemd.ACMEDropInPath)
+	}
+	for _, n := range r.Notes {
+		fmt.Fprintf(&b, "Note: %s.\n\n", n)
+	}
 	b.WriteString("Next:\n")
 	fmt.Fprintf(&b, "  sudo editor %s\n", systemd.ConfigPath)
 	fmt.Fprintf(&b, "  sudo %s key create production\n", binaryPath)
