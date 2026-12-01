@@ -84,11 +84,19 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 		issuer: issuer,
 		root:   filepath.Join(filepath.Clean(storageDir), issuer),
 	}
+	// What exists is checked before anything is created, since MkdirAll
+	// would follow a symlinked storage_dir and make the issuer directory
+	// wherever it points. storage_dir may be a symlink (serve's P1 check
+	// compares what it resolves to); the directories below it may not.
+	if err := requireExistingOwnDir(s.parent, os.Stat); err != nil {
+		return nil, err
+	}
+	if err := requireExistingOwnDir(s.root, os.Lstat); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, fmt.Errorf("acme storage: %w", err)
 	}
-	// storage_dir may be a symlink (P1's check in serve has compared what
-	// it resolves to); the directories below it may not.
 	fi, err := os.Stat(s.parent)
 	if err != nil {
 		return nil, fmt.Errorf("acme storage: %w", err)
@@ -149,6 +157,21 @@ func requireDir(p string) error {
 // requireOwnDir refuses a directory another user could have put files in:
 // one owned by someone else, or writable by group or others. What is found
 // there is read as Mellomting's own state.
+// requireExistingOwnDir applies requireOwnDir to p if stat finds it; a p
+// that does not exist yet passes.
+func requireExistingOwnDir(p string, stat func(string) (fs.FileInfo, error)) error {
+	fi, err := stat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("acme storage: %w", err)
+	case !fi.IsDir():
+		return fmt.Errorf("acme storage: %s is not a directory", p)
+	}
+	return requireOwnDir(p, fi)
+}
+
 func requireOwnDir(p string, fi fs.FileInfo) error {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return fmt.Errorf("acme storage: %s is owned by uid %d, not this process's %d", p, st.Uid, os.Geteuid())

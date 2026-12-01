@@ -663,6 +663,29 @@ func TestOpenStoreRefusesWritableDirs(t *testing.T) {
 	}
 }
 
+// A storage_dir that is a symlink to a directory OpenStore refuses gets
+// nothing created there first.
+func TestOpenStoreRefusesBeforeCreating(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "shared")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "acme")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(link, testDirectory, []string{"a.example"}); err == nil || !strings.Contains(err.Error(), "writable") {
+		t.Fatalf("group-writable storage_dir: err = %v", err)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Fatalf("OpenStore created %s in the directory it refused", entries[0].Name())
+	}
+}
+
 func TestRequireOwnDirOwner(t *testing.T) {
 	// The owner check reads the uid from the stat; root's own directory
 	// stands in for another user's unless the test runs as root.
