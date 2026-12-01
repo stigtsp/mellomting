@@ -55,7 +55,12 @@ func makeCert(t *testing.T, notAfter time.Time, names ...string) testCert {
 
 func openTestStore(t *testing.T, dir string, domains ...string) *Store {
 	t.Helper()
-	s, err := OpenStore(dir, testDirectory, domains)
+	return openTestStoreFor(t, dir, testDirectory, domains...)
+}
+
+func openTestStoreFor(t *testing.T, dir, directoryURL string, domains ...string) *Store {
+	t.Helper()
+	s, err := OpenStore(dir, directoryURL, domains)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,28 +427,18 @@ func TestAccountKeyRejections(t *testing.T) {
 func TestPreviousIssuerCerts(t *testing.T) {
 	root := t.TempDir()
 	now := time.Now()
-	old, err := OpenStore(root, "https://old.example/directory", []string{"a.example", "b.example", "c.example", "d.example"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := openTestStoreFor(t, root, "https://old.example/directory", "a.example", "b.example", "c.example", "d.example", "gone.example")
 	valid := makeCert(t, now.Add(48*time.Hour), "a.example")
 	expired := makeCert(t, now.Add(-time.Hour), "b.example")
 	wrong := makeCert(t, now.Add(48*time.Hour), "other.example")
-	for d, c := range map[string]testCert{"a.example": valid, "b.example": expired, "c.example": wrong} {
+	gone := makeCert(t, now.Add(48*time.Hour), "gone.example")
+	// gone.example is not in the configured list below and must not be loaded.
+	for d, c := range map[string]testCert{"a.example": valid, "b.example": expired, "c.example": wrong, "gone.example": gone} {
 		if err := old.SaveCert(d, c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A domain no longer configured must not be loaded.
-	gone := makeCert(t, now.Add(48*time.Hour), "gone.example")
-	if _, err := OpenStore(root, "https://old.example/directory", []string{"gone.example"}); err != nil {
-		t.Fatal(err)
-	}
-	oldGone := openTestStore2(t, root, "https://old.example/directory", "gone.example")
-	if err := oldGone.SaveCert("gone.example", gone.chain, gone.key, CertMeta{NotAfter: gone.notAfter}); err != nil {
-		t.Fatal(err)
-	}
-	// A stray file and a symlinked directory next to the issuers are skipped.
+	// A stray file next to the issuers is skipped.
 	if err := os.WriteFile(filepath.Join(root, "stray"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -458,17 +453,7 @@ func TestPreviousIssuerCerts(t *testing.T) {
 	}
 }
 
-func openTestStore2(t *testing.T, root, dir string, domains ...string) *Store {
-	t.Helper()
-	s, err := OpenStore(root, dir, domains)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-func TestNoTempFilesMentionKeys(t *testing.T) {
-	// SaveCert goes through writeFileAtomic only; nothing but the final names remains.
+func TestSaveCertLeavesOnlyFinalFiles(t *testing.T) {
 	s := openTestStore(t, t.TempDir(), "a.example")
 	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
 	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
@@ -482,5 +467,109 @@ func TestNoTempFilesMentionKeys(t *testing.T) {
 	}
 	if len(ents) != 3 {
 		t.Errorf("%d files", len(ents))
+	}
+}
+
+func TestLoadCertIgnoresStaleMeta(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	a := makeCert(t, time.Now().Add(24*time.Hour), "a.example")
+	b := makeCert(t, time.Now().Add(72*time.Hour), "a.example")
+	metaA := CertMeta{NotAfter: a.notAfter, RenewAt: t0, ARI: &Window{Start: t0, End: t0.Add(time.Hour)}}
+	if err := s.SaveCert("a.example", a.chain, a.key, metaA); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(s.root, "a.example", "certificate.json")
+	saved, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCert("a.example", b.chain, b.key, CertMeta{NotAfter: b.notAfter, RenewAt: t0.Add(1000 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, saved, 0o600); err != nil { // crash before the metadata rename
+		t.Fatal(err)
+	}
+	cert, meta, err := s.LoadCert("a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cert.Leaf.NotAfter.Equal(b.notAfter) || !meta.NotAfter.Equal(b.notAfter) || !meta.RenewAt.IsZero() || meta.ARI != nil {
+		t.Errorf("stale metadata used: %+v", meta)
+	}
+}
+
+func TestKeyFilesRefuseGroupBits(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	c := makeCert(t, time.Now().Add(time.Hour), "a.example")
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err := s.SaveCert("a.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAccountKey(k); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveOrder("a.example", "u", []byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(s.root, "a.example", "certificate.key"),
+		filepath.Join(s.root, "account.key"),
+		filepath.Join(s.root, "a.example", "order.json"),
+	} {
+		if err := os.Chmod(p, 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.LoadCert("a.example"); err == nil {
+		t.Error("0640 certificate.key accepted")
+	}
+	if _, _, err := s.LoadAccount(); err == nil {
+		t.Error("0640 account.key accepted")
+	}
+	if _, _, ok := s.LoadOrder("a.example"); ok {
+		t.Error("0640 order.json accepted")
+	}
+}
+
+func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
+	s := openTestStore(t, t.TempDir(), "a.example")
+	old := makeCert(t, time.Now().Add(24*time.Hour), "a.example")
+	next := makeCert(t, time.Now().Add(72*time.Hour), "a.example")
+	if err := s.SaveCert("a.example", old.chain, old.key, CertMeta{NotAfter: old.notAfter}); err != nil {
+		t.Fatal(err)
+	}
+	// Crash after the key rename, before the chain rename.
+	if err := writeFileAtomic(filepath.Join(s.root, "a.example"), "certificate.key", next.key); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("a.example"); err == nil {
+		t.Fatal("mismatched key accepted")
+	}
+	if err := s.SaveOrder("a.example", "https://ca.example/o/1", old.key); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadCert("a.example"); err != nil {
+		t.Fatalf("order key not tried: %v", err)
+	}
+}
+
+func TestOpenStoreTightensDirModes(t *testing.T) {
+	root := t.TempDir()
+	issuer := filepath.Join(root, IssuerDir(testDirectory))
+	dom := filepath.Join(issuer, "a.example")
+	if err := os.MkdirAll(dom, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(issuer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dom, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	openTestStore(t, root, "a.example")
+	for _, p := range []string{issuer, dom} {
+		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o700 {
+			t.Errorf("%s mode %v", p, fi.Mode().Perm())
+		}
 	}
 }

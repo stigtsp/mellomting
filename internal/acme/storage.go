@@ -12,12 +12,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"mellomting/internal/securefile"
@@ -93,6 +95,9 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 	if err := requireDir(s.root); err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(s.root, 0o700); err != nil {
+		return nil, fmt.Errorf("acme storage: %w", err)
+	}
 	for _, d := range domains {
 		if d == "" || d == "." || d == ".." || strings.ContainsAny(d, "/\\\x00") || strings.Contains(d, "..") {
 			return nil, fmt.Errorf("acme storage: %q is not a usable directory name", d)
@@ -109,6 +114,10 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 			return nil, fmt.Errorf("acme storage: %w", err)
 		case !fi.IsDir():
 			return nil, fmt.Errorf("acme storage: %s is not a directory", dir)
+		default:
+			if err := os.Chmod(dir, 0o700); err != nil {
+				return nil, fmt.Errorf("acme storage: %w", err)
+			}
 		}
 	}
 	return s, nil
@@ -172,6 +181,35 @@ func writeFileAtomic(dir, name string, data []byte) (err error) {
 	return os.Rename(tmp, filepath.Join(dir, name))
 }
 
+// readPrivate reads a file holding key material. It refuses a symlink, a
+// non-regular file and any group or world permission bit, checked on the open
+// descriptor so the file cannot change between check and read.
+func readPrivate(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s has mode %04o: key files must not be accessible by group or others", filepath.Base(path), fi.Mode().Perm())
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxFileSize {
+		return nil, fmt.Errorf("%s exceeds %d bytes", filepath.Base(path), maxFileSize)
+	}
+	return b, nil
+}
+
 // CertMeta is certificate.json.
 type CertMeta struct {
 	NotAfter time.Time `json:"not_after"`
@@ -187,8 +225,10 @@ func parseCertMeta(b []byte) (CertMeta, error) {
 	return m, nil
 }
 
-// SaveCert stores the chain, key and metadata. The key goes first so a
-// certificate is never on disk without its key.
+// SaveCert stores the key, the chain and the metadata, in that order, each
+// by rename. A crash between renames can leave a new key beside the old chain
+// (LoadCert recovers the key from order.json) or a new chain beside the old
+// metadata (LoadCert ignores metadata whose expiry is not the chain's).
 func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) error {
 	dir := s.domainDir(domain)
 	mb, err := json.Marshal(meta)
@@ -205,10 +245,12 @@ func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) 
 }
 
 // LoadCert reads the domain's certificate. It refuses one whose leaf does
-// not name exactly the domain. Unreadable metadata does not make a usable
-// certificate unusable: the metadata falls back to the leaf's expiry with no
-// ARI window and no renewal time, which the scheduler treats as due by the
-// default rule.
+// not name exactly the domain. Metadata that is unreadable, or whose expiry
+// differs from the leaf's (left over from another certificate), is ignored:
+// the metadata falls back to the leaf's expiry with no ARI window and no
+// renewal time, so the scheduler uses its default rule rather than a stale
+// renewal time. If the stored key does not match the chain, the key saved in
+// order.json is tried, which covers a crash between the key and chain writes.
 func (s *Store) LoadCert(domain string) (*tls.Certificate, CertMeta, error) {
 	return loadCertFrom(s.domainDir(domain), domain)
 }
@@ -218,13 +260,21 @@ func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
 	if err != nil {
 		return nil, CertMeta{}, err
 	}
-	key, err := securefile.Read(filepath.Join(dir, fileKey), maxFileSize)
+	key, err := readPrivate(filepath.Join(dir, fileKey))
 	if err != nil {
 		return nil, CertMeta{}, err
 	}
 	cert, err := tls.X509KeyPair(chain, key)
 	if err != nil {
-		return nil, CertMeta{}, err
+		ob, oerr := readPrivate(filepath.Join(dir, fileOrder))
+		var o orderFile
+		if oerr != nil || json.Unmarshal(ob, &o) != nil {
+			return nil, CertMeta{}, err
+		}
+		var err2 error
+		if cert, err2 = tls.X509KeyPair(chain, []byte(o.Key)); err2 != nil {
+			return nil, CertMeta{}, err
+		}
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
@@ -236,7 +286,7 @@ func loadCertFrom(dir, domain string) (*tls.Certificate, CertMeta, error) {
 	cert.Leaf = leaf
 	meta := CertMeta{NotAfter: leaf.NotAfter}
 	if mb, err := securefile.ReadPublic(filepath.Join(dir, fileMeta), maxFileSize); err == nil {
-		if m, err := parseCertMeta(mb); err == nil && !m.NotAfter.IsZero() {
+		if m, err := parseCertMeta(mb); err == nil && m.NotAfter.Equal(leaf.NotAfter) {
 			meta = m
 		}
 	}
@@ -304,7 +354,7 @@ func (s *Store) SaveOrder(domain, orderURL string, keyPEM []byte) error {
 // cannot be trusted (unreadable, malformed, or readable by others, since it
 // carries a private key).
 func (s *Store) LoadOrder(domain string) (orderURL string, keyPEM []byte, ok bool) {
-	b, err := securefile.Read(filepath.Join(s.domainDir(domain), fileOrder), maxFileSize)
+	b, err := readPrivate(filepath.Join(s.domainDir(domain), fileOrder))
 	if err != nil {
 		return "", nil, false
 	}
@@ -352,7 +402,7 @@ func (s *Store) SaveAccountURL(accountURL string) error {
 // the key is written before registering, so that is the state after a crash
 // in between.
 func (s *Store) LoadAccount() (key crypto.Signer, accountURL string, err error) {
-	kb, err := securefile.Read(filepath.Join(s.root, fileAcctKey), maxFileSize)
+	kb, err := readPrivate(filepath.Join(s.root, fileAcctKey))
 	if err != nil {
 		return nil, "", err
 	}
