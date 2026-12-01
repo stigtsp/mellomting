@@ -270,6 +270,10 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 	rid := newRequestID()
 	w.Header().Set("X-Request-ID", rid)
 
+	if s.serveStatic(w, r) {
+		return
+	}
+
 	// Health endpoints: unauthenticated, exempt from inflight limits and
 	// from inference routing (PLAN §69).
 	if r.Method == http.MethodGet {
