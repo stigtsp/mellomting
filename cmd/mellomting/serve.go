@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"mellomting/internal/accounting"
+	"mellomting/internal/acme"
 	"mellomting/internal/adminapi"
 	"mellomting/internal/agent"
 	"mellomting/internal/auth"
@@ -73,7 +74,8 @@ type daemon struct {
 	acc       *accounting.Writer // usage JSONL writer; nil when disabled
 	live      *inflight.Registry // in-flight requests, for `mellomting top`
 	pepper    []byte             // HMAC pepper, loaded once at startup (PLAN §27)
-	tlsConfig *tls.Config        // static listener TLS (PLAN §67); nil when absent
+	tlsConfig *tls.Config        // listener TLS (PLAN §67, §68); nil when absent
+	certs     *acme.Manager      // ACME issuance (PLAN §68); nil without tls.acme
 	agents    *agent.Registry    // attached agents (PLAN §104); nil when disabled
 	// stats serves throughput history on the admin socket; nil without
 	// one, so nothing is recorded that nobody can read.
@@ -124,6 +126,15 @@ func serveCmd(args []string) int {
 		return serveAttach(cfg, log)
 	}
 
+	// Decided before the first bind, the admin socket's included: a cgo
+	// build refuses tls.acme before it holds any socket.
+	system := origin == originSystem || resolved == systemConfigPath
+	if err := prepareACME(cfg, system, os.Getenv); err != nil {
+		log.Error("startup failed", "error_class", "startup")
+		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
+		return 1
+	}
+
 	// The admin socket is bound before the sandbox, as the policy has to
 	// name every listener the daemon keeps answering on, and before the
 	// daemon is built, so a default socket that cannot be bound turns
@@ -158,6 +169,9 @@ func serveCmd(args []string) int {
 	if err != nil {
 		closeAdmin()
 		log.Error("listener failed", "error_class", "listener", "network", cfg.Server.Listen.Network)
+		if d.certs != nil {
+			err = privilegedBindError(err, system)
+		}
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
@@ -166,6 +180,29 @@ func serveCmd(args []string) int {
 	// of the startup secrets (PLAN §57 step 9).
 	if d.tlsConfig != nil {
 		ln = tls.NewListener(ln, d.tlsConfig)
+	}
+	// ACME (PLAN §68): port 80 for HTTP-01, bound before the sandbox like
+	// every listener. With both privileged binds done the capability that
+	// allowed them is dropped, so the confined process holds none whatever
+	// the sandbox mode or ABI.
+	var httpLn net.Listener
+	if d.certs != nil {
+		httpLn, err = mptcpOffListen(http01Address)
+		if err != nil {
+			closeAdmin()
+			_ = ln.Close()
+			log.Error("listener failed", "error_class", "listener", "network", "tcp", "address", http01Address)
+			fmt.Fprintf(os.Stderr, "mellomting: serve: port 80: %v\n", privilegedBindError(err, system))
+			return 1
+		}
+		if err := dropCapabilities(); err != nil {
+			closeAdmin()
+			_ = ln.Close()
+			_ = httpLn.Close()
+			log.Error("startup failed", "error_class", "capabilities")
+			fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
+			return 1
+		}
 	}
 	// FIX-05/M19: there is deliberately NO deferred os.Remove of the Unix
 	// socket path here. Go's net.UnixListener already unlinks the socket
@@ -193,26 +230,54 @@ func serveCmd(args []string) int {
 	// request may be processed. No config/secret file descriptors are
 	// open here (auth.LoadUsers/LoadPepper and securefile.Read close
 	// their own FDs), so the open-file caveat (PLAN §59) is satisfied.
-	if err := applySandbox(cfg, listenerAddrs(ln, adminLn), log); err != nil {
+	if err := applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), log); err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
 		_ = ln.Close()
 		if adminLn != nil {
 			_ = adminLn.Close()
 		}
+		if httpLn != nil {
+			_ = httpLn.Close()
+		}
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
 
+	// The port-80 server starts first, then the ingress, then issuance:
+	// the manager's first order needs port 80 answering.
+	var httpSrv *http.Server
+	httpErr := make(chan error, 1)
+	if httpLn != nil {
+		port := 443
+		if a, ok := ln.Addr().(*net.TCPAddr); ok {
+			port = a.Port
+		}
+		httpSrv = newHTTP01Server(cfg, acme.HTTPHandler(cfg.Server.TLS.ACME.Domains, port, d.certs), d.log)
+		go func() { httpErr <- httpSrv.Serve(httpLn) }()
+		defer func() { _ = httpSrv.Close() }()
+	}
+
 	srv := newHTTPServer(cfg, d.api, d.log)
+	if d.certs != nil {
+		srv.ErrorLog = newHandshakeLog(d.log, time.Now)
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
+
+	stopCerts := func() {}
+	if d.certs != nil {
+		var cctx context.Context
+		cctx, stopCerts = context.WithCancel(context.Background())
+		defer stopCerts()
+		go d.certs.Run(cctx)
+	}
 
 	if adminLn != nil {
 		// Its own server: a slow or wedged admin reader must not touch
 		// the ingress, and the admin socket carries no client traffic
 		// to bound.
 		adminSrv := &http.Server{
-			Handler:           adminapi.Handler(d.live, d.agentLister(), d.statsLister()),
+			Handler:           adminapi.Handler(d.live, d.agentLister(), d.statsLister(), d.certSource()),
 			ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
 		}
 		go func() { _ = adminSrv.Serve(adminLn) }()
@@ -242,14 +307,18 @@ func serveCmd(args []string) int {
 	}
 
 	d.api.SetReady(true)
-	log.Info("mellomting ready",
+	ready := []any{
 		"version", version.String(),
 		"network", cfg.Server.Listen.Network,
 		"address", cfg.Server.Listen.Address,
 		"tls", d.tlsConfig != nil,
 		"backends", len(cfg.Backends),
 		"models", len(cfg.Models),
-	)
+	}
+	if d.certs != nil {
+		ready = append(ready, "acme", true, "acme_domains", len(cfg.Server.TLS.ACME.Domains))
+	}
+	log.Info("mellomting ready", ready...)
 
 	// Signals: SIGINT/SIGTERM start the graceful drain (PLAN §74).
 	// SIGHUP reloads the users file in place (PLAN §30, T-M10) instead of
@@ -273,6 +342,9 @@ func serveCmd(args []string) int {
 				return 1
 			}
 			return 0
+		case err := <-httpErr:
+			log.Error("port 80 server stopped", "error_class", "server", "error", err)
+			return 1
 		case sig := <-sigCh:
 			if sig == syscall.SIGHUP {
 				d.refreshUsers(true)
@@ -283,8 +355,14 @@ func serveCmd(args []string) int {
 	}
 
 	log.Info("shutting down", "grace_period", cfg.Shutdown.GracePeriod.Duration().String())
-	// PLAN §74: 1-2. stop accepting, reject new admissions.
+	// PLAN §74: 1-2. stop accepting, reject new admissions. Port 80
+	// carries only short plain-HTTP answers, so it closes at once, and no
+	// order starts during the drain.
 	d.proxy.BeginDraining()
+	stopCerts()
+	if httpSrv != nil {
+		_ = httpSrv.Close()
+	}
 	// 3. let active streams finish up to the deadline. A second
 	// SIGINT/SIGTERM/SIGHUP during the drain forces a prompt exit with an
 	// accounting flush instead of being swallowed (T-M11): the drain
@@ -687,14 +765,6 @@ func safeUnixListen(l config.Listen) (net.Listener, error) {
 // ReadTimeout bounds the full request read (headers + body) by the sum
 // of the header and body budgets, the closest available approximation.
 func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *http.Server {
-	// Bounded accepted connections (T-L15, PLAN §9.1): connections above
-	// the configured cap are closed at accept time so a flood of idle
-	// sockets cannot exhaust fds. StateClosed and StateHijacked both
-	// release a slot; net/http fires StateHijacked as soon as a handler
-	// hijacks the connection (SSE streaming), so a hijacked connection no
-	// longer counts against the cap.
-	var active atomic.Int64
-	max := int64(cfg.Server.MaxConnections)
 	srv := &http.Server{
 		Handler: api.Handler(),
 		// Route net/http's own error output (TLS handshake failures,
@@ -706,6 +776,18 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 		ReadTimeout:       cfg.Server.ReadHeaderTimeout.Duration() + cfg.Server.ReadBodyTimeout.Duration(),
 		IdleTimeout:       cfg.Server.IdleTimeout.Duration(),
 	}
+	limitConnections(srv, int64(cfg.Server.MaxConnections))
+	return srv
+}
+
+// limitConnections bounds srv's accepted connections (T-L15, PLAN §9.1):
+// connections above max are closed at accept time so a flood of idle
+// sockets cannot exhaust fds. StateClosed and StateHijacked both release a
+// slot; net/http fires StateHijacked as soon as a handler hijacks the
+// connection (SSE streaming), so a hijacked connection no longer counts
+// against the cap.
+func limitConnections(srv *http.Server, max int64) {
+	var active atomic.Int64
 	srv.ConnState = func(c net.Conn, s http.ConnState) {
 		switch s {
 		case http.StateNew:
@@ -721,7 +803,6 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 			active.Add(-1)
 		}
 	}
-	return srv
 }
 
 // sandboxPolicy builds the post-startup policy from validated
@@ -763,6 +844,18 @@ func sandboxPolicy(cfg *config.Config, listeners []net.Addr) (sandbox.Policy, er
 	pol.Resolve = sandbox.NamesHost(urls...)
 	if cfg.Accounting.Enabled {
 		pol.WriteFiles = append(pol.WriteFiles, cfg.Accounting.Path)
+	}
+	// ACME (PLAN §68, amended §58): the certificate store, and the CA's
+	// port. The port rule cannot name a host, so this opens that port to
+	// any destination; the CA client's host pinning is the control.
+	if a := cfg.Server.TLS.ACME; a != nil {
+		caPorts, err := sandbox.BackendPorts(append(urls, a.DirectoryURL)...)
+		if err != nil {
+			return sandbox.Policy{}, fmt.Errorf("sandbox: %w", err)
+		}
+		pol.ConnectTCP = caPorts
+		pol.Resolve = pol.Resolve || sandbox.NamesHost(a.DirectoryURL)
+		pol.StateDirs = append(pol.StateDirs, a.StorageDir)
 	}
 	// The listener is already bound; a backend that filters accepts has
 	// to be told to keep it open. It is read from the listener itself
@@ -835,17 +928,11 @@ func newBackendClients(cfg *config.Config, policy backend.Policy, roots *x509.Ce
 
 // buildDaemon wires the key store, router, backend clients, proxy, and
 // HTTP surface from validated configuration. It performs no I/O beyond
-// reading the key store, pepper, backend credentials, and the static TLS
-// certificate and key (PLAN §57 step 9); all of those FDs are closed
-// before the sandbox is applied.
+// reading the key store, pepper, backend credentials, the static TLS
+// certificate and key (PLAN §57 step 9), and with tls.acme the CA roots,
+// EAB key and certificate store, whose directories it creates; all of
+// those FDs are closed before the sandbox is applied.
 func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
-	// Placeholder until issuance is wired: config validation accepts
-	// tls.acme as TLS, but nothing here builds a tls.Config for it, so
-	// serving would be plaintext on a listener the operator believes is
-	// encrypted. Fail closed. Replaced by the ACME setup.
-	if config.ACMEConfigured(cfg.Server.TLS) {
-		return nil, errors.New("server.tls.acme is not yet supported by serve")
-	}
 	pepper, err := auth.LoadPepper(cfg.Auth.PepperFile)
 	if err != nil {
 		return nil, fmt.Errorf("load pepper: %w", err)
@@ -891,6 +978,16 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			"cert_file", cfg.Server.TLS.CertFile,
 			"key_file", cfg.Server.TLS.KeyFile,
 		)
+	}
+	// ACME (PLAN §68): the CA roots, EAB key and stored certificates are
+	// read now, before the sandbox; issuance starts once serve is
+	// listening.
+	var certs *acme.Manager
+	if a := cfg.Server.TLS.ACME; a != nil {
+		if certs, err = newACMEManager(a, roots, log); err != nil {
+			return nil, err
+		}
+		tlsConfig = acmeTLSConfig(certs)
 	}
 
 	clients, err := newBackendClients(cfg, policy, roots, log)
@@ -993,7 +1090,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			poller: newMetricsPoller(cfg, clients, log)}
 		src.metrics = src.poller.Latest
 	}
-	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, acc: writer, live: live, pepper: pepper, tlsConfig: tlsConfig, users: watcher, agents: agents, stats: src,
+	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, acc: writer, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, agents: agents, stats: src,
 		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, log) }}, nil
 }
 
@@ -1121,6 +1218,15 @@ func (d *daemon) statsLister() adminapi.StatsSource {
 		return nil
 	}
 	return d.stats
+}
+
+// certSource is the ACME view for the admin socket; see agentLister for
+// why the nil check is here.
+func (d *daemon) certSource() adminapi.CertSource {
+	if d.certs == nil {
+		return nil
+	}
+	return d.certs
 }
 
 // agentLister is the attached-agent view for the admin socket, nil when

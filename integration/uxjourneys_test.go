@@ -12,6 +12,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mellomting/internal/testsupport"
@@ -22,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -45,6 +48,7 @@ func TestUXJourneys(t *testing.T) {
 	t.Run("systemd_fixtures", func(t *testing.T) { journeySystemd(t, bin) })
 	t.Run("models_endpoint", func(t *testing.T) { journeyModelsEndpoint(t, bin) })
 	t.Run("static_tls", func(t *testing.T) { journeyStaticTLS(t, bin) })
+	t.Run("acme_absent_unchanged", func(t *testing.T) { journeyACMEAbsent(t, bin) })
 }
 
 // buildBinary compiles the real binary once into a temporary location.
@@ -470,6 +474,91 @@ func journeyStaticTLS(t *testing.T, bin string) {
 	}
 }
 
+// journeyACMEAbsent proves a configuration without tls.acme serves exactly
+// as before ACME existed: nothing answers on port 80 and the sandbox grants
+// no state directory and no listener beyond the ingress.
+func journeyACMEAbsent(t *testing.T, bin string) {
+	backend := testsupport.FakeModelsServer(t, "qwen3.8-27b")
+	dir := privateDir(t)
+	cfg := filepath.Join(dir, "config.yaml")
+	addr := freeTCPPort(t)
+
+	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
+		"init", "--server", backend.URL, "--listen", addr, "--config", cfg)
+	if code != 0 {
+		t.Fatalf("init exit = %d; stderr=%s", code, errOut)
+	}
+	cert, key := testsupport.WriteSelfSignedCert(t, t.TempDir(), testsupport.CertOptions{CommonName: "mellomting-test", IPs: []string{"127.0.0.1"}})
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(addTLSBlock(t, string(raw), "cert_file: "+cert, "key_file: "+key)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustKey(t, bin, dir, cfg)
+
+	// Something else on the host may own port 80; then the dial below
+	// proves nothing about serve.
+	port80Free := dialRefused("127.0.0.1:80")
+
+	serve := startServe(t, bin, dir, cfg)
+	defer serve.stop()
+	if !serve.waitReadyTCP(t, addr) {
+		t.Fatalf("TLS serve did not become ready: stderr=%s", serve.err.String())
+	}
+	if port80Free && !dialRefused("127.0.0.1:80") {
+		t.Fatal("serve without tls.acme answers on port 80")
+	}
+
+	var rules []string
+	found := false
+	deadline := time.Now().Add(10 * time.Second)
+	for !found && time.Now().Before(deadline) {
+		for _, line := range strings.Split(serve.out.String(), "\n") {
+			var rec struct {
+				Msg   string   `json:"msg"`
+				Rules []string `json:"rules"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Msg == "sandbox enforced" {
+				rules, found = rec.Rules, true
+			}
+		}
+		if !found {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if !found {
+		if strings.Contains(serve.out.String(), "running without a sandbox") {
+			t.Skip("no sandbox on this host; the policy summary is not logged")
+		}
+		t.Fatalf("no sandbox summary in the log:\n%s", serve.out.String())
+	}
+	_, ingressPort, _ := net.SplitHostPort(addr)
+	var accepts []string
+	for _, r := range rules {
+		if strings.HasPrefix(r, "state ") {
+			t.Errorf("state directory granted without tls.acme: %q", r)
+		}
+		if strings.HasPrefix(r, "accept tcp ") {
+			accepts = append(accepts, r)
+		}
+	}
+	if len(accepts) != 1 || accepts[0] != "accept tcp "+ingressPort {
+		t.Errorf("tcp listeners = %v, want only the ingress on %s", accepts, ingressPort)
+	}
+}
+
+// dialRefused reports whether a TCP connection to addr is refused.
+func dialRefused(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err == nil {
+		_ = c.Close()
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
 // mustKey creates a key for the given config and returns the raw key.
 func mustKey(t *testing.T, bin, dir, cfg string) string {
 	t.Helper()
@@ -495,6 +584,25 @@ func insecureTLSClient() *http.Client {
 type serveProc struct {
 	cmd *exec.Cmd
 	err bytes.Buffer
+	out lockedBuffer // the structured log
+}
+
+// lockedBuffer is read by the test while exec's copier writes it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func startServe(t *testing.T, bin, dir, cfg string) *serveProc {
@@ -503,7 +611,7 @@ func startServe(t *testing.T, bin, dir, cfg string) *serveProc {
 	sp.cmd = exec.Command(bin, "serve", "--config", cfg)
 	sp.cmd.Dir = dir
 	sp.cmd.Stderr = &sp.err
-	sp.cmd.Stdout = io.Discard
+	sp.cmd.Stdout = &sp.out
 	if err := sp.cmd.Start(); err != nil {
 		t.Fatalf("start serve: %v", err)
 	}

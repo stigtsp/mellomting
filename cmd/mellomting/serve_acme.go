@@ -1,0 +1,234 @@
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	stdlog "log"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"mellomting/internal/acme"
+	"mellomting/internal/config"
+	"mellomting/internal/securefile"
+)
+
+// acmeRefusedForCgo is whether serve must refuse tls.acme on this build.
+// Only Linux drops a capability, with syscall.AllThreadsSyscall, which
+// refuses to run with cgo; elsewhere dropCapabilities is a no-op and a cgo
+// build loses nothing. A variable so a test can force it.
+var acmeRefusedForCgo = cgoEnabled && runtime.GOOS == "linux"
+
+// http01Address is where HTTP-01 is answered: all addresses, IPv4 and IPv6,
+// on the port the protocol fixes.
+const http01Address = ":80"
+
+// The port-80 server answers small GETs only, so its bounds are fixed
+// rather than configured. MaxHeaderBytes also bounds the path a redirect
+// echoes into Location.
+const (
+	http01Timeout        = 10 * time.Second
+	http01IdleTimeout    = 30 * time.Second
+	http01MaxHeaderBytes = 8 << 10
+	http01MaxConnections = 64
+)
+
+// acmeHandshakeLogEvery is how often a failed handshake is logged with ACME on.
+const acmeHandshakeLogEvery = time.Minute
+
+// defaultACMEStorage is storage_dir when the configuration leaves it out:
+// the state directory the systemd unit grants for a system install, else
+// the per-user state directory.
+func defaultACMEStorage(configOrigin string, getenv func(string) string) (string, error) {
+	if configOrigin == originSystem {
+		return filepath.Join(acmeStateDir, "acme"), nil
+	}
+	dir, err := userStateDir(getenv)
+	if err != nil {
+		return "", fmt.Errorf("server.tls.acme.storage_dir has no default: %w", err)
+	}
+	return filepath.Join(dir, "acme"), nil
+}
+
+// prepareACME settles what serve decides about tls.acme before it binds
+// anything: whether this build can run it, and the storage directory.
+func prepareACME(cfg *config.Config, system bool, getenv func(string) string) error {
+	a := cfg.Server.TLS.ACME
+	if a == nil {
+		return nil
+	}
+	if acmeRefusedForCgo {
+		return errors.New("server.tls.acme needs a build without cgo (CGO_ENABLED=0): a cgo build cannot drop the port-binding capability from every thread")
+	}
+	if a.StorageDir == "" {
+		origin := originUser
+		if system {
+			origin = originSystem
+		}
+		dir, err := defaultACMEStorage(origin, getenv)
+		if err != nil {
+			return err
+		}
+		a.StorageDir = dir
+	}
+	return nil
+}
+
+// privilegedBindError explains a permission error binding port 80 or 443.
+func privilegedBindError(err error, system bool) error {
+	if !errors.Is(err, syscall.EACCES) {
+		return err
+	}
+	if system {
+		return fmt.Errorf("%w; binding a port below 1024 needs CAP_NET_BIND_SERVICE: install deploy/mellomting-acme.conf as mellomting.service.d/acme.conf (mellomting install --systemd does) and restart", err)
+	}
+	return fmt.Errorf("%w; binding a port below 1024 as a user needs the sysctl net.ipv4.ip_unprivileged_port_start lowered to the lowest port configured", err)
+}
+
+// newACMEManager reads what ACME needs from disk and builds the manager.
+// It runs before the sandbox: the CA roots, the EAB key and the store's
+// directories are out of reach afterwards. It contacts no CA.
+func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger) (*acme.Manager, error) {
+	roots := systemRoots
+	if a.CARootFile != "" {
+		pem, err := securefile.ReadPublic(a.CARootFile, 1<<20)
+		if err != nil {
+			return nil, fmt.Errorf("server.tls.acme.ca_root_file: %w", err)
+		}
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("server.tls.acme.ca_root_file %q holds no PEM certificate", a.CARootFile)
+		}
+	}
+	var kid string
+	var mac []byte
+	if a.EAB != nil {
+		var err error
+		kid = a.EAB.KeyID
+		if mac, err = readEABKey(a.EAB.MACKeyFile); err != nil {
+			return nil, err
+		}
+	}
+	store, err := acme.OpenStore(a.StorageDir, a.DirectoryURL, a.Domains)
+	if err != nil {
+		return nil, err
+	}
+	client, err := acme.NewHTTPClient(a.DirectoryURL, roots, 1, 5)
+	if err != nil {
+		return nil, err
+	}
+	m, err := acme.NewManager(acme.Config{
+		Domains:      a.Domains,
+		Email:        a.Email,
+		DirectoryURL: a.DirectoryURL,
+		EABKeyID:     kid,
+		EABMACKey:    mac,
+		Store:        store,
+		HTTPClient:   client,
+		Log:          log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Info("acme configured",
+		"domains", len(a.Domains),
+		"directory_url", a.DirectoryURL,
+		"storage_dir", a.StorageDir,
+		"eab", a.EAB != nil,
+	)
+	if strings.Contains(a.DirectoryURL, "staging") {
+		log.Warn("acme directory looks like a staging CA; its certificates will not be trusted by clients", "directory_url", a.DirectoryURL)
+	}
+	return m, nil
+}
+
+// acmeTLSConfig serves whatever certificate the manager holds for the SNI
+// name. NextProtos stays unset as on the static path: the ingress speaks
+// HTTP/1.1.
+func acmeTLSConfig(m *acme.Manager) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: m.GetCertificate}
+}
+
+// readEABKey reads the base64url EAB MAC key under the secret-file rules.
+// Errors never quote the file's content.
+func readEABKey(path string) ([]byte, error) {
+	b, err := securefile.Read(path, 4<<10)
+	if err != nil {
+		return nil, fmt.Errorf("server.tls.acme.eab.mac_key_file: %w", err)
+	}
+	s := strings.TrimRight(strings.TrimSpace(string(b)), "=")
+	key, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(key) == 0 {
+		return nil, fmt.Errorf("server.tls.acme.eab.mac_key_file %q does not hold a base64url key", path)
+	}
+	return key, nil
+}
+
+// newHTTP01Server is the port-80 server: its own http.Server, so no ingress
+// route is reachable over plain HTTP, with short fixed timeouts, no request
+// body, and its own connection cap so idle connections there cannot use up
+// the descriptors the ingress needs.
+func newHTTP01Server(cfg *config.Config, h http.Handler, log *slog.Logger) *http.Server {
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, 0)
+			h.ServeHTTP(w, r)
+		}),
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
+		MaxHeaderBytes:    http01MaxHeaderBytes,
+		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
+		ReadTimeout:       http01Timeout,
+		WriteTimeout:      http01Timeout,
+		IdleTimeout:       http01IdleTimeout,
+	}
+	limitConnections(srv, http01MaxConnections)
+	return srv
+}
+
+// newHandshakeLog is the ingress ErrorLog with ACME on. A public :443 sees
+// scanners all day, and every handshake for a name without a certificate
+// fails, so handshake errors are logged at most once a minute with a count
+// of those held back. Every other server error passes straight through.
+func newHandshakeLog(log *slog.Logger, now func() time.Time) *stdlog.Logger {
+	return stdlog.New(&handshakeWriter{log: log, now: now}, "", 0)
+}
+
+type handshakeWriter struct {
+	log        *slog.Logger
+	now        func() time.Time
+	mu         sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+func (h *handshakeWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if !strings.Contains(msg, "TLS handshake error") {
+		h.log.Error(msg)
+		return len(p), nil
+	}
+	now := h.now()
+	h.mu.Lock()
+	if !h.last.IsZero() && now.Sub(h.last) < acmeHandshakeLogEvery {
+		h.suppressed++
+		h.mu.Unlock()
+		return len(p), nil
+	}
+	held := h.suppressed
+	h.last, h.suppressed = now, 0
+	h.mu.Unlock()
+	if held > 0 {
+		h.log.Error(msg, "suppressed", held)
+	} else {
+		h.log.Error(msg)
+	}
+	return len(p), nil
+}

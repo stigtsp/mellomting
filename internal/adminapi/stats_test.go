@@ -34,7 +34,7 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 
 func TestStatsShape(t *testing.T) {
 	src := &fakeStats{}
-	w := get(t, Handler(inflight.New(), nil, src), "/stats?since=17&logs_after=9")
+	w := get(t, Handler(inflight.New(), nil, src, nil), "/stats?since=17&logs_after=9")
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("status %d type %q", w.Code, w.Header().Get("Content-Type"))
 	}
@@ -54,21 +54,21 @@ func TestStatsShape(t *testing.T) {
 
 func TestStatsBadSince(t *testing.T) {
 	for _, q := range []string{"since=-1", "logs_after=-1", "logs_after=x"} {
-		if w := get(t, Handler(inflight.New(), nil, &fakeStats{}), "/stats?"+q); w.Code != http.StatusBadRequest {
+		if w := get(t, Handler(inflight.New(), nil, &fakeStats{}, nil), "/stats?"+q); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s: status %d", q, w.Code)
 		}
 	}
 }
 
 func TestStatsAbsentWithoutSource(t *testing.T) {
-	if w := get(t, Handler(inflight.New(), nil, nil), "/stats"); w.Code != http.StatusNotFound {
+	if w := get(t, Handler(inflight.New(), nil, nil, nil), "/stats"); w.Code != http.StatusNotFound {
 		t.Fatalf("status %d", w.Code)
 	}
 }
 
 // The old view keeps its shape, so an older top still works.
 func TestInflightUnchanged(t *testing.T) {
-	w := get(t, Handler(inflight.New(), nil, &fakeStats{}), "/inflight")
+	w := get(t, Handler(inflight.New(), nil, &fakeStats{}, nil), "/inflight")
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)

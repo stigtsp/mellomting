@@ -3129,34 +3129,3 @@ func TestOpenAdminSocketDisabled(t *testing.T) {
 		t.Fatalf("openAdminSocket = %v, %v", ln, err)
 	}
 }
-
-// A tls.acme configuration validates as TLS, so until serve builds a TLS
-// config for it the daemon must refuse rather than serve plaintext.
-func TestBuildDaemonRefusesACME(t *testing.T) {
-	t.Parallel()
-
-	cfg, err := config.Parse([]byte(`version: 1
-server:
-  listen:
-    network: tcp
-    address: ":443"
-  tls:
-    acme:
-      domains: [llm.example.net]
-servers:
-  qa:
-    url: http://127.0.0.1:8001
-models:
-  m1:
-    upstream_model: M
-    servers:
-    - qa
-`))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	d, err := buildDaemon(cfg, slog.New(slog.DiscardHandler))
-	if err == nil || !strings.Contains(err.Error(), "tls.acme is not yet supported") {
-		t.Fatalf("buildDaemon = %v, %v; want refusal", d, err)
-	}
-}

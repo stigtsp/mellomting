@@ -1,0 +1,259 @@
+package main
+
+import (
+	"bytes"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"mellomting/internal/auth"
+	"mellomting/internal/config"
+	"mellomting/internal/sandbox"
+)
+
+const acmeTestConfig = `version: 1
+server:
+  listen:
+    network: tcp
+    address: ":443"
+  tls:
+    acme:
+      domains: [llm.example.net]
+servers:
+  qa:
+    url: http://127.0.0.1:8001
+models:
+  m1:
+    upstream_model: M
+    servers:
+    - qa
+`
+
+// With tls.acme the policy gains exactly what the spec's Sandbox section
+// lists: the storage directory, the CA's port, name resolution, and the
+// port-80 listener beside the ingress.
+func TestSandboxPolicyACME(t *testing.T) {
+	cfg := &config.Config{
+		Auth:     config.Auth{UsersFile: "/etc/mellomting/users.yaml"},
+		Backends: map[string]config.Backend{"b1": {BaseURL: "http://192.0.2.10:8001"}},
+		Server: config.Server{TLS: config.TLS{ACME: &config.ACME{
+			Domains:      []string{"llm.example.net"},
+			DirectoryURL: config.DefaultACMEDirectory,
+			StorageDir:   "/var/lib/mellomting/acme",
+		}}},
+	}
+	pol, err := sandboxPolicy(cfg, []net.Addr{&net.TCPAddr{Port: 443}, &net.TCPAddr{Port: 80}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pol.ConnectTCP, []uint16{443, 8001}) {
+		t.Errorf("ConnectTCP = %v, want the CA's 443 beside the backend's 8001", pol.ConnectTCP)
+	}
+	if !pol.Resolve {
+		t.Error("Resolve unset; the CA is named by host")
+	}
+	if !reflect.DeepEqual(pol.StateDirs, []string{"/var/lib/mellomting/acme"}) {
+		t.Errorf("StateDirs = %v, want the storage directory", pol.StateDirs)
+	}
+	want := []sandbox.Listener{{TCPPort: 443}, {TCPPort: 80}}
+	if !reflect.DeepEqual(pol.Listeners, want) {
+		t.Errorf("Listeners = %v, want %v", pol.Listeners, want)
+	}
+	if len(pol.WriteFiles) != 0 {
+		t.Errorf("WriteFiles = %v, want none: the store is a StateDir", pol.WriteFiles)
+	}
+}
+
+// Without tls.acme nothing changes: a static-TLS configuration gets the
+// policy it got before ACME existed.
+func TestSandboxPolicyNoACMEUnchanged(t *testing.T) {
+	cfg := &config.Config{
+		Auth:     config.Auth{UsersFile: "/etc/mellomting/users.yaml"},
+		Backends: map[string]config.Backend{"b1": {BaseURL: "http://192.0.2.10:8001"}},
+		Server:   config.Server{TLS: config.TLS{CertFile: "/etc/mellomting/c.pem", KeyFile: "/etc/mellomting/k.pem"}},
+	}
+	pol, err := sandboxPolicy(cfg, []net.Addr{&net.TCPAddr{Port: 8443}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sandbox.Policy{
+		ReadPaths:  []string{"/etc/mellomting"},
+		ConnectTCP: []uint16{8001},
+		Listeners:  []sandbox.Listener{{TCPPort: 8443}},
+	}
+	if !reflect.DeepEqual(pol, want) {
+		t.Fatalf("policy = %+v, want %+v", pol, want)
+	}
+}
+
+func TestDefaultACMEStorage(t *testing.T) {
+	env := map[string]string{"HOME": "/home/op", "XDG_STATE_HOME": "/home/op/state"}
+	getenv := func(k string) string { return env[k] }
+
+	got, err := defaultACMEStorage(originSystem, getenv)
+	if err != nil || got != "/var/lib/mellomting/acme" {
+		t.Errorf("system origin: %q, %v; want /var/lib/mellomting/acme", got, err)
+	}
+	got, err = defaultACMEStorage(originUser, getenv)
+	if err != nil || got != "/home/op/state/mellomting/acme" {
+		t.Errorf("user origin: %q, %v; want the XDG state directory", got, err)
+	}
+	delete(env, "XDG_STATE_HOME")
+	got, err = defaultACMEStorage(originFlag, getenv)
+	if err != nil || got != "/home/op/.local/state/mellomting/acme" {
+		t.Errorf("flag origin: %q, %v; want ~/.local/state/mellomting/acme", got, err)
+	}
+	delete(env, "HOME")
+	if got, err := defaultACMEStorage(originUser, getenv); err == nil {
+		t.Errorf("no HOME: %q, want an error", got)
+	}
+}
+
+// A cgo build cannot drop the capability on every thread, so serve refuses
+// tls.acme before it binds anything.
+func TestServeRefusesACMEWithCgo(t *testing.T) {
+	old := acmeRefusedForCgo
+	acmeRefusedForCgo = true
+	t.Cleanup(func() { acmeRefusedForCgo = old })
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(acmeTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := captureOutput(t, func() int { return serveCmd([]string{"--config", path}) })
+	if code != 1 || !strings.Contains(errOut, "CGO_ENABLED=0") {
+		t.Fatalf("serve = %d, stderr %q; want exit 1 naming CGO_ENABLED=0", code, errOut)
+	}
+}
+
+// A permission error binding either port says how to grant the
+// capability: the systemd drop-in for a system install, the sysctl for a
+// per-user one. Any other error passes through.
+func TestPrivilegedBindError(t *testing.T) {
+	eacces := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EACCES)}
+	if err := privilegedBindError(eacces, true); !strings.Contains(err.Error(), "deploy/mellomting-acme.conf") {
+		t.Errorf("system: %v", err)
+	}
+	if err := privilegedBindError(eacces, false); !strings.Contains(err.Error(), "net.ipv4.ip_unprivileged_port_start") {
+		t.Errorf("user: %v", err)
+	}
+	if err := privilegedBindError(eacces, true); !errors.Is(err, syscall.EACCES) {
+		t.Errorf("the cause is lost: %v", err)
+	}
+	other := errors.New("address already in use")
+	if err := privilegedBindError(other, true); err != other {
+		t.Errorf("other error rewritten: %v", err)
+	}
+}
+
+// Scanners make handshakes fail all day; one line a minute says so
+// without drowning the log. Other server errors are never held back.
+func TestHandshakeLogLimit(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Unix(1000, 0)
+	l := newHandshakeLog(log, func() time.Time { return now })
+	for range 5 {
+		l.Printf("http: TLS handshake error from 192.0.2.1:1234: acme: no certificate available yet")
+	}
+	l.Printf("http: panic serving 192.0.2.1:1234: boom")
+	now = now.Add(61 * time.Second)
+	l.Printf("http: TLS handshake error from 192.0.2.1:1234: EOF")
+
+	out := buf.String()
+	if n := strings.Count(out, "TLS handshake error"); n != 2 {
+		t.Fatalf("handshake lines = %d, want 2:\n%s", n, out)
+	}
+	if !strings.Contains(out, "panic serving") {
+		t.Fatalf("other error suppressed:\n%s", out)
+	}
+	if !strings.Contains(out, fmt.Sprintf("suppressed=%d", 4)) {
+		t.Fatalf("the second line should count the 4 held back:\n%s", out)
+	}
+}
+
+// With tls.acme the daemon builds a certificate-less ingress whose
+// certificates come from the manager, creates the store before the
+// sandbox would forbid it, and contacts no CA while building.
+func TestBuildDaemonACME(t *testing.T) {
+	dir := shortTempDir(t)
+	usersPath := filepath.Join(dir, "users.yaml")
+	pepperPath := filepath.Join(dir, "auth.pepper")
+	if err := os.WriteFile(pepperPath, []byte("pepper-requires-16-bytes!!"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Update(usersPath, func(*auth.UsersFile) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	eabPath := filepath.Join(dir, "eab.key")
+	storage := filepath.Join(dir, "acme")
+	parse := func(eab string) *config.Config {
+		t.Helper()
+		if err := os.WriteFile(eabPath, []byte(eab), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Parse(fmt.Appendf(nil, `version: 1
+server:
+  listen:
+    network: tcp
+    address: ":443"
+  tls:
+    acme:
+      domains: [llm.example.net]
+      directory_url: https://ca.invalid/directory
+      storage_dir: %s
+      eab:
+        key_id: kid-1
+        mac_key_file: %s
+auth:
+  users_file: %s
+  pepper_file: %s
+servers:
+  qa:
+    url: http://127.0.0.1:8001
+models:
+  m1:
+    upstream_model: M
+    servers:
+    - qa
+`, storage, eabPath, usersPath, pepperPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+
+	d, err := buildDaemon(parse("c2VjcmV0LW1hYy1rZXk\n"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.certs == nil || d.certSource() == nil {
+		t.Fatal("no ACME manager")
+	}
+	tc := d.tlsConfig
+	if tc == nil || tc.GetCertificate == nil || tc.MinVersion != tls.VersionTLS12 || len(tc.Certificates) != 0 {
+		t.Fatalf("tls config = %+v, want GetCertificate and TLS 1.2", tc)
+	}
+	if _, err := tc.GetCertificate(&tls.ClientHelloInfo{ServerName: "llm.example.net"}); err == nil {
+		t.Fatal("a certificate before any issuance")
+	}
+	if fi, err := os.Stat(filepath.Join(storage, "ca.invalid-directory", "llm.example.net")); err != nil || !fi.IsDir() {
+		t.Fatalf("domain directory not created before the sandbox: %v", err)
+	}
+
+	// A MAC key that is not base64url fails startup without echoing it.
+	_, err = buildDaemon(parse("not*base64url!\n"), slog.New(slog.DiscardHandler))
+	if err == nil || strings.Contains(err.Error(), "not*base64url!") {
+		t.Fatalf("bad EAB key: %v", err)
+	}
+}
