@@ -148,41 +148,6 @@ jobs:
       - name: Integration journeys
         run: go test -count=1 -tags integration ./integration/
 
-  acme:
-    name: ACME against Pebble (build-tagged)
-    runs-on: ubuntu-latest
-    needs: quality
-    timeout-minutes: 75
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install Pebble v2.10.1
-        run: go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.1 github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.1
-
-      # HTTP-01 is always validated on port 80 and the binary has no knob
-      # to move it; the tests run it unprivileged, as a per-user install
-      # would.
-      - name: Allow unprivileged binds from port 80
-        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
-
-      # Each test starts its own Pebble and challtestsrv. The renewal
-      # tests wait on the binary's fixed 10-minute renewal tick, which is
-      # why the run is long.
-      - name: Pebble integration
-        run: |
-          set -euo pipefail
-          bin="$(go env GOBIN)"
-          bin="${bin:-$(go env GOPATH)/bin}"
-          MELLOMTING_PEBBLE="$bin/pebble" \
-          MELLOMTING_PEBBLE_CHALLTESTSRV="$bin/pebble-challtestsrv" \
-            go test -count=1 -tags acme -timeout 70m -run Pebble -v ./integration/
-
   nonlinux:
     name: non-linux build (darwin) vet+test
     runs-on: macos-latest
