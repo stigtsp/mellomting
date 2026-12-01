@@ -216,21 +216,21 @@ func TestOrdered(t *testing.T) {
 }
 
 func TestNextARICheck(t *testing.T) {
-	half := func(d time.Duration) time.Duration { return d - 1 }
+	justUnder := func(d time.Duration) time.Duration { return d - 1 }
 	if got := NextARICheck(t0, 0, zeroRnd); !got.Equal(t0.Add(6 * time.Hour)) {
 		t.Fatalf("got %v", got)
 	}
-	got := NextARICheck(t0, 0, half)
+	got := NextARICheck(t0, 0, justUnder)
 	if lo, hi := t0.Add(6*time.Hour), t0.Add(6*time.Hour+30*time.Minute); got.Before(lo) || got.After(hi) {
 		t.Fatalf("got %v", got)
 	}
-	if got := NextARICheck(t0, 5*time.Minute, half); !got.Equal(t0.Add(time.Hour)) {
+	if got := NextARICheck(t0, 5*time.Minute, justUnder); !got.Equal(t0.Add(time.Hour)) {
 		t.Fatalf("got %v", got)
 	}
-	if got := NextARICheck(t0, 3*time.Hour, half); !got.Equal(t0.Add(3 * time.Hour)) {
+	if got := NextARICheck(t0, 3*time.Hour, justUnder); !got.Equal(t0.Add(3 * time.Hour)) {
 		t.Fatalf("got %v", got)
 	}
-	if got := NextARICheck(t0, 72*time.Hour, half); !got.Equal(t0.Add(24 * time.Hour)) {
+	if got := NextARICheck(t0, 72*time.Hour, justUnder); !got.Equal(t0.Add(24 * time.Hour)) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -248,5 +248,36 @@ func TestAttemptsJSON(t *testing.T) {
 		if _, ok := m[k]; !ok {
 			t.Errorf("missing %q in %s", k, b)
 		}
+	}
+}
+
+func TestCeilingPastLimit(t *testing.T) {
+	m := time.Minute
+	d := Attempts{Orders: ago(55*m, 45*m, 35*m, 25*m, 5*m)}
+	all := []Attempts{d}
+	// Three must age out before fewer than 3 remain: the 35m-old one, at +25m.
+	at, ok := Allowed(t0, d, all)
+	if ok || !at.Equal(t0.Add(25*m)) {
+		t.Fatalf("got %v %v", at, ok)
+	}
+	if _, ok := Allowed(at.Add(-time.Nanosecond), d, all); ok {
+		t.Fatal("allowed a moment early")
+	}
+	if _, ok := Allowed(at, d, all); !ok {
+		t.Fatal("not allowed at the computed instant")
+	}
+}
+
+func TestFailedThenAllowed(t *testing.T) {
+	a := Attempts{}.Failed(t0, 0, false)
+	at, ok := Allowed(t0, a, []Attempts{a})
+	if ok || !at.Equal(t0.Add(10*time.Minute)) {
+		t.Fatalf("got %v %v", at, ok)
+	}
+	if _, ok := Allowed(at.Add(-time.Second), a, []Attempts{a}); ok {
+		t.Fatal("allowed early")
+	}
+	if _, ok := Allowed(at, a, []Attempts{a}); !ok {
+		t.Fatal("not allowed at now+10m")
 	}
 }

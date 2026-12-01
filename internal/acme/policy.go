@@ -11,6 +11,10 @@ import (
 // rationale. All functions are pure so the policy can be tested with fixed
 // times.
 const (
+	// day is the rolling window of the daily ceiling, the retention of
+	// recorded orders and the operator-class retry; they move together.
+	day = 24 * time.Hour
+
 	shortLived = 240 * time.Hour // below this, renew at half life instead of two thirds
 
 	maxRetryAfter = 7 * 24 * time.Hour // a malformed value must not park a domain for good
@@ -22,7 +26,7 @@ const (
 	ariDefault = 6 * time.Hour
 	ariJitter  = 30 * time.Minute
 	ariMin     = time.Hour
-	ariMax     = 24 * time.Hour
+	ariMax     = day
 )
 
 var backoffSteps = [...]time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
@@ -36,7 +40,8 @@ type Window struct {
 // return a duration in [0, d). With a usable ARI window the time is a random
 // point inside it; otherwise one third of the lifetime before expiry, or one
 // half for short-lived certificates. Either way it is never later than one
-// tenth of the lifetime before expiry. A time in the past is returned as is;
+// tenth of the lifetime before expiry. If notAfter is not after notBefore
+// the result is not meaningful and callers renew now. A time in the past is returned as is;
 // callers treat it as now.
 func RenewalTime(notBefore, notAfter time.Time, ari *Window, rnd func(time.Duration) time.Duration) time.Time {
 	life := notAfter.Sub(notBefore)
@@ -94,7 +99,7 @@ func (a Attempts) Failed(now time.Time, retryAfter time.Duration, operator bool)
 	a.Failures++
 	wait := Backoff(a.Failures)
 	if operator {
-		wait = 24 * time.Hour
+		wait = day
 	}
 	wait = max(wait, min(retryAfter, maxRetryAfter))
 	a.NextAttempt = now.Add(wait)
@@ -118,7 +123,7 @@ func (a Attempts) Succeeded() Attempts {
 func Allowed(now time.Time, domain Attempts, all []Attempts) (time.Time, bool) {
 	at := domain.NextAttempt
 	at = later(at, ceiling(domain.Orders, now, time.Hour, hourlyPerDomain))
-	at = later(at, ceiling(domain.Orders, now, 24*time.Hour, dailyPerDomain))
+	at = later(at, ceiling(domain.Orders, now, day, dailyPerDomain))
 	var total []time.Time
 	for _, a := range all {
 		total = append(total, a.Orders...)
@@ -153,7 +158,7 @@ func later(a, b time.Time) time.Time {
 func pruned(orders []time.Time, now time.Time) []time.Time {
 	out := make([]time.Time, 0, len(orders)+1)
 	for _, o := range orders {
-		if o.After(now.Add(-24 * time.Hour)) {
+		if o.After(now.Add(-day)) {
 			out = append(out, o)
 		}
 	}
