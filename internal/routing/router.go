@@ -1,11 +1,10 @@
 // Package routing maps public model names to one eligible backend per
 // request and its upstream model name (PLAN §13, §19, §70, §93).
 //
-// Strategies (PLAN §19): single, round-robin, weighted-round-robin,
-// least-inflight, weighted-least-inflight. single/round-robin/WRR are
-// deterministic for a given configuration; the least-inflight variants
-// pick by live admission load, which changes with concurrent traffic, so
-// their selection order is not deterministic across calls. There is no
+// Strategies (PLAN §19): single, round-robin, least-inflight. single and
+// round-robin are deterministic for a given configuration; least-inflight
+// picks by live admission load, which changes with concurrent traffic, so
+// its selection order is not deterministic across calls. There is no
 // latency learning in v1.
 //
 // Passive health (PLAN §70): a backend that fails at the connection
@@ -71,7 +70,6 @@ type Target struct {
 type replica struct {
 	name     string
 	upstream string
-	weight   int
 	// card is what an attached replica's server reports of the model:
 	// its window and capabilities (PLAN §104, MODEL_METADATA_DESIGN §1).
 	// A configured replica's lives in Router.static, since it changes.
@@ -97,9 +95,6 @@ type Router struct {
 
 	rrMu sync.Mutex
 	rr   map[string]uint64 // per-model round-robin counter
-
-	wrrMu sync.Mutex
-	wrr   map[string]*wrrState // per-model smooth weighted round-robin
 
 	// Attached-agent models (PLAN §104): public name -> its owning key
 	// and replicas, each an attachment's backend. Static models are
@@ -150,7 +145,7 @@ func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Mode
 		return nil
 	}
 	m.owner = owner
-	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, weight: 1, card: card})
+	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, card: card})
 	r.dyn[publicModel] = m
 	return nil
 }
@@ -247,12 +242,6 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 	return modelEntry{strategy: "least-inflight", replicas: slices.Clone(m.replicas)}, true
 }
 
-// wrrState is the classic smooth weighted round-robin state indexed by
-// replica position within the model.
-type wrrState struct {
-	current []int
-}
-
 // New builds a Router from validated configuration (PLAN §93).
 // inflight reports current per-backend load for the *-inflight
 // strategies; it may be nil (treated as zero load).
@@ -266,7 +255,6 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 	r := &Router{
 		models:   make(map[string]modelEntry, len(cfg.Models)),
 		rr:       make(map[string]uint64, len(cfg.Models)),
-		wrr:      make(map[string]*wrrState, len(cfg.Models)),
 		health:   newHealth(time.Now),
 		inflight: inflight,
 		dyn:      make(map[string]dynModel),
@@ -289,8 +277,7 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 			if b.UpstreamModel == "" {
 				return nil, fmt.Errorf("routing: backend %q has no upstream_model", ref.Name)
 			}
-			w := max(ref.Weight, 1)
-			reps = append(reps, replica{name: ref.Name, upstream: b.UpstreamModel, weight: w})
+			reps = append(reps, replica{name: ref.Name, upstream: b.UpstreamModel})
 		}
 		r.models[name] = modelEntry{typ: m.Type, strategy: m.Strategy, replicas: reps, policy: m.Policy}
 		names = append(names, name)
@@ -346,25 +333,11 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 				break
 			}
 		}
-	case "weighted-round-robin":
-		// nextWRR returns a replica index (drawn from cands); unlike
-		// "round-robin" it is not a position within cands, so no outer
-		// indexing is applied here.
-		pick = r.nextWRR(publicModel, entry, cands)
 	case "least-inflight":
 		best := cands[0]
 		for _, i := range cands[1:] {
 			if r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[best].name) {
 				best = i
-			}
-		}
-		pick = best
-	case "weighted-least-inflight":
-		best := cands[0]
-		bestScore := score(entry.replicas[best], r.inflight)
-		for _, i := range cands[1:] {
-			if s := score(entry.replicas[i], r.inflight); s < bestScore {
-				best, bestScore = i, s
 			}
 		}
 		pick = best
@@ -383,44 +356,6 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 		Upstream:    rep.upstream,
 		Type:        entry.typ,
 	}, nil
-}
-
-// score is the weighted least-inflight score (PLAN §19, approximate):
-// (inflight + 1) / weight.
-func score(rep replica, inflight func(string) int) float64 {
-	return float64(inflight(rep.name)+1) / float64(rep.weight)
-}
-
-// nextWRR runs one iteration of the classic smooth weighted round-robin
-// (deterministic; ties resolve to the earlier replica position).
-func (r *Router) nextWRR(model string, entry modelEntry, cands []int) int {
-	r.wrrMu.Lock()
-	defer r.wrrMu.Unlock()
-	st := r.wrr[model]
-	if st == nil {
-		st = &wrrState{current: make([]int, len(entry.replicas))}
-		r.wrr[model] = st
-	}
-	// The router is immutable for a given configuration, so the state
-	// either already matches the replica count or was just created to
-	// match; one conditional is enough.
-	if len(st.current) != len(entry.replicas) {
-		st = &wrrState{current: make([]int, len(entry.replicas))}
-		r.wrr[model] = st
-	}
-	total := 0
-	for _, i := range cands {
-		st.current[i] += entry.replicas[i].weight
-		total += entry.replicas[i].weight
-	}
-	best := cands[0]
-	for _, i := range cands[1:] {
-		if st.current[i] > st.current[best] {
-			best = i
-		}
-	}
-	st.current[best] -= total
-	return best
 }
 
 func excluded(exclude []string, name string) bool {

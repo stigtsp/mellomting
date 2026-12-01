@@ -189,7 +189,7 @@ func TestOutputCapRejectsExcess(t *testing.T) {
 		Type:     "generation",
 		Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 100},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, _ := routing.New(cfg, nil)
 	client, _ := backend.New(backend.Options{
@@ -217,7 +217,7 @@ func TestOutputCapInjectWhenAbsent(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 64},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, _ := routing.New(cfg, nil)
 	client, _ := backend.New(backend.Options{
@@ -305,7 +305,7 @@ func TestAccountingOffWithQuotaSettlesExactStreamUsage(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 100000},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {
@@ -367,7 +367,7 @@ func TestQuotaOnlyDefaultsEnsureStreamUsage(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 100000},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {
@@ -738,7 +738,7 @@ func TestStreamUnknownUsageChargesConfiguredReservation(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 50},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, _ := routing.New(cfg, nil)
 	client, _ := backend.New(backend.Options{
@@ -785,7 +785,7 @@ func TestStreamUnknownUsageChargesExplicitReservation(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 50},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, _ := routing.New(cfg, nil)
 	client, _ := backend.New(backend.Options{
@@ -870,7 +870,7 @@ func TestOutputCapCannotBeBypassed(t *testing.T) {
 		cfg.Models["gen-1"] = config.Model{
 			Type: "generation", Strategy: "single",
 			Policy:   config.ModelPolicy{MaxOutputTokens: cap},
-			Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+			Backends: []config.BackendRef{{Name: "b1"}},
 		}
 		router, err := routing.New(cfg, nil)
 		if err != nil {
@@ -1094,7 +1094,7 @@ func TestQuotaAddedAfterStartupSettlesStreamUsage(t *testing.T) {
 	cfg.Models["gen-1"] = config.Model{
 		Type: "generation", Strategy: "single",
 		Policy:   config.ModelPolicy{MaxOutputTokens: 100000},
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {

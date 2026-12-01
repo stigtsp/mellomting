@@ -461,9 +461,7 @@ type ModelPolicy struct {
 	ContextLength int `yaml:"context_length,omitempty"`
 }
 
-// BackendRef names a backend and its routing weight, 1 for every
-// backend a configuration lists.
+// BackendRef names one backend a model routes to.
 type BackendRef struct {
-	Name   string `yaml:"name"`
-	Weight int    `yaml:"weight"`
+	Name string `yaml:"name"`
 }

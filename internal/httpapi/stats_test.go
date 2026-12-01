@@ -33,7 +33,7 @@ func refusalEnv(t *testing.T, lim auth.KeyLimits) (*Server, *stats.Store, string
 			ConnectTimeout: config.Duration(100 * time.Millisecond), HeaderTimeout: config.Duration(time.Second),
 			RequestTimeout: config.Duration(time.Second), StreamIdleTimeout: config.Duration(time.Second),
 		}},
-		Models: map[string]config.Model{"model-a": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1", Weight: 1}}}},
+		Models: map[string]config.Model{"model-a": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1"}}}},
 	}
 	pepper := []byte("httpapi-test-pepper-16b")
 	k, id, err := auth.Generate("alice")

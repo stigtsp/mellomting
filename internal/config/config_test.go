@@ -107,7 +107,7 @@ func TestParseMinimalConfigAppliesDefaults(t *testing.T) {
 	}
 
 	m := cfg.Models["qwen-coder"]
-	if m.Type != "generation" || m.Strategy != "single" || m.Backends[0].Weight != 1 {
+	if m.Type != "generation" || m.Strategy != "single" || len(m.Backends) != 1 {
 		t.Fatalf("model defaults wrong: %+v", m)
 	}
 }

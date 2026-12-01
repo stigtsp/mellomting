@@ -20,7 +20,7 @@ func BenchmarkModelLookup(b *testing.B) {
 		models[fmt.Sprintf("model-%d", i)] = config.Model{
 			Type:     "generation",
 			Strategy: "single",
-			Backends: []config.BackendRef{{Name: fmt.Sprintf("back-%d", i%50), Weight: 1}},
+			Backends: []config.BackendRef{{Name: fmt.Sprintf("back-%d", i%50)}},
 		}
 	}
 	r, err := New(&config.Config{Backends: backends, Models: models}, func(string) int { return 0 })
@@ -44,7 +44,7 @@ func BenchmarkBackendRouting(b *testing.B) {
 	for i := range 16 {
 		name := fmt.Sprintf("back-%d", i)
 		backends[name] = config.Backend{BaseURL: fmt.Sprintf("http://127.0.0.1:800%d", i), UpstreamModel: "Up"}
-		refs = append(refs, config.BackendRef{Name: name, Weight: 1})
+		refs = append(refs, config.BackendRef{Name: name})
 	}
 	cfg := &config.Config{
 		Backends: backends,

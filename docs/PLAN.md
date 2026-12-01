@@ -1015,28 +1015,19 @@ Initial strategies:
 ```text
 single
 round-robin
-weighted-round-robin
 least-inflight
-weighted-least-inflight
 ```
 
-The source schema lists a model's servers by name and carries no weight, so
-it refuses the two weighted strategies: with every weight 1 they would
-behave as their unweighted counterparts.
+The weighted variants (weighted round-robin, weighted least-inflight) were
+dropped: the source schema lists a model's servers by name with no weight,
+so they only ever behaved as their unweighted counterparts. A configuration
+naming one is refused with the replacement.
 
 Recommended default for equivalent local model replicas:
 
 ```text
 least-inflight
 ```
-
-Weighted least-inflight can approximately score:
-
-```text
-(inflight + 1) / weight
-```
-
-but keep the implementation deterministic and testable.
 
 Do not implement latency-learning/adaptive routing in v1.
 
@@ -4515,7 +4506,6 @@ The useful concepts intentionally retained from Bifrost include:
 - virtual-key-like access;
 - model restrictions;
 - request/token limits;
-- weighted routing;
 - bounded retries/fallbacks;
 - token/latency observability;
 - optional request/response guardrails.

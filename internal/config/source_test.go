@@ -47,15 +47,12 @@ func TestSourceSchemaHappyPath(t *testing.T) {
 	if len(cfg.Models) != 2 {
 		t.Fatalf("parsed %d models, want 2", len(cfg.Models))
 	}
-	// qwen3.8-27b has two replicas in YAML order, weight 1.
+	// qwen3.8-27b has two replicas in YAML order.
 	m := cfg.Models["qwen3.8-27b"]
 	if len(m.Backends) != 2 {
 		t.Fatalf("model has %d backend refs, want 2", len(m.Backends))
 	}
 	for i, ref := range m.Backends {
-		if ref.Weight != 1 {
-			t.Fatalf("ref %d weight = %d, want 1", i, ref.Weight)
-		}
 		b, ok := cfg.Backends[ref.Name]
 		if !ok {
 			t.Fatalf("ref %d names missing backend %q", i, ref.Name)

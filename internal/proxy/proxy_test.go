@@ -155,7 +155,7 @@ func testConfig(serverURL string) *config.Config {
 			"gen-1": {
 				Type:     "generation",
 				Strategy: "single",
-				Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+				Backends: []config.BackendRef{{Name: "b1"}},
 			},
 		},
 	}
@@ -451,12 +451,12 @@ func TestEndpointModelTypeAgreement(t *testing.T) {
 	cfg.Models["emb-1"] = config.Model{
 		Type:     "embedding",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	cfg.Models["dec-1"] = config.Model{
 		Type:     "decision",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {
@@ -519,12 +519,12 @@ func TestResolveTargetModelTypeAllowList(t *testing.T) {
 	cfg.Models["emb-1"] = config.Model{
 		Type:     "embedding",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	cfg.Models["dec-1"] = config.Model{
 		Type:     "decision",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {
@@ -652,7 +652,7 @@ func TestEmbeddingsStreamDoesNotBypassAccounting(t *testing.T) {
 	cfg.Models["emb-1"] = config.Model{
 		Type:     "embedding",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b1"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {
@@ -1857,7 +1857,7 @@ func TestAffinityPinBoundToModel(t *testing.T) {
 	cfg.Models["gen-2"] = config.Model{
 		Type:     "generation",
 		Strategy: "single",
-		Backends: []config.BackendRef{{Name: "b2", Weight: 1}},
+		Backends: []config.BackendRef{{Name: "b2"}},
 	}
 	router, err := routing.New(cfg, nil)
 	if err != nil {

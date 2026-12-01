@@ -89,8 +89,8 @@ func buildEnvWithUsers(t *testing.T, behaviour http.HandlerFunc, mod func(*confi
 			},
 		},
 		Models: map[string]config.Model{
-			"model-a": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1", Weight: 1}}},
-			"model-b": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1", Weight: 1}}},
+			"model-a": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1"}}},
+			"model-b": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b1"}}},
 		},
 	}
 	if mod != nil {
@@ -765,7 +765,7 @@ func TestSystemOneRouteFlow(t *testing.T) {
 		cfg.Models["clef-flash"] = config.Model{
 			Type:     "decision",
 			Strategy: "single",
-			Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+			Backends: []config.BackendRef{{Name: "b1"}},
 		}
 	}, auth.KeyLimits{})
 
@@ -1521,7 +1521,7 @@ func TestCompletionsAndEmbeddingsRoutes(t *testing.T) {
 	}, func(cfg *config.Config) {
 		// An embedding model is required on /v1/embeddings (N12); it is
 		// allowed only via the wildcard key.
-		cfg.Models["model-e"] = config.Model{Type: "embedding", Strategy: "single", Backends: []config.BackendRef{{Name: "b1", Weight: 1}}}
+		cfg.Models["model-e"] = config.Model{Type: "embedding", Strategy: "single", Backends: []config.BackendRef{{Name: "b1"}}}
 	}, auth.KeyLimits{})
 
 	for _, tc := range []struct{ path, body, key string }{

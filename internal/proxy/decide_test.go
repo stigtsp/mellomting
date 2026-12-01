@@ -101,7 +101,7 @@ func decideConfig(serverURL, upstream string) *config.Config {
 		"clef-flash": {
 			Type:     "decision",
 			Strategy: "single",
-			Backends: []config.BackendRef{{Name: "b1", Weight: 1}},
+			Backends: []config.BackendRef{{Name: "b1"}},
 		},
 	}
 	return cfg

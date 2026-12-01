@@ -33,8 +33,8 @@ func statsFixture(t *testing.T) (*statsSource, *auth.Key) {
 		Responses: config.Responses{AffinityTTL: config.Duration(time.Hour), MaxAffinityEntries: 10},
 		Backends:  map[string]config.Backend{"auto-gpu1-a": a, "auto-gpu1-b": b},
 		Models: map[string]config.Model{
-			"chat":  {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "auto-gpu1-a", Weight: 1}}},
-			"embed": {Type: "embedding", Strategy: "single", Backends: []config.BackendRef{{Name: "auto-gpu1-b", Weight: 1}}},
+			"chat":  {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "auto-gpu1-a"}}},
+			"embed": {Type: "embedding", Strategy: "single", Backends: []config.BackendRef{{Name: "auto-gpu1-b"}}},
 		},
 	}
 	log := testsupport.DiscardLogger()

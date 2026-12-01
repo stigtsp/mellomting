@@ -19,14 +19,14 @@ func testConfig() *config.Config {
 				Type:     "generation",
 				Strategy: "least-inflight",
 				Backends: []config.BackendRef{
-					{Name: "back-a", Weight: 1},
-					{Name: "back-b", Weight: 1},
+					{Name: "back-a"},
+					{Name: "back-b"},
 				},
 			},
 			"embed-small": {
 				Type:     "embedding",
 				Strategy: "single",
-				Backends: []config.BackendRef{{Name: "back-b", Weight: 1}},
+				Backends: []config.BackendRef{{Name: "back-b"}},
 			},
 		},
 	}
@@ -90,142 +90,6 @@ func TestSelectRoundRobin(t *testing.T) {
 		if t1.Backend != w {
 			t.Fatalf("pick %d = %q, want %q", i, t1.Backend, w)
 		}
-	}
-}
-
-func TestSelectWeightedRoundRobin(t *testing.T) {
-	t.Parallel()
-	cfg := &config.Config{
-		Backends: map[string]config.Backend{
-			"back-a": {BaseURL: "http://127.0.0.1:8001", UpstreamModel: "Up/A"},
-			"back-b": {BaseURL: "http://127.0.0.1:8002", UpstreamModel: "Up/B"},
-		},
-		Models: map[string]config.Model{
-			"m": {Type: "generation", Strategy: "weighted-round-robin",
-				Backends: []config.BackendRef{{Name: "back-a", Weight: 3}, {Name: "back-b", Weight: 1}}},
-		},
-	}
-	r, err := New(cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := map[string]int{}
-	for range 40 {
-		t1, err := r.Select("m", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		count[t1.Backend]++
-	}
-	if count["back-a"] != 30 || count["back-b"] != 10 {
-		t.Fatalf("distribution = %v, want 30/10", count)
-	}
-	// Smooth WRR spreads the lighter backend in between heavier ones:
-	// over the first 4 picks it must appear at least once.
-	first4 := map[string]int{}
-	for range 4 {
-		t1, err := r.Select("m", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		first4[t1.Backend]++
-	}
-	if first4["back-b"] == 0 {
-		t.Fatalf("lighter backend missing in first 4 picks: %v", first4)
-	}
-}
-
-// TestSelectWeightedRoundRobinSparseCandidates is the regression test
-// for the double-index bug: once a replica is excluded or cooling, the
-// candidate slice is sparse (indices are not [0..n-1]) and WRR must
-// neither panic nor return an excluded replica (PLAN §19, §23).
-func TestSelectWeightedRoundRobinSparseCandidates(t *testing.T) {
-	t.Parallel()
-	cfg := &config.Config{
-		Backends: map[string]config.Backend{
-			"back-a": {BaseURL: "http://127.0.0.1:8001", UpstreamModel: "Up/A"},
-			"back-b": {BaseURL: "http://127.0.0.1:8002", UpstreamModel: "Up/B"},
-			"back-c": {BaseURL: "http://127.0.0.1:8003", UpstreamModel: "Up/C"},
-		},
-		Models: map[string]config.Model{
-			"m": {Type: "generation", Strategy: "weighted-round-robin",
-				Backends: []config.BackendRef{
-					{Name: "back-a", Weight: 1},
-					{Name: "back-b", Weight: 1},
-					{Name: "back-c", Weight: 1},
-				}},
-		},
-	}
-	r, err := New(cfg, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Exclude "back-b" every other call so the candidate slice becomes
-	// sparse; before the fix the outer cands[...] indexing panics.
-	for i := range 200 {
-		var exclude []string
-		if i%2 == 1 {
-			exclude = []string{"back-b"}
-		}
-		tgt, err := r.Select("m", exclude)
-		if err != nil {
-			t.Fatalf("select %d: %v", i, err)
-		}
-		if excluded(exclude, tgt.Backend) {
-			t.Fatalf("select %d returned excluded backend %q", i, tgt.Backend)
-		}
-	}
-	// Every replica must be reachable when nothing is excluded.
-	seen := map[string]bool{}
-	for range 60 {
-		tgt, err := r.Select("m", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen[tgt.Backend] = true
-	}
-	for _, name := range []string{"back-a", "back-b", "back-c"} {
-		if !seen[name] {
-			t.Fatalf("replica %q never selected", name)
-		}
-	}
-}
-
-func TestSelectWeightedLeastInflight(t *testing.T) {
-	t.Parallel()
-	cfg := &config.Config{
-		Backends: map[string]config.Backend{
-			"back-a": {BaseURL: "http://127.0.0.1:8001", UpstreamModel: "Up/A"},
-			"back-b": {BaseURL: "http://127.0.0.1:8002", UpstreamModel: "Up/B"},
-		},
-		Models: map[string]config.Model{
-			"m": {Type: "generation", Strategy: "weighted-least-inflight",
-				Backends: []config.BackendRef{{Name: "back-a", Weight: 1}, {Name: "back-b", Weight: 4}}},
-		},
-	}
-	// inflight a=0 (score 1/1=1.0), b=3 (score 4/4=1.0): tie -> config
-	// order -> back-a.
-	r, err := New(cfg, func(name string) int {
-		if name == "back-b" {
-			return 3
-		}
-		return 0
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t1, err := r.Select("m", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if t1.Backend != "back-a" {
-		t.Fatalf("tie score = %q, want back-a", t1.Backend)
-	}
-	// inflight a=0 (1.0), b=0 (0.25): back-b wins.
-	r2, _ := New(cfg, func(string) int { return 0 })
-	t2, _ := r2.Select("m", nil)
-	if t2.Backend != "back-b" {
-		t.Fatalf("weighted pick = %q, want back-b", t2.Backend)
 	}
 }
 
@@ -432,7 +296,7 @@ func TestRoundRobinFairWhenCandidatesShrink(t *testing.T) {
 		},
 		Models: map[string]config.Model{
 			"m": {Type: "generation", Strategy: "round-robin", Backends: []config.BackendRef{
-				{Name: "A", Weight: 1}, {Name: "B", Weight: 1}, {Name: "C", Weight: 1},
+				{Name: "A"}, {Name: "B"}, {Name: "C"},
 			}},
 		},
 	}
@@ -477,7 +341,7 @@ func TestUnimplementedStrategyIsNotSilent(t *testing.T) {
 		Backends: map[string]config.Backend{"A": {UpstreamModel: "U"}, "B": {UpstreamModel: "U"}},
 		Models: map[string]config.Model{
 			"m": {Type: "generation", Strategy: "round-robin", Backends: []config.BackendRef{
-				{Name: "A", Weight: 1}, {Name: "B", Weight: 1},
+				{Name: "A"}, {Name: "B"},
 			}},
 		},
 	}

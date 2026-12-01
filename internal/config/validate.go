@@ -229,9 +229,6 @@ func applyDefaults(c *Config, dir string) {
 				m.Strategy = "least-inflight"
 			}
 		}
-		for i := range m.Backends {
-			m.Backends[i].Weight = cmp.Or(m.Backends[i].Weight, 1)
-		}
 		c.Models[name] = m
 	}
 }
@@ -1111,9 +1108,7 @@ func validateBackends(backends map[string]Backend, bn BackendNetwork, optional b
 var SupportedStrategies = []string{
 	"single",
 	"round-robin",
-	"weighted-round-robin",
 	"least-inflight",
-	"weighted-least-inflight",
 }
 
 // ModelWildcard is the key ACL entry that grants every public model
@@ -1183,9 +1178,6 @@ func validateModels(models map[string]Model, backends map[string]Backend, option
 				errs = append(errs, fmt.Sprintf("%s.backends: duplicate backend %q", prefix, ref.Name))
 			}
 			seen[ref.Name] = true
-			if ref.Weight < 0 {
-				errs = append(errs, fmt.Sprintf("%s.backends: %q has a negative weight", prefix, ref.Name))
-			}
 		}
 
 		if m.Policy.MaxOutputTokens < 0 {

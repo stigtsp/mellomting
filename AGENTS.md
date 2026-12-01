@@ -189,9 +189,8 @@ auth, `/v1/models`, health endpoints, no catch-all), and the `serve`
 command (Unix/TCP listeners, signals, graceful shutdown).
 
 Phase 2 adds multi-backend routing and resilience (PLAN §93): per-model
-strategies (single, round-robin, least-inflight; the router's weighted
-variants are not reachable from configuration, which carries no weights)
-with live admission load; passive backend health
+strategies (single, round-robin, least-inflight) with live admission
+load; passive backend health
 with exponential cooldowns; a bounded pre-stream retry/fallback budget
 (`retry.max_attempts`, jittered exponential backoff, immediate fallback
 to untried replicas, no retry after any byte reaches the client); and
