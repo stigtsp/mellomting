@@ -229,6 +229,11 @@ func NewManager(cfg Config) (*Manager, error) {
 	}
 	// Keep the latest hourlyTotal orders from removed hosts. Their existing
 	// per-domain records remain the source of truth across configuration changes.
+	// Only a record that exists and parses counts, and none is written: a
+	// directory without one (an operator's backup, a host removed before
+	// records were kept) read through loadAttempts would count as Lost,
+	// three orders placed now, and four of them would stop issuance for
+	// an hour at every start.
 	entries, err := os.ReadDir(cfg.Store.root)
 	if err != nil {
 		return nil, err
@@ -237,7 +242,14 @@ func NewManager(cfg Config) (*Manager, error) {
 		if !e.IsDir() || m.state[e.Name()] != nil {
 			continue
 		}
-		a := m.loadAttempts(e.Name(), now)
+		a, err := cfg.Store.LoadAttempts(e.Name(), now)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				m.log.Warn("acme attempt record of a removed host unreadable; not counted", "domain", e.Name(), "error", err)
+			}
+			continue
+		}
+		a, _ = a.Bounded(now)
 		for _, order := range a.Orders {
 			if order.After(now.Add(-time.Hour)) {
 				m.retired.Orders = append(m.retired.Orders, order)

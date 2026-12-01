@@ -1382,3 +1382,24 @@ func TestRemovedHostsCountTowardIssuerCeiling(t *testing.T) {
 		t.Fatal("expired orders still block issuance")
 	}
 }
+
+// Directories under the issuer root that hold no attempt record are not
+// removed hosts with lost records: they place no orders and are not
+// written to.
+func TestStrayDirectoriesDoNotBlockIssuance(t *testing.T) {
+	e := newEnv(t)
+	root := filepath.Join(e.dir, IssuerDir(e.ca.directoryURL()))
+	for i := range hourlyTotal {
+		if err := os.MkdirAll(filepath.Join(root, fmt.Sprintf("stray-%d", i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := e.manager("new.example.net")
+	m.cycle(context.Background())
+	if e.ca.orderCount() != 1 {
+		t.Fatalf("orders = %d, want 1: stray directories counted against the ceiling", e.ca.orderCount())
+	}
+	if _, err := os.Stat(filepath.Join(root, "stray-0", fileAttempts)); !os.IsNotExist(err) {
+		t.Fatalf("attempt record written into a stray directory: %v", err)
+	}
+}
