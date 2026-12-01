@@ -60,6 +60,11 @@ func TestGeneratedProfileCompiles(t *testing.T) {
 			ConnectTCP: []uint16{443, 8000},
 			Resolve:    true,
 		}},
+		{"state dir", sandbox.Policy{
+			ReadPaths: []string{"/etc/mellomting"},
+			StateDirs: []string{"/var/lib/mellomting/acme"},
+			Listeners: []sandbox.Listener{{TCPPort: 443}, {TCPPort: 80}},
+		}},
 		{"empty", sandbox.Policy{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -357,4 +362,180 @@ func TestCompileRejectsANamedRemoteHost(t *testing.T) {
 	if !strings.Contains(err.Error(), "host must be") {
 		t.Fatalf("err = %v, want the grammar's complaint about the host", err)
 	}
+}
+
+// TestApplyEnforcesStateDir proves the state directory grant is enough
+// for the certificate store's write pattern — create a temporary file
+// exclusively, write, fsync, rename it over the final name — and no
+// more: a file outside the directory cannot be created. The policy also
+// names two TCP listeners, as an ACME configuration does (the TLS
+// ingress and the HTTP-01 port), and both must keep accepting.
+func TestApplyEnforcesStateDir(t *testing.T) {
+	if os.Getenv("MELLOMTING_SEATBELT_STATE_CHILD") == "1" {
+		confinedStateChild()
+		return
+	}
+	requireSeatbelt(t)
+
+	dir := t.TempDir()
+	state := filepath.Join(dir, "acme")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "cert.pem"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$")
+	cmd.Env = append(os.Environ(),
+		"MELLOMTING_SEATBELT_STATE_CHILD=1",
+		"SB_STATE_DIR="+state,
+		"SB_OUTSIDE_FILE="+filepath.Join(dir, "outside.pem"),
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+
+	var got strings.Builder
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		line := scanner.Text()
+		got.WriteString(line + "\n")
+		addr, ok := strings.CutPrefix(line, "LISTENING ")
+		if !ok {
+			continue
+		}
+		c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		if err != nil {
+			t.Fatalf("dialling the confined listener %s: %v", addr, err)
+		}
+		buf := make([]byte, 16)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, err := c.Read(buf)
+		c.Close()
+		if err != nil || string(buf[:n]) != "served" {
+			t.Fatalf("confined listener %s did not serve the connection: %q %v", addr, buf[:n], err)
+		}
+	}
+	out := got.String()
+	if strings.Contains(out, "APPLY-REFUSED") {
+		if os.Getenv("MELLOMTING_SEATBELT_STRICT") != "" {
+			t.Fatalf("strict seatbelt run: enforcement could not be tested: %s", out)
+		}
+		if !strings.Contains(out, "already confined by another sandbox") {
+			t.Fatalf("the host refused the profile for a reason other than nesting:\n%s", out)
+		}
+		t.Skipf("this process is already sandboxed, so it may not apply another profile: %s", out)
+	}
+	for _, want := range []string{
+		"ACCEPTED 1",
+		"ACCEPTED 2",
+		"STATE-RENAME ok",
+		"STATE-READBACK ok",
+		"STATE-REMOVE ok",
+		"OUTSIDE-CREATE denied",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in confined child output:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outside.pem")); err == nil {
+		t.Fatal("the confined child created a file outside the state directory")
+	}
+}
+
+// confinedStateChild applies a state-directory policy to itself and
+// reports what it can still do; the parent owns the verdict.
+func confinedStateChild() {
+	state := os.Getenv("SB_STATE_DIR")
+	outside := os.Getenv("SB_OUTSIDE_FILE")
+
+	var lns []net.Listener
+	var listeners []sandbox.Listener
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			fmt.Println("LISTEN-FAILED", err)
+			os.Exit(1)
+		}
+		lns = append(lns, ln)
+		listeners = append(listeners, sandbox.Listener{TCPPort: uint16(ln.Addr().(*net.TCPAddr).Port)})
+	}
+
+	if err := Apply(sandbox.Policy{StateDirs: []string{state}, Listeners: listeners}); err != nil {
+		fmt.Println("APPLY-REFUSED", err)
+		os.Exit(0)
+	}
+
+	for i, ln := range lns {
+		fmt.Println("LISTENING", ln.Addr().String())
+		_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(10 * time.Second))
+		conn, err := ln.Accept()
+		if err != nil {
+			fmt.Println("ACCEPT-FAILED", i+1, err)
+			continue
+		}
+		_, _ = conn.Write([]byte("served"))
+		conn.Close()
+		fmt.Println("ACCEPTED", i+1)
+	}
+
+	final := filepath.Join(state, "cert.pem")
+	tmp := filepath.Join(state, ".cert.pem.tmp")
+	if err := writeAndRename(tmp, final, []byte("new")); err != nil {
+		fmt.Println("STATE-RENAME FAILED", err)
+	} else {
+		fmt.Println("STATE-RENAME ok")
+	}
+	if b, err := os.ReadFile(final); err == nil && string(b) == "new" {
+		fmt.Println("STATE-READBACK ok")
+	} else {
+		fmt.Println("STATE-READBACK FAILED", string(b), err)
+	}
+
+	// A temporary file left by an interrupted save is removed by name.
+	leftover := filepath.Join(state, ".left.tmp")
+	if f, err := os.OpenFile(leftover, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+		fmt.Println("STATE-REMOVE FAILED create", err)
+	} else {
+		f.Close()
+		if err := os.Remove(leftover); err != nil {
+			fmt.Println("STATE-REMOVE FAILED", err)
+		} else {
+			fmt.Println("STATE-REMOVE ok")
+		}
+	}
+
+	if f, err := os.OpenFile(outside, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+		fmt.Println("OUTSIDE-CREATE denied")
+	} else {
+		f.Close()
+		fmt.Println("OUTSIDE-CREATE LEAKED")
+	}
+}
+
+// writeAndRename is the certificate store's write pattern.
+func writeAndRename(tmp, final string, data []byte) error {
+	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, final)
 }

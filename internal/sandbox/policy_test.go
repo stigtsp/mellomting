@@ -99,3 +99,12 @@ func TestPolicySummarize(t *testing.T) {
 		}
 	}
 }
+
+// The certificate store is the one place the daemon creates and removes
+// files after startup, so the operational log has to say where.
+func TestPolicySummarizeStateDirs(t *testing.T) {
+	sum := Policy{StateDirs: []string{"/var/lib/mellomting/acme"}}.Summarize()
+	if len(sum) != 1 || sum[0] != "state /var/lib/mellomting/acme" {
+		t.Fatalf("summarize = %q, want [state /var/lib/mellomting/acme]", sum)
+	}
+}

@@ -49,11 +49,19 @@ func Apply(abi int, pol sandbox.Policy) error {
 
 	// Minimal post-startup rights (PLAN §58). No execute rights are
 	// granted anywhere; the policy denies everything else by
-	// construction of the V-n preset. AccessFSMakeReg is deliberately
-	// absent: the accounting writer only appends to an existing file
-	// (O_APPEND), so the right to *create* files is not needed.
+	// construction of the V-n preset. WriteFiles get no
+	// AccessFSMakeReg: the accounting writer only appends to an existing
+	// file (O_APPEND), so the right to *create* files is not needed.
 	readFile := ll.AccessFSSet(llsys.AccessFSReadFile)
 	writeFile := ll.AccessFSSet(llsys.AccessFSWriteFile)
+	// A state directory is saved to by creating a temporary file and
+	// renaming it over the final name in the same directory. A rename
+	// within one directory needs RemoveFile and MakeReg there, not
+	// Refer, which ABI 1 cannot express. No MakeDir (the directories
+	// exist from startup), no Truncate (temporary files are created
+	// fresh), no ReadDir (files are opened by name).
+	stateDir := ll.AccessFSSet(llsys.AccessFSReadFile | llsys.AccessFSWriteFile |
+		llsys.AccessFSMakeReg | llsys.AccessFSRemoveFile)
 
 	// AccessFSReadDir is deliberately absent: the daemon opens known
 	// pathnames and never enumerates a directory.
@@ -67,6 +75,9 @@ func Apply(abi int, pol sandbox.Policy) error {
 	}
 	for _, f := range pol.WriteFiles {
 		rules = append(rules, ll.PathAccess(writeFile, f))
+	}
+	for _, d := range pol.StateDirs {
+		rules = append(rules, ll.PathAccess(stateDir, d))
 	}
 	for _, p := range pol.ConnectTCP {
 		rules = append(rules, ll.ConnectTCP(p))

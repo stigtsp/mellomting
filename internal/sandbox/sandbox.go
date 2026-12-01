@@ -59,6 +59,11 @@ type Policy struct {
 	// the accounting log only if it is (re-)opened by pathname
 	// (PLAN §58).
 	WriteFiles []string
+	// StateDirs are directories the daemon may read, write, create and
+	// remove regular files beneath, but not create directories in: the
+	// ACME certificate store, which saves by renaming a fresh temporary
+	// file over the final name in the same directory.
+	StateDirs []string
 	// ConnectTCP are the TCP destination ports the daemon may connect
 	// to. Both backends filter by port and carry no destination IP
 	// (PLAN §60); restricting the address is the job of the backend
@@ -72,7 +77,7 @@ type Policy struct {
 // Summarize renders the policy for operational logs (PLAN §43): the
 // summary carries no secret.
 func (p Policy) Summarize() []string {
-	out := make([]string, 0, len(p.ReadPaths)+len(p.WriteFiles)+1+len(p.ConnectTCP)+len(p.Listeners))
+	out := make([]string, 0, len(p.ReadPaths)+len(p.WriteFiles)+len(p.StateDirs)+1+len(p.ConnectTCP)+len(p.Listeners))
 	for _, f := range p.ReadPaths {
 		out = append(out, "read "+f)
 	}
@@ -81,6 +86,9 @@ func (p Policy) Summarize() []string {
 	}
 	for _, f := range p.WriteFiles {
 		out = append(out, "write "+f)
+	}
+	for _, d := range p.StateDirs {
+		out = append(out, "state "+d)
 	}
 	for _, l := range p.Listeners {
 		switch {

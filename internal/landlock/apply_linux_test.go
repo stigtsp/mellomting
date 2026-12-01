@@ -588,3 +588,128 @@ func TestLookupDeniedWithoutResolve(t *testing.T) {
 		}
 	})
 }
+
+// TestStateDirWriteRename proves the state directory grant (the ACME
+// certificate store) covers exactly its write pattern: create a
+// temporary file with O_EXCL, write, fsync, rename it over the existing
+// final name in the same directory, and remove a leftover temporary
+// file. It also proves what stays denied: creating a file outside the
+// directory, creating a directory inside it, and binding a TCP port.
+//
+// It runs at ABI 1, where Refer cannot be handled at all; at ABI 3,
+// where Refer and Truncate are handled and granted to nothing, so the
+// rename succeeding shows a same-directory rename needs no Refer; and at
+// the host's maximum. Each ABI gets its own subprocess, because rulesets
+// stack and a second Apply would test their intersection.
+func TestStateDirWriteRename(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		abi  int // 0: the host's maximum
+	}{
+		{"abi1", 1},
+		{"abi3", 3},
+		{"abimax", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lltest.RunInSubprocess(t, func() {
+				abi := tc.abi
+				if abi == 0 {
+					requireABIOrFail(t, landlock.DefaultMinimumABI)
+					abi = min(landlock.Check().KernelABI, landlock.MaxABI)
+				} else {
+					requireABIOrFail(t, abi)
+				}
+				stateDirWriteRename(t, abi)
+			})
+		})
+	}
+}
+
+func stateDirWriteRename(t *testing.T, abi int) {
+	t.Helper()
+	dir := lltest.TempDir(t)
+	state := filepath.Join(dir, "acme")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	final := filepath.Join(state, "cert.pem")
+	if err := os.WriteFile(final, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(dir, "outside.pem")
+
+	// Controls: without a sandbox every forbidden operation below is
+	// possible, so its refusal afterwards is the sandbox's doing.
+	if err := createFile(t, outside); err != nil {
+		t.Fatalf("control: pre-sandbox create expected, got %v", err)
+	}
+	if err := os.Remove(outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(state, "control"), 0o700); err != nil {
+		t.Fatalf("control: pre-sandbox mkdir expected, got %v", err)
+	}
+	if err := os.Remove(filepath.Join(state, "control")); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindTCP(t, reservePort(t)); err != nil {
+		t.Fatalf("control: pre-sandbox TCP bind expected, got %v", err)
+	}
+
+	if err := landlock.Apply(abi, sandbox.Policy{StateDirs: []string{state}}); err != nil {
+		t.Fatalf("apply at ABI %d: %v", abi, err)
+	}
+
+	tmp := filepath.Join(state, ".cert.pem.tmp")
+	if err := writeAndRename(tmp, final, []byte("new")); err != nil {
+		t.Fatalf("ABI %d: write and rename in the state directory: %v", abi, err)
+	}
+	if b, err := os.ReadFile(final); err != nil || string(b) != "new" {
+		t.Fatalf("ABI %d: read back %q, %v; want the renamed content", abi, b, err)
+	}
+
+	// A temporary file left by an interrupted save is removed by name.
+	leftover := filepath.Join(state, ".left.tmp")
+	if err := createFile(t, leftover); err != nil {
+		t.Fatalf("ABI %d: create in the state directory: %v", abi, err)
+	}
+	if err := os.Remove(leftover); err != nil {
+		t.Fatalf("ABI %d: remove in the state directory: %v", abi, err)
+	}
+
+	if err := createFile(t, outside); !isLandlockDenial(err) {
+		t.Fatalf("ABI %d: create outside the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	if err := os.Mkdir(filepath.Join(state, "sub"), 0o700); !isLandlockDenial(err) {
+		t.Fatalf("ABI %d: mkdir in the state directory: expected Landlock denial, got %v", abi, err)
+	}
+	// TCP bind is handled from ABI 4; below it the kernel cannot be
+	// asked to refuse it.
+	if abi >= 4 {
+		if err := bindTCP(t, reservePort(t)); !isLandlockDenial(err) {
+			t.Fatalf("ABI %d: bind TCP: expected Landlock denial, got %v", abi, err)
+		}
+	}
+}
+
+// writeAndRename is the certificate store's write pattern. It opens
+// without O_TRUNC: Truncate is not granted, and a fresh O_EXCL file has
+// nothing to truncate.
+func writeAndRename(tmp, final string, data []byte) error {
+	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, final)
+}

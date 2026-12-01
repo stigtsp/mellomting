@@ -187,3 +187,35 @@ func TestProfileGrantsResolverOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("profile grants the resolver without a hostname backend:\n%s", p)
 	}
 }
+
+// The certificate store is written by creating a temporary file and
+// renaming it over the final name, so the grant covers creating, writing
+// and unlinking beneath the directory — under both spellings of it, as
+// every other path grant is.
+func TestProfileStateDir(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "acme")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	forms := pathForms(state)
+	if len(forms) != 2 {
+		// t.TempDir lives under /var on macOS, a link into /private; on
+		// a host where it does not, the resolved form is not exercised.
+		t.Logf("state dir resolves to itself; only one path form: %v", forms)
+	}
+	p := Profile(sandbox.Policy{StateDirs: []string{state}})
+	for _, path := range forms {
+		for _, rule := range []string{
+			`(allow file-read* (subpath %s))`,
+			`(allow file-write-create file-write-data file-write-unlink (subpath %s))`,
+		} {
+			if want := fmt.Sprintf(rule, quote(path)); !strings.Contains(p, want) {
+				t.Fatalf("profile is missing %s\n%s", want, p)
+			}
+		}
+	}
+	if strings.Count(p, "file-write-unlink") != len(forms) {
+		t.Fatalf("unlink granted beyond the state directory:\n%s", p)
+	}
+}

@@ -65,6 +65,16 @@ func Profile(pol sandbox.Policy) string {
 			b.WriteString("(allow file-write-data (literal " + quote(path) + "))\n")
 		}
 	}
+	// A state directory is saved to by creating a temporary file and
+	// renaming it over the final name. file-write-create also covers
+	// mkdir and file-write-unlink rmdir: SBPL does not split them the
+	// way Landlock does, so this grant is wider than its Landlock twin.
+	for _, p := range pol.StateDirs {
+		for _, path := range pathForms(p) {
+			b.WriteString("(allow file-read* (subpath " + quote(path) + "))\n")
+			b.WriteString("(allow file-write-create file-write-data file-write-unlink (subpath " + quote(path) + "))\n")
+		}
+	}
 
 	// The listeners are already bound; Seatbelt filters accepts as well
 	// as binds, so a policy naming none would confine the daemon into
