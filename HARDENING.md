@@ -44,6 +44,10 @@ Certificates and keys are loaded before sandbox activation. They must be
 regular files no larger than 1 MiB; the final path component cannot be a
 symlink. Private keys must have restricted permissions.
 
+Prefer an ECDSA P-256 certificate: nothing bounds the rate of TLS
+handshakes, and an RSA handshake costs the server several times the CPU.
+ACME already issues P-256 certificates.
+
 `server.tls.acme` obtains and renews certificates over HTTP-01 instead. It
 is a convenience, not the hardened profile. With it:
 
