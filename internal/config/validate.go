@@ -113,6 +113,7 @@ const (
 	defaultAgentMaxAttachments       = 16
 	defaultAgentMaxAttachmentsPerKey = 8
 	defaultAgentMaxModels            = 16
+	defaultAgentMaxQuotaTokens       = 262144
 	maxAgentAttachments              = 256
 	maxAgentModels                   = 256
 
@@ -202,6 +203,7 @@ func applyDefaults(c *Config) {
 		a.QueueSize = cmp.Or(a.QueueSize, defaultBackendQueueSize)
 		a.QueueTimeout = cmp.Or(a.QueueTimeout, Duration(defaultQueueTimeout))
 		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultAgentStreamIdleTimeout))
+		a.MaxQuotaTokens = cmp.Or(a.MaxQuotaTokens, defaultAgentMaxQuotaTokens)
 	}
 
 	for name, b := range c.Backends {
@@ -847,7 +849,7 @@ func validateResponses(r *Responses) []string {
 func validateAgents(a *Agents) []string {
 	if !a.Enabled {
 		if a.MaxAttachments != 0 || a.MaxAttachmentsPerKey != 0 || a.MaxConcurrency != 0 || a.MaxModels != 0 ||
-			a.QueueSize != 0 || a.QueueTimeout != 0 || a.StreamIdleTimeout != 0 {
+			a.QueueSize != 0 || a.QueueTimeout != 0 || a.StreamIdleTimeout != 0 || a.MaxQuotaTokens != 0 {
 			return []string{"agents: limits are set but agents.enabled is false"}
 		}
 		return nil
@@ -873,6 +875,9 @@ func validateAgents(a *Agents) []string {
 	}
 	if a.MaxModels < 1 || a.MaxModels > maxAgentModels {
 		errs = append(errs, fmt.Sprintf("agents.max_models: must be between 1 and %d, got %d", maxAgentModels, a.MaxModels))
+	}
+	if a.MaxQuotaTokens < 1 {
+		errs = append(errs, fmt.Sprintf("agents.max_quota_tokens: must be > 0, got %d", a.MaxQuotaTokens))
 	}
 	return errs
 }

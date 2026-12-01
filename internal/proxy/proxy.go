@@ -285,6 +285,12 @@ type result struct {
 	// agent. Recorded at forwarding time: by accounting time the agent
 	// may already be gone.
 	untrusted bool
+	// quotaCeiling is agents.max_quota_tokens, for an untrusted one.
+	quotaCeiling int64
+	// modelKnown is whether a route knew the model when the request was
+	// routed. Decided then: an agent detaching mid-stream must not cost
+	// its model's name in the record.
+	modelKnown bool
 }
 
 // dispatch runs the full pipeline for one allow-listed operation.
@@ -377,12 +383,14 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	t, targetErr := p.resolveTarget(q, o, body)
 	if targetErr != nil {
 		out.model = t.model
+		out.modelKnown = p.router.Has(out.model)
 		fail(*targetErr)
 		return
 	}
 	publicModel, stream = t.model, t.stream
 	fixedBackend, outPath := t.backend, t.path
 	out.model = publicModel
+	out.modelKnown = p.router.Has(out.model)
 
 	ob, prepErr := p.prepare(q, o, t)
 	if prepErr != nil {
@@ -529,6 +537,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 
 		out.backend = backendName
 		out.untrusted = client.Untrusted()
+		out.quotaCeiling = p.cfg.Agents.MaxQuotaTokens
 
 		live.Target(publicModel, p.serverName(backendName))
 		live.Phase(inflight.PhaseQueued)
@@ -607,6 +616,11 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		// A response was received: the backend is up again.
 		p.router.RecordSuccess(backendName)
 		countAttempt(backendName)
+		// No attempt follows a response, so the request body is garbage
+		// from here on. Holding its reservation for the rest of a stream
+		// let a few long generations keep every other request out of the
+		// byte budget.
+		release()
 
 		// 5/6. Success (PLAN §18: only allow-listed headers pass through).
 		// Branch on whether a LIVE stream body exists, not on the
@@ -849,6 +863,8 @@ func (p *Proxy) prepare(q *Req, o operation, t target) (outbound, *apiError) {
 		return ob, &errOutputCapExceeded
 	case errors.Is(err, errCapInvalid):
 		return ob, &errOutputLimitInvalid
+	case errors.Is(err, errChoicesInvalid):
+		return ob, &errChoicesNotPositive
 	case err != nil:
 		return ob, &errNotNormal
 	}
@@ -878,9 +894,10 @@ func (p *Proxy) prepare(q *Req, o operation, t target) (outbound, *apiError) {
 // of the request; it is never nil.
 func (p *Proxy) readBody(q *Req, o operation) ([]byte, func(), *apiError) {
 	var reserve int64
+	keyID := q.Key.ID
 	release := func() {
 		if reserve > 0 {
-			p.budget.Release(reserve)
+			p.budget.Release(keyID, reserve)
 			reserve = 0
 		}
 	}
@@ -894,13 +911,14 @@ func (p *Proxy) readBody(q *Req, o operation) ([]byte, func(), *apiError) {
 	}
 
 	maxBody := int64(p.cfg.Server.MaxBodyBytes)
+	share := keyShare(p.budget.total, q.Key.Limits.ConcurrentRequests, p.cfg.Server.MaxInflightRequests)
 	if cl := q.R.ContentLength; cl > 0 && cl <= maxBody {
-		if !p.budget.Acquire(cl) {
+		if !p.budget.Acquire(keyID, share, cl) {
 			return nil, release, &errOverloaded
 		}
 		reserve = cl
 	} else if cl < 0 {
-		if !p.budget.Acquire(maxBody) {
+		if !p.budget.Acquire(keyID, share, maxBody) {
 			return nil, release, &errOverloaded
 		}
 		reserve = maxBody
@@ -916,7 +934,7 @@ func (p *Proxy) readBody(q *Req, o operation) ([]byte, func(), *apiError) {
 	if n := int64(len(body)); n < reserve {
 		// Body smaller than the reservation (an unknown-size request
 		// reserved the worst case): release the excess now.
-		p.budget.Release(reserve - n)
+		p.budget.Release(keyID, reserve-n)
 		reserve = n
 	}
 	return body, release, nil
@@ -1380,6 +1398,7 @@ var (
 	errModelNotString = errors.New("model not a string")
 	errCapExceeded    = errors.New("output limit exceeds policy cap")
 	errCapInvalid     = errors.New("output limit must be a non-negative integer")
+	errChoicesInvalid = errors.New("n and best_of must be positive integers")
 	// errStreamPanic is the sentinel a recovered pump-goroutine panic
 	// becomes: the client already has committed stream headers, so the
 	// only honest outcome is a truncated stream classified as an
@@ -1422,7 +1441,19 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 	// fails closed (errCapInvalid); an explicit 0 is forwarded unchanged
 	// rather than silently raised.
 	var limitSet bool
+	mult := 1
 	if o.capField != "" && cap > 0 {
+		// Each of n choices (and each of best_of candidates) may use the
+		// whole output limit, so the cap is shared between them: without
+		// this, n=8 generated eight times max_output_tokens.
+		var merr error
+		if mult, merr = choiceCount(fields, o.endpoint); merr != nil {
+			return 0, false, merr
+		}
+		cap /= mult
+		if cap == 0 {
+			return 0, false, errCapExceeded
+		}
 		present, _, terr := tokenLimit(fields, o.capField, cap)
 		if terr != nil {
 			return 0, false, terr
@@ -1444,7 +1475,7 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 			fields[o.capField] = enc
 		}
 	}
-	reservation = int64(cap)
+	reservation = int64(cap) * int64(mult)
 	if configuredReservation > 0 {
 		reservation = configuredReservation
 	}
@@ -1463,6 +1494,41 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 	}
 
 	return reservation, injectedUsage, nil
+}
+
+// choiceCount is how many outputs one request generates: the larger of
+// n (chat and legacy completions) and best_of (legacy completions), 1
+// when neither is set. A value that is not a positive integer is refused
+// here; the backend would refuse it too, but after the cap check had
+// trusted it.
+func choiceCount(fields map[string]json.RawMessage, endpoint string) (int, error) {
+	names := []string{"n"}
+	switch endpoint {
+	case "chat.completions":
+	case "completions":
+		names = append(names, "best_of")
+	default:
+		return 1, nil
+	}
+	count := 1
+	for _, name := range names {
+		raw, ok := fields[name]
+		if !ok || string(raw) == "null" {
+			continue
+		}
+		// json.Number would also take a quoted number.
+		var num json.Number
+		if raw[0] == '"' || json.Unmarshal(raw, &num) != nil {
+			return 0, errChoicesInvalid
+		}
+		v, err := num.Int64()
+		if err != nil || v < 1 {
+			return 0, errChoicesInvalid
+		}
+		// Past the largest cap, any value refuses the request the same way.
+		count = max(count, int(min(v, 1<<31)))
+	}
+	return count, nil
 }
 
 // tokenLimit reads and validates one generative output-limit field
@@ -1563,7 +1629,11 @@ func charged(out result) int64 {
 	total := out.usage.Total
 	if out.usageStatus == accounting.UsageUnknown {
 		if out.status >= 200 && out.status < 300 {
-			total = out.reservation // conservative charge (PLAN §39)
+			// Conservative count (PLAN §39). The reservation covers the
+			// output; the prompt is estimated from its size, or a client
+			// could send large prompts and hang up before the usage chunk,
+			// and its quota would count only the output cap of each.
+			total = max(out.reservation, int64(max(out.bytesIn, 0))/bytesPerInputToken)
 		} else {
 			total = 0
 		}
@@ -1575,9 +1645,21 @@ func charged(out result) int64 {
 	// the claimed total next to the charge.
 	if out.untrusted {
 		total = min(total, int64(max(out.bytesIn, 0))+int64(max(out.bytesOut, 0)))
+		// The agent also chooses its response bytes, so padding one
+		// answer could still count up to max_response_bytes against the
+		// client key's quota and lock it out.
+		if out.quotaCeiling > 0 {
+			total = min(total, out.quotaCeiling)
+		}
 	}
 	return total
 }
+
+// bytesPerInputToken estimates a prompt's tokens from its request body
+// when the backend reported none. Common tokenizers average about four
+// bytes of English or code per token; the JSON around the prompt only
+// raises the estimate.
+const bytesPerInputToken = 4
 
 func (p *Proxy) account(q *Req, o operation, start time.Time, out result) {
 	if p.quota == nil && p.acc == nil {
@@ -1588,11 +1670,18 @@ func (p *Proxy) account(q *Req, o operation, start time.Time, out result) {
 		p.quota.Settle(q.Key.ID, total, time.Now())
 	}
 	if p.acc != nil {
+		// A model no route knows is the client's own string. Recorded, any
+		// key could fill the usage history's bounded set of model names
+		// with invented ones and fold the real models into "(other)".
+		model := out.model
+		if !out.modelKnown {
+			model = ""
+		}
 		p.acc.Enqueue(accounting.Record{
 			Time:            time.Now().UTC(),
 			RequestID:       q.RequestID,
 			KeyID:           q.Key.ID,
-			Model:           logModel(out.model),
+			Model:           logModel(model),
 			Backend:         out.backend,
 			Endpoint:        o.endpoint,
 			Status:          out.status,
@@ -1623,7 +1712,7 @@ func (p *Proxy) record(q *Req, out result, dur time.Duration, live *inflight.Req
 	// A model no route knows is the client's string; it gets no series
 	// and is not repeated.
 	model := out.model
-	if !p.router.Has(model) {
+	if !out.modelKnown {
 		model = ""
 	}
 	bytesOut := int64(max(out.bytesOut, 0))

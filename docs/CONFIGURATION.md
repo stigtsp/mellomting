@@ -328,6 +328,7 @@ agents:
   queue_timeout: 120s          # longest wait for a slot
   stream_idle_timeout: 10m     # longest gap between a stream's events, at most 30m
   max_models: 16               # models one agent may register; more refuses the attach
+  max_quota_tokens: 262144   # most one request to an attached model counts against a client's quota
 ```
 
 The values shown are the defaults; `config show-effective` prints what

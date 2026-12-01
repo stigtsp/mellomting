@@ -19,7 +19,8 @@ func TestAgentsOnlyConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agents-only edge must be valid: %v", err)
 	}
-	if cfg.Agents.MaxAttachments != defaultAgentMaxAttachments || cfg.Agents.MaxConcurrency != defaultMaxConcurrency || cfg.Agents.MaxModels != defaultAgentMaxModels {
+	if cfg.Agents.MaxAttachments != defaultAgentMaxAttachments || cfg.Agents.MaxConcurrency != defaultMaxConcurrency || cfg.Agents.MaxModels != defaultAgentMaxModels ||
+		cfg.Agents.MaxQuotaTokens != defaultAgentMaxQuotaTokens {
 		t.Fatalf("defaults not applied: %+v", cfg.Agents)
 	}
 	if _, err := Parse([]byte(agentsBase)); err == nil {
@@ -53,6 +54,8 @@ func TestAgentsValidation(t *testing.T) {
 		"agents:\n  enabled: true\n  max_concurrency: 5000\n":                                                                 "agents.max_concurrency",
 		"agents:\n  enabled: true\n  max_models: 1000\n":                                                                      "agents.max_models",
 		"agents:\n  enabled: true\n  stream_idle_timeout: 31m\n":                                                              "agents.stream_idle_timeout",
+		"agents:\n  enabled: true\n  max_quota_tokens: -1\n":                                                                  "agents.max_quota_tokens",
+		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\nagents:\n  max_quota_tokens: 9\n":     "agents.enabled is false",
 		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\nagents:\n  stream_idle_timeout: 5m\n": "agents.enabled is false",
 	} {
 		_, err := Parse([]byte(agentsBase + doc))

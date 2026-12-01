@@ -1715,7 +1715,11 @@ Policy:
 
 - if a client asks for more than the configured cap, reject;
 - if no output limit is supplied, Mellomting MAY inject the configured cap;
-- never silently raise a client limit.
+- never silently raise a client limit;
+- the cap bounds the whole request: Chat and Completions `n` and
+  Completions `best_of` generate that many outputs, each up to the limit,
+  so the limit times the larger of them must fit the cap, and an injected
+  limit is the cap divided by it.
 
 Make this behaviour explicit in `COMPATIBILITY.md`.
 
@@ -1813,7 +1817,11 @@ At completion:
 If a stream terminates before usage is known:
 
 - record `usage_status: unknown`;
-- conservatively charge a configured reservation for quota purposes;
+- conservatively count, for quota purposes, the larger of the configured
+  reservation and an estimate of the prompt from its request body (four
+  bytes per token): the reservation covers only the output, and a client
+  hanging up before the usage chunk must not have its prompt go
+  uncounted;
 - do not write a fake `exact` token count.
 
 Token quotas are an abuse-control mechanism, not billing-grade accounting.
@@ -4714,6 +4722,7 @@ agents:
   queue_size: 32               # requests waiting for a slot, per attachment
   queue_timeout: 120s          # longest wait for a slot
   max_models: 16               # models one attachment may register
+  max_quota_tokens: 262144   # most one request may count against a client's quota
 ```
 
 The defaults live in `internal/config/validate.go`. With agents enabled,
@@ -4754,10 +4763,12 @@ allows, and what bounds it:
   key can answer for that key's models until it is revoked or expires.
   Keys should be per deployment and short-lived (`--expires`); this is
   advice, not enforced.
-- **Usage and quotas.** An agent reports its own token usage. The proxy
-  charges an agent's request no more tokens than the bytes it carried (a
-  token is at least one byte), so a lying agent cannot exhaust a client
-  key's budget. The JSONL records the claim next to the charge.
+- **Usage and quotas.** An agent reports its own token usage and chooses
+  its response bytes. The proxy counts an agent's request against the
+  client key's quota as no more tokens than the bytes it carried (a token
+  is at least one byte) and no more than `agents.max_quota_tokens`, so
+  a lying agent cannot exhaust a client key's quota with one padded
+  answer. The JSONL records the claim next to the count.
 - **Headers.** Only `application/json` and `text/event-stream` content
   types pass; anything else becomes `application/octet-stream`.
   `Retry-After` must be a number of seconds and is capped at 60.

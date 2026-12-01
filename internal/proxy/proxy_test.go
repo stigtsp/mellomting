@@ -1653,18 +1653,18 @@ func TestBudgetWeightsAndOverload(t *testing.T) {
 	t.Parallel()
 	b := newBudget(64 * 1024 * budgetWeight)
 	for i := range 16 {
-		if !b.Acquire(4 * 1024) {
+		if !b.Acquire("k", 0, 4*1024) {
 			t.Fatalf("acquire %d: unexpected overload", i)
 		}
 	}
-	if b.Acquire(4 * 1024) {
+	if b.Acquire("k", 0, 4*1024) {
 		t.Fatal("aggregate overload not detected")
 	}
-	b.Release(4 * 1024)
-	if !b.Acquire(4 * 1024) {
+	b.Release("k", 4*1024)
+	if !b.Acquire("k", 0, 4*1024) {
 		t.Fatal("release did not restore budget capacity")
 	}
-	if b.Acquire(128 * 1024) {
+	if b.Acquire("k", 0, 128*1024) {
 		t.Fatal("per-request cap not enforced (bodyBytes > total/budgetWeight)")
 	}
 }
@@ -2119,5 +2119,91 @@ func TestMessagesReachTheBackendByteIdentical(t *testing.T) {
 	// A number the proxy does not touch keeps the client's own spelling.
 	if string(fields["temperature"]) != "0.10" {
 		t.Fatalf("temperature = %s, want the verbatim 0.10", fields["temperature"])
+	}
+}
+
+// S1 (SECURITY_REVIEW_2026-12-01): the body reservation is released once
+// the backend has answered, so a long stream does not keep other
+// requests out of the byte budget.
+func TestBodyBudgetReleasedOnResponse(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	streaming := make(chan struct{})
+	var once sync.Once
+	f := newFakeVLLM(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if !strings.Contains(r.URL.Path, "chat") {
+			okJSON(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"a\":1}\n\n"))
+		w.(http.Flusher).Flush()
+		first := false
+		once.Do(func() { first = true; close(streaming) })
+		if first {
+			<-release
+		}
+	})
+	p := newProxy(t, f)
+	body := `{"model":"gen-1","stream":true}`
+	// Room for exactly one such body.
+	p.budget = newBudget(int64(len(body)) * budgetWeight)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(t, p, http.MethodPost, "/v1/chat/completions", body, testKey())
+	}()
+	select {
+	case <-streaming:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream never started")
+	}
+	// The first request is mid-stream; its body is no longer needed. The
+	// backend flushes before the proxy has read the headers, so allow the
+	// release a moment, bounded well under the stream's lifetime.
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		p.budget.mu.Lock()
+		used := p.budget.used
+		p.budget.mu.Unlock()
+		if used == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reservation of %d bytes still held while the response streams", used)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec := run(t, p, http.MethodPost, "/v1/chat/completions", body, &auth.Key{ID: "K2", Name: "u", Enabled: true, Models: []string{"gen-1"}}); rec.Code == 503 {
+		t.Fatalf("second request refused (%d) while the first streamed: reservation still held", rec.Code)
+	}
+	close(release)
+	<-done
+}
+
+// S1: one key cannot hold more than its concurrency share of the budget.
+func TestBodyBudgetKeyShare(t *testing.T) {
+	t.Parallel()
+	if got := keyShare(1<<30, 8, 64); got != 1<<27 {
+		t.Fatalf("keyShare(1GiB, 8, 64) = %d, want 128MiB", got)
+	}
+	if keyShare(1<<30, 0, 64) != 0 || keyShare(1<<30, 64, 64) != 0 {
+		t.Fatal("an unbounded key, or one allowed every slot, must get the whole budget")
+	}
+	b := newBudget(64 * budgetWeight)
+	share := keyShare(b.total, 1, 4) // a quarter
+	if !b.Acquire("a", share, 16) {
+		t.Fatal("first acquire within the share refused")
+	}
+	if b.Acquire("a", share, 1) {
+		t.Fatal("key exceeded its share")
+	}
+	if !b.Acquire("b", share, 16) {
+		t.Fatal("another key was refused while budget remained")
+	}
+	b.Release("a", 16)
+	if !b.Acquire("a", share, 16) {
+		t.Fatal("release did not restore the key's share")
 	}
 }

@@ -45,6 +45,7 @@ var (
 	errRespBadID          = apiError{404, "invalid_request_error", "response_not_found", "response not found", "bad_request"}
 	errOutputCapExceeded  = apiError{400, "invalid_request_error", "output_limit_exceeded", "requested output tokens exceed the model limit", "bad_request"}
 	errOutputLimitInvalid = apiError{400, "invalid_request_error", "invalid_output_limit", "output limit must be a non-negative integer", "bad_request"}
+	errChoicesNotPositive = apiError{400, "invalid_request_error", "invalid_choice_count", "n and best_of must be positive integers", "bad_request"}
 	errNotNormal          = apiError{400, "invalid_request_error", "invalid_json", "request body could not be processed", "bad_request"}
 	errQuota              = apiError{429, "rate_limit_error", "token_quota_exceeded", "token quota exceeded for this window", "token_quota"}
 	errInternal           = apiError{500, "api_error", "internal", "internal error", "internal_error"}

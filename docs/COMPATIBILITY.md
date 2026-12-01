@@ -93,6 +93,11 @@ Requests above the cap receive HTTP 400 with code `output_limit_exceeded`.
 When no limit is supplied, Mellomting inserts the cap. Lower client limits
 are preserved.
 
+`n` (Chat Completions, Completions) and `best_of` (Completions) share the
+cap: the limit times the larger of them must not exceed it, and an inserted
+limit is the cap divided by it. `n` or `best_of` that is not a positive
+integer receives HTTP 400 with code `invalid_choice_count`.
+
 ## Streaming usage
 
 When accounting or a key's token quota needs usage, Mellomting defaults to

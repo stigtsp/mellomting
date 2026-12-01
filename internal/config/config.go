@@ -113,6 +113,11 @@ type Agents struct {
 	// stream_idle_timeout: a server that pauses running requests under
 	// memory pressure (SGLang retraction) can be silent for minutes.
 	StreamIdleTimeout Duration `yaml:"stream_idle_timeout,omitempty"`
+	// MaxQuotaTokens is the most one request to an attached model may
+	// count against a client key's token quota. An agent reports its
+	// own usage and chooses its response bytes, so the byte bound alone
+	// still let one padded response spend a whole budget (PLAN §104.7).
+	MaxQuotaTokens int64 `yaml:"max_quota_tokens,omitempty"`
 }
 
 // Shutdown controls graceful shutdown (PLAN §74).

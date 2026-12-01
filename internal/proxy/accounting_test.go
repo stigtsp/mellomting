@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"mellomting/internal/testsupport"
@@ -678,8 +679,25 @@ func TestRejectedRequestBoundedModelRecord(t *testing.T) {
 	if len(recs) != 1 {
 		t.Fatalf("records = %d, want 1 (the rejected request)", len(recs))
 	}
-	if recs[0].Model != huge[:maxLoggedModelLen] || len(recs[0].Model) != maxLoggedModelLen {
-		t.Fatalf("record model = %q (len %d), want the %d-byte prefix", recs[0].Model, len(recs[0].Model), maxLoggedModelLen)
+	// No route knows it, so the client's string is not recorded at all
+	// (SECURITY_REVIEW_2026-12-01 S9).
+	if recs[0].Model != "" {
+		t.Fatalf("record model = %q (len %d), want none for an unknown model", recs[0].Model[:min(len(recs[0].Model), 40)], len(recs[0].Model))
+	}
+}
+
+// S9: a refused request for a known model still names it.
+func TestRejectedRequestKnownModelRecorded(t *testing.T) {
+	f := newFakeVLLM(t, usageJSON)
+	writer, path := tmpWriter(t)
+	p := newAccountingProxy(t, f, accounting.NewQuota(), writer)
+	w := run(t, p, http.MethodPost, "/v1/embeddings", `{"model":"gen-1","input":"x"}`, testKey())
+	if w.Code != 400 {
+		t.Fatalf("status = %d, want 400", w.Code)
+	}
+	_ = writer.Close()
+	if recs := readRecords(t, path); len(recs) != 1 || recs[0].Model != "gen-1" {
+		t.Fatalf("records = %+v, want one naming gen-1", recs)
 	}
 }
 
@@ -1202,5 +1220,99 @@ func TestUserAgentIsBoundedAndSanitized(t *testing.T) {
 	}
 	if userAgent(nil) != "" {
 		t.Fatal("a request without a header must render empty")
+	}
+}
+
+// S3 (SECURITY_REVIEW_2026-12-01): a successful request whose usage was
+// lost (the client hung up before the final usage chunk) is charged at
+// least an estimate of its prompt, not only the output reservation.
+func TestChargedLostUsageCountsPrompt(t *testing.T) {
+	base := result{status: 200, usageStatus: accounting.UsageUnknown, reservation: 1000}
+	small := base
+	small.bytesIn = 400
+	if got := charged(small); got != 1000 {
+		t.Fatalf("small prompt: charged %d, want the reservation 1000", got)
+	}
+	large := base
+	large.bytesIn = 400_000
+	if got := charged(large); got != 100_000 {
+		t.Fatalf("large prompt: charged %d, want 100000 (bytes_in/4)", got)
+	}
+	failed := large
+	failed.status = 502
+	if got := charged(failed); got != 0 {
+		t.Fatalf("failed request: charged %d, want 0", got)
+	}
+	exact := large
+	exact.usageStatus, exact.usage = accounting.UsageExact, accounting.Usage{Total: 7, Present: true}
+	if got := charged(exact); got != 7 {
+		t.Fatalf("reported usage: charged %d, want 7", got)
+	}
+}
+
+// S7 (SECURITY_REVIEW_2026-12-01): an attached agent chooses its
+// response bytes, so the byte bound alone let one padded answer charge up
+// to max_response_bytes; agents.max_quota_tokens caps it.
+func TestChargedUntrustedCeiling(t *testing.T) {
+	padded := result{status: 200, usageStatus: accounting.UsageExact, untrusted: true, quotaCeiling: 1000,
+		bytesIn: 100, bytesOut: 64 << 20, usage: accounting.Usage{Total: 1 << 30, Present: true}}
+	if got := charged(padded); got != 1000 {
+		t.Fatalf("padded agent response: charged %d, want the ceiling 1000", got)
+	}
+	honest := padded
+	honest.usage.Total, honest.bytesOut = 50, 400
+	if got := charged(honest); got != 50 {
+		t.Fatalf("honest agent response: charged %d, want 50", got)
+	}
+	trusted := padded
+	trusted.untrusted = false
+	if got := charged(trusted); got != 1<<30 {
+		t.Fatalf("configured backend: charged %d, want its report", got)
+	}
+}
+
+// S4 (SECURITY_REVIEW_2026-12-01): n and best_of share the output cap,
+// so one request cannot generate n times max_output_tokens.
+func TestOutputCapSharedByChoices(t *testing.T) {
+	limit := func(fields map[string]json.RawMessage, name string) string { return string(fields[name]) }
+	for _, tc := range []struct {
+		name string
+		op   operation
+		body string
+		err  error
+		want string // injected or kept limit
+	}{
+		{"chat n within cap", opChat, `{"n":4,"max_tokens":25}`, nil, ""},
+		{"chat n over cap", opChat, `{"n":4,"max_tokens":26}`, errCapExceeded, ""},
+		{"chat n injects share", opChat, `{"n":4}`, nil, "25"},
+		{"chat n null is one", opChat, `{"n":null}`, nil, "100"},
+		{"legacy best_of", opLegacy, `{"n":1,"best_of":5,"max_tokens":21}`, errCapExceeded, ""},
+		{"legacy best_of share", opLegacy, `{"best_of":5}`, nil, "20"},
+		{"n above cap", opChat, `{"n":101}`, errCapExceeded, ""},
+		{"huge n", opChat, `{"n":99999999999999}`, errCapExceeded, ""},
+		{"n zero", opChat, `{"n":0}`, errChoicesInvalid, ""},
+		{"n string", opChat, `{"n":"4"}`, errChoicesInvalid, ""},
+		{"n float", opChat, `{"n":1.5}`, errChoicesInvalid, ""},
+		{"responses ignores n", opResp, `{"n":4}`, nil, ""},
+	} {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tc.body), &fields); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := prepareOutbound(fields, tc.op, 100, false, false, 0)
+		if !errors.Is(err, tc.err) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.err)
+			continue
+		}
+		if tc.want != "" {
+			if got := limit(fields, tc.op.capField); got != tc.want {
+				t.Errorf("%s: %s = %s, want %s", tc.name, tc.op.capField, got, tc.want)
+			}
+		}
+	}
+	// Total output stays within the cap, so the reservation does too.
+	fields := map[string]json.RawMessage{"n": json.RawMessage(`3`)}
+	if res, _, err := prepareOutbound(fields, opChat, 100, false, false, 0); err != nil || res != 99 {
+		t.Fatalf("reservation = %d, %v; want 99 (3 x 33)", res, err)
 	}
 }
