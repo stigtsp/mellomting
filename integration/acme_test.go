@@ -21,12 +21,10 @@ package integration
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -36,7 +34,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -252,7 +249,7 @@ func TestPebbleOutage(t *testing.T) {
 	}
 
 	p.proc.signal(t, syscall.SIGCONT)
-	if code, out, errOut := runACMECmd(t, d.bin, d.dir, 30*time.Second, "acme", "retry", "--config", d.cfg, domain); code != 0 {
+	if code, out, errOut := runCmd(t, d.bin, d.dir, 30*time.Second, "acme", "retry", "--config", d.cfg, domain); code != 0 {
 		t.Fatalf("acme retry exit %d: %s %s", code, out, errOut)
 	}
 	run.waitRecord(t, "acme certificate obtained", domain, 2, obtainWait)
@@ -390,16 +387,16 @@ func startPebble(t *testing.T, opts pebbleOpts) *pebble {
 	pool.AppendCertsFromPEM(certPEM)
 
 	p := &pebble{
-		acmeAddr:  freeLoopbackAddr(t),
-		mgmtAddr:  freeLoopbackAddr(t),
-		challMgmt: freeLoopbackAddr(t),
+		acmeAddr:  freeTCPPort(t),
+		mgmtAddr:  freeTCPPort(t),
+		challMgmt: freeTCPPort(t),
 		caPEM:     certPEM,
 		client: &http.Client{
 			Timeout:   10 * time.Second,
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}},
 		},
 	}
-	dnsAddr := freeLoopbackAddr(t)
+	dnsAddr := freeTCPPort(t)
 
 	chall := startACMEProc(t, "", nil, challBin,
 		"-management", p.challMgmt,
@@ -531,14 +528,16 @@ type acmeDaemon struct {
 // and adds tls.acme for domains, pointed at p.
 func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 	t.Helper()
-	d := &acmeDaemon{t: t, bin: buildACMEBinary(t), addr: freeLoopbackAddr(t)}
+	// Without cgo: serve refuses tls.acme in a cgo build, which cannot drop
+	// the port-binding capability from every thread.
+	d := &acmeDaemon{t: t, bin: buildBinary(t, "CGO_ENABLED=0"), addr: freeTCPPort(t)}
 	d.dir = filepath.Join(t.TempDir(), "work")
 	if err := os.Mkdir(d.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	d.cfg = filepath.Join(d.dir, "config.yaml")
 	backend := testsupport.FakeModelsServer(t, "qwen3.8-27b")
-	if code, _, errOut := runACMECmd(t, d.bin, d.dir, 60*time.Second,
+	if code, _, errOut := runCmd(t, d.bin, d.dir, 60*time.Second,
 		"init", "--server", backend.URL, "--listen", d.addr, "--config", d.cfg); code != 0 {
 		t.Fatalf("init exit %d: %s", code, errOut)
 	}
@@ -577,7 +576,7 @@ func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 	if err := os.WriteFile(d.cfg, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := runACMECmd(t, d.bin, d.dir, 30*time.Second, "config", "check", "--config", d.cfg); code != 0 {
+	if code, _, errOut := runCmd(t, d.bin, d.dir, 30*time.Second, "config", "check", "--config", d.cfg); code != 0 {
 		t.Fatalf("config check exit %d: %s\n%s", code, errOut, out)
 	}
 	return d
@@ -588,74 +587,15 @@ func (d *acmeDaemon) start() *acmeProc {
 	return startACMEProc(d.t, d.dir, nil, d.bin, "serve", "--config", d.cfg)
 }
 
-// buildACMEBinary compiles the binary without cgo: serve refuses tls.acme
-// in a cgo build, which cannot drop the port-binding capability from every
-// thread.
-func buildACMEBinary(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "mellomting")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/mellomting")
-	cmd.Dir = filepath.Dir(wd)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v: %s", err, out)
-	}
-	return bin
-}
-
-func runACMECmd(t *testing.T, bin, dir string, timeout time.Duration, args ...string) (int, string, string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	var outB, errB bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = &outB, &errB
-	err := cmd.Run()
-	var ee *exec.ExitError
-	switch {
-	case ctx.Err() != nil:
-		return -1, outB.String(), errB.String() + " (timeout)"
-	case errors.As(err, &ee):
-		return ee.ExitCode(), outB.String(), errB.String()
-	case err != nil:
-		t.Fatalf("exec %v: %v", args, err)
-	}
-	return 0, outB.String(), errB.String()
-}
-
 // --- processes ---
 
 // acmeProc is a background process whose stdout is kept for inspection;
 // for serve that is the structured log.
 type acmeProc struct {
 	cmd  *exec.Cmd
-	out  syncBuffer
-	err  syncBuffer
+	out  lockedBuffer
+	err  lockedBuffer
 	done chan struct{}
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func startACMEProc(t *testing.T, dir string, env []string, bin string, args ...string) *acmeProc {
@@ -839,19 +779,9 @@ func (k *keepAlive) peerSerial() string {
 
 // --- helpers ---
 
-func freeLoopbackAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
-}
-
 func loopbackPort(t *testing.T) int {
 	t.Helper()
-	ta, err := net.ResolveTCPAddr("tcp", freeLoopbackAddr(t))
+	ta, err := net.ResolveTCPAddr("tcp", freeTCPPort(t))
 	if err != nil {
 		t.Fatal(err)
 	}
