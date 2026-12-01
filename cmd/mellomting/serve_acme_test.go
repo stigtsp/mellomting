@@ -479,6 +479,11 @@ func TestACMEStorageOverlapsExecutableAndConfig(t *testing.T) {
 	if errs := acmeStorageOverlaps(cfgFor(".config"), configPath); len(errs) != 1 || !strings.Contains(errs[0], "configuration file") {
 		t.Fatalf("storage_dir above the configuration: errs = %v", errs)
 	}
+	// --config given relative to the working directory.
+	t.Chdir(filepath.Join(home, ".config/mellomting"))
+	if errs := acmeStorageOverlaps(cfgFor(".config"), "config.yaml"); len(errs) != 1 || !strings.Contains(errs[0], "configuration file") {
+		t.Fatalf("relative configuration path above storage_dir: errs = %v", errs)
+	}
 	if errs := acmeStorageOverlaps(cfgFor(".local/state/mellomting/acme"), configPath); len(errs) != 0 {
 		t.Fatalf("default storage_dir refused: %v", errs)
 	}

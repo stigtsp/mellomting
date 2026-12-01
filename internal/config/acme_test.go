@@ -260,6 +260,33 @@ func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 		}
 	}
 
+	// A protected file that is a symlink into storage_dir: replacing the
+	// target replaces what is read.
+	store := filepath.Join(tmp, "store")
+	if err := os.Mkdir(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(store, "users.yaml")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := cfgFor(store)
+	c.Auth.UsersFile = link("users-link.yaml", target)
+	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "auth.users_file") {
+		t.Errorf("symlinked users file into storage_dir: errs = %v", errs)
+	}
+
+	// A relative path is what the process opens from its working directory.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = cfgFor(wd)
+	c.Accounting.Enabled, c.Accounting.Path = true, "usage.jsonl"
+	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "accounting.path") {
+		t.Errorf("relative accounting path in storage_dir: errs = %v", errs)
+	}
+
 	extra := NamedPath{Name: "the mellomting executable", Path: filepath.Join(tmp, "bin", "mellomting")}
 	if errs := ACMEStorageOverlaps(cfgFor(link("to-tmp2", tmp)), extra); !strings.Contains(strings.Join(errs, "; "), extra.Name) {
 		t.Errorf("extra path not checked: %v", errs)

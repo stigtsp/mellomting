@@ -107,7 +107,11 @@ var executablePath = os.Executable
 // beyond the configuration: the configuration file, and the executable, which
 // a user install keeps under the home directory a storage_dir could cover.
 func acmeStorageOverlaps(cfg *config.Config, configPath string) []string {
-	extra := []config.NamedPath{{Name: "the configuration file", Path: configPath}}
+	abs, err := filepath.Abs(configPath)
+	if err != nil {
+		return []string{fmt.Sprintf("server.tls.acme.storage_dir: locating the configuration file to check it is outside: %v", err)}
+	}
+	extra := []config.NamedPath{{Name: "the configuration file", Path: abs}}
 	exe, err := executablePath()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)

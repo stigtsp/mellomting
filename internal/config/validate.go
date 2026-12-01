@@ -520,7 +520,11 @@ func ACMEStorageConflicts(c *Config) []string {
 // storage_dir, so it is compared by identity with each protected file's
 // resolved directory and every ancestor of it: a symlink, a bind mount or a
 // different spelling on a case-insensitive file system does not hide an
-// overlap. A storage_dir that does not exist yet has nothing to compare.
+// overlap. A protected file that is itself a symlink is checked at both
+// ends, since replacing either replaces what is read. A relative protected
+// path (accounting.path may be one) is taken against the working directory,
+// as serve opens it, and refused when that cannot be found. A storage_dir
+// that does not exist yet has nothing to compare.
 func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 	a := c.Server.TLS.ACME
 	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
@@ -532,17 +536,36 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 	}
 	var errs []string
 	for _, o := range append(acmeProtected(c), extra...) {
-		if !filepath.IsAbs(o.Path) {
+		if o.Path == "" {
 			continue
 		}
-		for d := resolvedDir(filepath.Dir(filepath.Clean(o.Path))); d != ""; d = parentDir(d) {
-			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
-				errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
-				break
-			}
+		p, err := filepath.Abs(o.Path)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
+			continue
+		}
+		dirs := []string{resolvedDir(filepath.Dir(p))}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			dirs = append(dirs, filepath.Dir(r))
+		}
+		if d := overlapping(dirs, sd); d != "" {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
 		}
 	}
 	return errs
+}
+
+// overlapping returns the first of dirs, or of their ancestors, that is the
+// directory sd, or "".
+func overlapping(dirs []string, sd os.FileInfo) string {
+	for _, start := range dirs {
+		for d := start; d != ""; d = parentDir(d) {
+			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
+				return d
+			}
+		}
+	}
+	return ""
 }
 
 // resolvedDir resolves the symlinks in dir, or in its nearest existing
