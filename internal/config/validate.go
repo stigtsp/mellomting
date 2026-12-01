@@ -520,8 +520,9 @@ func ACMEStorageConflicts(c *Config) []string {
 // storage_dir, so it is compared by identity with each protected file's
 // resolved directory and every ancestor of it: a symlink, a bind mount or a
 // different spelling on a case-insensitive file system does not hide an
-// overlap. A protected file that is itself a symlink is checked at both
-// ends, since replacing either replaces what is read. A relative protected
+// overlap. A protected file reached through symlinks is checked at every
+// hop, since replacing any link in the chain replaces what is read. A
+// relative protected
 // path (accounting.path may be one) is taken against the working directory,
 // as serve opens it, and refused when that cannot be found. A storage_dir
 // that does not exist yet has nothing to compare.
@@ -544,15 +545,42 @@ func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
 			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
 			continue
 		}
-		dirs := []string{resolvedDir(filepath.Dir(p))}
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			dirs = append(dirs, filepath.Dir(r))
+		dirs, err := linkChainDirs(p)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s %q cannot be checked against it: %v", o.Name, o.Path, err))
+			continue
 		}
 		if d := overlapping(dirs, sd); d != "" {
 			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
 		}
 	}
 	return errs
+}
+
+// maxLinkHops matches the kernel's limit on symlinks in one lookup.
+const maxLinkHops = 40
+
+// linkChainDirs returns the resolved directory of p and of each symlink it
+// leads through, one hop at a time, final target included.
+func linkChainDirs(p string) ([]string, error) {
+	var dirs []string
+	for range maxLinkHops {
+		dir := resolvedDir(filepath.Dir(p))
+		dirs = append(dirs, dir)
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return dirs, nil
+		}
+		t, err := os.Readlink(p)
+		if err != nil {
+			return nil, err
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(dir, t)
+		}
+		p = filepath.Clean(t)
+	}
+	return nil, fmt.Errorf("more than %d symlinks", maxLinkHops)
 }
 
 // overlapping returns the first of dirs, or of their ancestors, that is the

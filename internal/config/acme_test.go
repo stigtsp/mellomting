@@ -276,6 +276,33 @@ func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 		t.Errorf("symlinked users file into storage_dir: errs = %v", errs)
 	}
 
+	// A chain whose middle link lives in storage_dir: replacing that link
+	// replaces what is read, though both ends are outside.
+	elsewhere := filepath.Join(tmp, "elsewhere")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realFile := filepath.Join(elsewhere, "users.yaml")
+	if err := os.WriteFile(realFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realFile, filepath.Join(store, "hop")); err != nil {
+		t.Fatal(err)
+	}
+	c = cfgFor(store)
+	c.Auth.UsersFile = link("users-hop.yaml", filepath.Join(store, "hop"))
+	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "auth.users_file") {
+		t.Errorf("two-hop chain through storage_dir: errs = %v", errs)
+	}
+
+	// A symlink loop cannot be checked, so it is refused.
+	loop := link("loop", filepath.Join(tmp, "loop"))
+	c = cfgFor(store)
+	c.Auth.UsersFile = loop
+	if errs := ACMEStorageOverlaps(c); !strings.Contains(strings.Join(errs, "; "), "symlinks") {
+		t.Errorf("symlink loop: errs = %v", errs)
+	}
+
 	// A relative path is what the process opens from its working directory.
 	wd, err := os.Getwd()
 	if err != nil {
