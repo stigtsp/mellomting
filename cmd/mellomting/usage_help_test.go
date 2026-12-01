@@ -25,6 +25,7 @@ func TestCommandHelp(t *testing.T) {
 		"", "init", "serve", "install", "top", "key", "key create", "key list",
 		"key enable", "key disable", "key revoke", "config", "config check",
 		"config show-effective", "sandbox", "sandbox check", "usage", "usage report",
+		"acme", "acme retry",
 	}
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {

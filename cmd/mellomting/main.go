@@ -55,6 +55,8 @@ func commandDispatch(argv []string) int {
 		return serveCmd(argv[2:])
 	case "agent":
 		return agentCmd(argv[2:])
+	case "acme":
+		return acmeCmd(argv[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "mellomting: %s\n", describeUnknownCommand(argv[1]))
 		usage(os.Stderr)
@@ -756,6 +758,7 @@ func usage(w io.Writer) {
   key        Manage API keys
   usage      Report token usage
   top        Watch traffic, limits and backends (--simulate to try it)
+  acme       Retry ACME certificate issuance now
   config     Check or inspect configuration
   sandbox    Check sandbox support
   install    Install the binary, or a systemd or launchd service

@@ -180,6 +180,9 @@ func topOnce(ctx context.Context, w, errw io.Writer, src topview.Source, opt top
 		return 1
 	}
 	topview.Plain(w, st, opt)
+	if a, ok := src.(*adminSource); ok {
+		printACME(ctx, w, a.client)
+	}
 	return 0
 }
 

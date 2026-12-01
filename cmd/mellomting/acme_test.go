@@ -1,0 +1,83 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"mellomting/internal/acme"
+	"mellomting/internal/adminapi"
+	"mellomting/internal/inflight"
+)
+
+// handlerClient sends requests straight to h, without a socket.
+func handlerClient(h http.Handler) *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Result(), nil
+	})}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type stubCerts struct{ retried []string }
+
+func (s *stubCerts) Status() []acme.DomainStatus {
+	return []acme.DomainStatus{
+		{Domain: "a.example.net", NotAfter: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC), RenewAt: time.Date(2027, 1, 30, 8, 0, 0, 0, time.UTC)},
+		{Domain: "b.example.net", LastError: "urn:ietf:params:acme:error:dns: no such host"},
+	}
+}
+
+func (s *stubCerts) Retry(d string) error {
+	if d != "a.example.net" && d != "b.example.net" {
+		return fmt.Errorf("acme: %q is not a configured domain", d)
+	}
+	s.retried = append(s.retried, d)
+	return nil
+}
+
+func TestACMERetryClient(t *testing.T) {
+	certs := &stubCerts{}
+	c := handlerClient(adminapi.Handler(inflight.New(), nil, nil, certs))
+	ctx := context.Background()
+
+	var out, errw bytes.Buffer
+	if code := acmeRetry(ctx, c, "", &out, &errw); code != 0 || !strings.Contains(out.String(), "b.example.net") || len(certs.retried) != 2 {
+		t.Fatalf("all: code %d out %q err %q retried %v", code, out.String(), errw.String(), certs.retried)
+	}
+	out.Reset()
+	if code := acmeRetry(ctx, c, "nope.example.net", &out, &errw); code != 1 || !strings.Contains(errw.String(), "not a configured domain") {
+		t.Fatalf("unknown: code %d err %q", code, errw.String())
+	}
+	errw.Reset()
+	off := handlerClient(adminapi.Handler(inflight.New(), nil, nil, nil))
+	if code := acmeRetry(ctx, off, "", &out, &errw); code != 1 || !strings.Contains(errw.String(), "does not manage ACME") {
+		t.Fatalf("no acme: code %d err %q", code, errw.String())
+	}
+}
+
+func TestTopACMELines(t *testing.T) {
+	c := handlerClient(adminapi.Handler(inflight.New(), nil, nil, &stubCerts{}))
+	var out bytes.Buffer
+	printACME(context.Background(), &out, c)
+	got := out.String()
+	for _, want := range []string{"a.example.net", "2027-03-01", "2027-01-30", "b.example.net", "no such host"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	out.Reset()
+	printACME(context.Background(), &out, handlerClient(adminapi.Handler(inflight.New(), nil, nil, nil)))
+	if out.Len() != 0 {
+		t.Fatalf("output without ACME: %q", out.String())
+	}
+}
