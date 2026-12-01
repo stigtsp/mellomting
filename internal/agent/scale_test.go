@@ -86,13 +86,21 @@ func TestAgent256ConcurrentStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// At most 64 requests are connecting at once: macOS accepts 128
+	// pending connections per listener (kern.ipc.somaxconn) and resets
+	// the rest, on the edge and on the backend the agent dials. A slot is
+	// held only until the response headers arrive, so every stream still
+	// runs at the same time.
+	dialing := make(chan struct{}, 64)
 	start := time.Now()
 	var wg sync.WaitGroup
 	var ok, failed atomic.Int64
 	var firstErr sync.Once
 	for range sessions {
 		wg.Go(func() {
+			dialing <- struct{}{}
 			resp, err := post()
+			<-dialing
 			if err != nil {
 				failed.Add(1)
 				firstErr.Do(func() { t.Errorf("request: %v", err) })
