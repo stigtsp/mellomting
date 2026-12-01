@@ -61,9 +61,10 @@ const (
 	// defaultAgentStreamIdleTimeout is longer than a configured server's
 	// default: attached servers are often single-GPU hosts serving long
 	// contexts, where a request paused under KV-cache pressure (SGLang
-	// retraction) is silent for minutes while healthy. It matches the
-	// header bound, which covers the same queueing before a response.
-	defaultAgentStreamIdleTimeout = defaultHeaderTimeout
+	// retraction) is silent for minutes while healthy. Twice the header
+	// bound, which covers the same queueing before a response starts: a
+	// stream already running has more context held, so a longer pause.
+	defaultAgentStreamIdleTimeout = 10 * time.Minute
 	defaultMaxConcurrency         = 8
 
 	// A decision server answers in milliseconds, not minutes
