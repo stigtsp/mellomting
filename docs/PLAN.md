@@ -471,6 +471,12 @@ the per-event idle bound in addition.
 
 Do not use a normal short global `WriteTimeout` that breaks long LLM streams. Instead use a per-write/per-stream idle policy.
 
+`max_connections` bounds accepted connections. At the cap a new
+connection displaces the longest-idle keep-alive connection and is refused
+only when none is idle, so idle sockets cannot hold every slot. One source
+(an IPv4 address or IPv6 /64) may hold an eighth of the cap; trusted
+proxies and a Unix socket are exempt.
+
 ## 9.2 Request compression
 
 MVP behaviour:

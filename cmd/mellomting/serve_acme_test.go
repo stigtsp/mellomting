@@ -394,18 +394,102 @@ func TestHTTP01ServerPerSourceCap(t *testing.T) {
 }
 
 func TestConnSource(t *testing.T) {
+	l := &connLimit{perSource: 1}
 	for _, tc := range []struct {
 		addr net.Addr
 		want string
 	}{
 		{&net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1}, "192.0.2.1"},
 		{&net.TCPAddr{IP: net.ParseIP("::ffff:192.0.2.1"), Port: 1}, "192.0.2.1"},
-		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 1}, "2001:db8:1:2::"},
-		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:bbbb::9"), Port: 2}, "2001:db8:1:2::"},
+		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 1}, "2001:db8:1:2::/64"},
+		{&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:bbbb::9"), Port: 2}, "2001:db8:1:2::/64"},
 	} {
-		if got := connSource(tc.addr); got != tc.want {
-			t.Errorf("connSource(%v) = %q, want %q", tc.addr, got, tc.want)
+		if got := l.sourceOf(tc.addr); got != tc.want {
+			t.Errorf("sourceOf(%v) = %q, want %q", tc.addr, got, tc.want)
 		}
+	}
+}
+
+// fakeConnFrom is the server end of a pipe that claims a TCP peer; the
+// client end shows whether the limiter closed it.
+func fakeConnFrom(t *testing.T, ip string) (server, client net.Conn) {
+	t.Helper()
+	c, s := net.Pipe()
+	t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
+	return sourceConn{s, &net.TCPAddr{IP: net.ParseIP(ip), Port: 40000}}, c
+}
+
+func closedNow(c net.Conn) bool {
+	_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	_, err := c.Read(make([]byte, 1))
+	return err == io.EOF
+}
+
+// Idle keep-alive connections from one host cannot hold every slot: at the
+// cap the longest-idle one makes way, and only when none is idle is a new
+// connection refused.
+func TestConnLimitDisplacesIdle(t *testing.T) {
+	l := limitConnections(&http.Server{}, 2, 0, nil)
+	clock := time.Unix(0, 0)
+	l.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	a1, a1c := fakeConnFrom(t, "192.0.2.1")
+	a2, a2c := fakeConnFrom(t, "192.0.2.1")
+	for _, c := range []net.Conn{a1, a2} {
+		l.state(c, http.StateNew)
+		l.state(c, http.StateActive)
+		l.state(c, http.StateIdle)
+	}
+	b, bc := fakeConnFrom(t, "198.51.100.7")
+	l.state(b, http.StateNew)
+	if closedNow(bc) {
+		t.Fatal("new source refused while idle connections held the cap")
+	}
+	if !closedNow(a1c) || closedNow(a2c) {
+		t.Fatal("the longest-idle connection was not the one closed")
+	}
+	l.state(a1, http.StateClosed) // net/http reports it; nothing is released twice
+	l.state(b, http.StateActive)
+	l.state(a2, http.StateActive)
+	c, cc := fakeConnFrom(t, "203.0.113.9")
+	l.state(c, http.StateNew)
+	if !closedNow(cc) {
+		t.Fatal("connection admitted over the cap with none idle")
+	}
+	l.state(c, http.StateClosed)
+	if len(l.conns) != 2 {
+		t.Fatalf("%d connections counted, want 2", len(l.conns))
+	}
+}
+
+// A trusted proxy carries every client, so it is not capped per source.
+func TestConnLimitExemptsTrustedProxy(t *testing.T) {
+	l := limitConnections(&http.Server{}, 10, 1, trustedProxyPrefixes([]string{"10.0.0.0/8", config.TrustedProxyUnix}))
+	for range 3 {
+		s, c := fakeConnFrom(t, "10.1.2.3")
+		l.state(s, http.StateNew)
+		if closedNow(c) {
+			t.Fatal("trusted proxy capped per source")
+		}
+	}
+	s1, _ := fakeConnFrom(t, "192.0.2.1")
+	l.state(s1, http.StateNew)
+	s2, c2 := fakeConnFrom(t, "192.0.2.1")
+	l.state(s2, http.StateNew)
+	if !closedNow(c2) {
+		t.Fatal("untrusted source not capped")
+	}
+}
+
+func TestIngressPerSource(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.MaxConnections = 1024
+	cfg.Server.Listen.Network = "tcp"
+	if got := ingressPerSource(cfg); got != 1024/ingressSourceShare {
+		t.Errorf("tcp: %d", got)
+	}
+	cfg.Server.Listen.Network = "unix"
+	if got := ingressPerSource(cfg); got != 0 {
+		t.Errorf("unix: %d, want no per-source cap", got)
 	}
 }
 

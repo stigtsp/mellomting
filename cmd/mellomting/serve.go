@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,6 +37,7 @@ import (
 	"mellomting/internal/httpapi"
 	"mellomting/internal/inflight"
 	"mellomting/internal/landlock"
+	"mellomting/internal/limiter"
 	"mellomting/internal/logging"
 	"mellomting/internal/proxy"
 	"mellomting/internal/routing"
@@ -827,76 +828,157 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 		ReadTimeout:       cfg.Server.ReadHeaderTimeout.Duration() + cfg.Server.ReadBodyTimeout.Duration(),
 		IdleTimeout:       cfg.Server.IdleTimeout.Duration(),
 	}
-	limitConnections(srv, int64(cfg.Server.MaxConnections), 0)
+	limitConnections(srv, cfg.Server.MaxConnections, ingressPerSource(cfg), trustedProxyPrefixes(cfg.Server.TrustedProxies))
 	return srv
 }
 
-// limitConnections bounds srv's accepted connections (T-L15, PLAN §9.1):
-// connections above max, or above perSource from one source when perSource
-// is positive, are closed at accept time so a flood of idle sockets cannot
-// exhaust fds and one host cannot hold every slot. StateClosed and
-// StateHijacked both release a slot; net/http fires StateHijacked as soon as
-// a handler hijacks the connection (SSE streaming), so a hijacked connection
-// no longer counts against the cap.
-func limitConnections(srv *http.Server, max int64, perSource int) {
-	var active atomic.Int64
-	var mu sync.Mutex
-	// Holds only sources with a connection open, so it is no larger than
-	// the number of open connections.
-	sources := map[string]int{}
-	srv.ConnState = func(c net.Conn, s http.ConnState) {
-		switch s {
-		case http.StateNew:
-			// A refused connection is NOT released here: net/http still
-			// fires StateClosed for it once its serve loop ends, which is
-			// what releases both counts. Releasing here too would
-			// double-decrement and let the effective cap drift upward.
-			over := active.Add(1) > max
-			if perSource > 0 {
-				k := connSource(c.RemoteAddr())
-				mu.Lock()
-				sources[k]++
-				over = over || sources[k] > perSource
-				mu.Unlock()
-			}
-			if over {
-				_ = c.Close()
-			}
-		case http.StateClosed, http.StateHijacked:
-			active.Add(-1)
-			if perSource > 0 {
-				k := connSource(c.RemoteAddr())
-				mu.Lock()
-				if sources[k]--; sources[k] <= 0 {
-					delete(sources, k)
-				}
-				mu.Unlock()
-			}
+// ingressSourceShare sets the ingress's per-source connection cap as a
+// share of max_connections: a NAT'd office or a CI fleet behind one address
+// holds far fewer connections than an eighth of the cap, while one host can
+// no longer hold all of it. Trusted proxies, which carry everyone, are
+// exempt, and so is a Unix socket, whose peers have no address.
+const ingressSourceShare = 8
+
+// ingressPerSource is the ingress's per-source connection cap, 0 for none.
+func ingressPerSource(cfg *config.Config) int {
+	if cfg.Server.Listen.Network == "unix" {
+		return 0
+	}
+	return max(1, cfg.Server.MaxConnections/ingressSourceShare)
+}
+
+// connLimit bounds a server's accepted connections (T-L15, PLAN §9.1): at
+// most max, and at most perSource from one source (limiter.SourceKey) when
+// perSource is positive, peers inside exempt aside. At the total cap a new
+// connection displaces the longest-idle keep-alive connection, so idle
+// sockets cannot hold every slot; only when none is idle is it refused,
+// and a source over its own cap is always refused. A refused connection is
+// closed at accept time, so a flood of idle sockets cannot exhaust fds.
+// StateHijacked releases a slot like StateClosed: net/http fires it as soon
+// as a handler hijacks the connection (SSE streaming, agent attach), which
+// then no longer counts.
+type connLimit struct {
+	max, perSource int
+	exempt         []netip.Prefix
+	now            func() time.Time
+
+	mu      sync.Mutex
+	conns   map[net.Conn]*connEntry // admitted and not yet closed
+	sources map[string]int          // only sources with a connection open
+}
+
+type connEntry struct {
+	source    string // "" when not counted per source
+	idle      bool
+	idleSince time.Time
+}
+
+func limitConnections(srv *http.Server, max, perSource int, exempt []netip.Prefix) *connLimit {
+	l := &connLimit{max: max, perSource: perSource, exempt: exempt, now: time.Now,
+		conns: map[net.Conn]*connEntry{}, sources: map[string]int{}}
+	srv.ConnState = l.state
+	return l
+}
+
+func (l *connLimit) state(c net.Conn, s http.ConnState) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch s {
+	case http.StateNew:
+		e := &connEntry{source: l.sourceOf(c.RemoteAddr())}
+		if e.source != "" && l.sources[e.source] >= l.perSource {
+			_ = c.Close()
+			return
 		}
+		if len(l.conns) >= l.max && !l.evictIdleLocked() {
+			_ = c.Close()
+			return
+		}
+		l.conns[c] = e
+		if e.source != "" {
+			l.sources[e.source]++
+		}
+	case http.StateIdle, http.StateActive:
+		if e := l.conns[c]; e != nil {
+			e.idle = s == http.StateIdle
+			e.idleSince = l.now()
+		}
+	case http.StateClosed, http.StateHijacked:
+		// A connection refused or displaced above is no longer in conns,
+		// so its StateClosed releases nothing twice.
+		l.releaseLocked(c)
 	}
 }
 
-// connSource is the key a per-source cap counts under: the IPv4 address, or
-// the IPv6 /64, which one host commonly holds whole.
+// evictIdleLocked closes the connection idle the longest, reporting whether
+// there was one.
+func (l *connLimit) evictIdleLocked() bool {
+	var oldest net.Conn
+	var since time.Time
+	for c, e := range l.conns {
+		if e.idle && (oldest == nil || e.idleSince.Before(since)) {
+			oldest, since = c, e.idleSince
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	l.releaseLocked(oldest)
+	_ = oldest.Close()
+	return true
+}
+
+func (l *connLimit) releaseLocked(c net.Conn) {
+	e, ok := l.conns[c]
+	if !ok {
+		return
+	}
+	delete(l.conns, c)
+	if e.source == "" {
+		return
+	}
+	if l.sources[e.source]--; l.sources[e.source] <= 0 {
+		delete(l.sources, e.source)
+	}
+}
+
+// sourceOf is the key a connection counts under per source, "" when it is
+// not counted: no per-source cap, or a peer in exempt.
+func (l *connLimit) sourceOf(a net.Addr) string {
+	if l.perSource <= 0 {
+		return ""
+	}
+	ap, err := netip.ParseAddrPort(a.String())
+	if err != nil {
+		return connSource(a)
+	}
+	ip := ap.Addr().Unmap()
+	for _, p := range l.exempt {
+		if p.Contains(ip) {
+			return ""
+		}
+	}
+	return limiter.SourceKey(ip.String())
+}
+
+// connSource is the per-source key of an address net/netip cannot parse.
 func connSource(a net.Addr) string {
-	var ip net.IP
-	switch a := a.(type) {
-	case *net.TCPAddr:
-		ip = a.IP
-	default:
-		host, _, err := net.SplitHostPort(a.String())
-		if err != nil {
-			return a.String()
-		}
-		ip = net.ParseIP(host)
-		if ip == nil {
-			return host
+	if host, _, err := net.SplitHostPort(a.String()); err == nil {
+		return limiter.SourceKey(host)
+	}
+	return a.String()
+}
+
+// trustedProxyPrefixes is server.trusted_proxies as prefixes; the "unix"
+// entry names no address.
+func trustedProxyPrefixes(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range entries {
+		if p, err := netip.ParsePrefix(e); err == nil {
+			out = append(out, p.Masked())
 		}
 	}
-	if v4 := ip.To4(); v4 != nil {
-		return v4.String()
-	}
-	return ip.Mask(net.CIDRMask(64, 128)).String()
+	return out
 }
 
 // sandboxPolicy builds the post-startup policy from validated

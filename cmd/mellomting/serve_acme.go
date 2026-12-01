@@ -314,7 +314,7 @@ func newHTTP01Server(h http.Handler, log *slog.Logger) *http.Server {
 		WriteTimeout:      http01Timeout,
 		IdleTimeout:       http01IdleTimeout,
 	}
-	limitConnections(srv, http01MaxConnections, http01MaxSourceConnections)
+	limitConnections(srv, http01MaxConnections, http01MaxSourceConnections, nil)
 	// A validation fetch is one request. A connection kept open after it
 	// only holds one of the capped slots, and a client that idles there
 	// could keep the CA's own fetch out.

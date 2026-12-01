@@ -52,7 +52,9 @@ is a convenience, not the hardened profile. With it:
   `/v1/` with 403 so a key sent over plain HTTP is not carried into working,
   and redirects other `GET`/`HEAD` to HTTPS on a configured domain, never
   one taken from the request. It has short timeouts, no request body and
-  its own connection cap, total and per source address.
+  its own connection cap, total and per source address. The ingress caps
+  connections per source too (trusted proxies exempt), and at its total
+  cap displaces the longest-idle keep-alive connection before refusing.
 - **Capabilities:** `CAP_NET_BIND_SERVICE` comes from a unit drop-in written
   only for `tls.acme`. serve binds ports 80 and 443, then clears every
   capability set on every thread, so the confined process holds none. On
