@@ -105,19 +105,20 @@ are accepted. It restricts the daemon to the resources it still needs:
 - Accept requests on listeners opened at startup.
 - With `tls.acme` only: read, write, create and remove regular files in
   `storage_dir` (no directories; it can be listed, which opening a
-  directory to fsync it needs); connect
-  to the CA's port, which the TCP rule allows to any host, so the CA
-  client's host check is the control; and resolve names as above, when the
-  directory URL names a host, as Let's Encrypt's does.
+  directory to fsync it needs); connect to the CA's port, which the TCP rule
+  allows to any host, so the CA client's host check is the control; and
+  resolve names as above, when the directory URL names a host, as Let's
+  Encrypt's does.
 
 No execution rights are granted. From ABI 6 (Linux 6.12) Landlock also
 restricts signals and abstract Unix sockets to processes outside its domain;
 the `sandbox enforced` line reports `ipc_scoped`. TCP rules restrict ports;
 backend address checks are enforced separately by the proxy.
 
-Landlock requires ABI 4 (Linux 6.7) by default. The highest ABI supported by both kernel
-and library is used. Enforcement covers all runtime threads, including threads
-created later. Multipath TCP is disabled on the proxy's listeners and dialers.
+Landlock requires ABI 4 (Linux 6.7) by default. The highest ABI supported by
+both kernel and library is used. Enforcement covers all runtime threads,
+including threads created later. Multipath TCP is disabled on the proxy's
+listeners and dialers.
 
 Seatbelt may be unavailable when the process is already inside another
 sandbox. In `required` mode, this prevents startup.
@@ -129,6 +130,7 @@ resources the proxy is allowed to access. See [Threat model](THREAT_MODEL.md).
 
 Agents (PLAN §104) let servers the proxy cannot reach attach themselves.
 They are off by default (`agents.enabled`).
+
 - **Proxy dials nothing:** an agent dials in over the ingress listener, so
   the proxy opens no connection for it. An agents-only proxy's sandbox
   grants no TCP connect at all.
@@ -159,7 +161,7 @@ own `error.type`, `error.code` and `error.message`, each bounded and
 stripped of control characters. At `logging.level: debug` a rejected request also logs that
 triple; because such a message can quote the request that caused it, it must
 not be enabled where logs are exported under a policy that assumes prompts
-never appear in them. And by default the same message is appended to the
+never appear in them. By default the same message is also appended to the
 client-facing error — only for statuses that describe the request (400, 413,
 422, 429), with the status, type and code still from Mellomting. It goes to
 the client that sent the request, and the default log records only that a

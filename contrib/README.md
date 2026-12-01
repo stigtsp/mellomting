@@ -73,8 +73,9 @@ provider is `mellomting-edge-example`, with `-` where the other agents
 have `_`: `maki auth login` rewrites the name it is given that way before
 looking it up. An edge whose id has a `-` (a host such as
 `edge-lab.example`) gets a short hash on its maki name, so it never
-becomes another edge's; the installer prints the name to log in with. The installer
-writes a package to
+becomes another edge's; the installer prints the name to log in with.
+
+The installer writes a package to
 `~/.local/share/maki/site/pack/mellomting/start/mellomting`
 (`XDG_DATA_HOME` moves it), with a `plugin.toml` that lets it reach
 exactly the listed edges. Run the installer again to add an edge, or after
@@ -83,7 +84,7 @@ a `.bak` copy.
 
 ## Trying a checkout
 
-To try changes before pushing them, run from the checkout:
+To try changes before pushing them, from the checkout:
 
 ```sh
 node contrib/install.js --agent opencode https://edge.example --source "$PWD"
@@ -109,7 +110,8 @@ provider the agent already has. The agent shows the host as written, or
 `--name`. Changing an edge's id later means logging in to it again.
 
 Adding a host already listed, with or without `/v1`, updates that edge.
-`--id` names an edge yourself; naming one already listed replaces it. An id is lower-case letters, digits, `-` and `_`.
+`--id` names an edge yourself; naming one already listed replaces it. An id
+is lower-case letters, digits, `-` and `_`.
 
 ## Behaviour
 
@@ -128,8 +130,7 @@ Adding a host already listed, with or without `/v1`, updates that edge.
 - opencode re-reads the model list every 30 seconds; pi when it refreshes
   its catalog (restart it if a new model is missing); maki when the model
   picker opens.
-
-`server.models_compat` is not needed with these integrations.
+- None of them needs `server.models_compat`.
 
 ## Layout
 

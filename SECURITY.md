@@ -4,7 +4,7 @@ Mellomting's security boundary is documented in:
 
 - `docs/PLAN.md` §4 — security invariants (the contract)
 - `THREAT_MODEL.md` — the threat model
-- `HARDENING.md` — the concrete controls and deployment hardening
+- `HARDENING.md` — the controls and deployment hardening
 
 ## Reporting a vulnerability
 
@@ -22,8 +22,8 @@ disclose a vulnerability before it has been addressed or a decision is made.
 
 ## Out of scope
 
-The following are outside Mellomting's security scope (PLAN §5.3) and are
-not accepted as vulnerabilities:
+Outside Mellomting's security scope (PLAN §5.3) and not accepted as
+vulnerabilities:
 
 - Kernel or host root compromise, malicious host administrators, physical
   attacks.
@@ -35,8 +35,6 @@ not accepted as vulnerabilities:
   not a post-compromise isolation guarantee.
 
 ## What Mellomting does not expose
-
-Mellomting has:
 
 - No web UI and no management HTTP API — configuration and API keys are
   managed by offline CLI commands over local files.
