@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"mellomting/internal/acme"
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/sandbox"
@@ -258,7 +259,7 @@ models:
 	if _, err := tc.GetCertificate(&tls.ClientHelloInfo{ServerName: "llm.example.net"}); err == nil {
 		t.Fatal("a certificate before any issuance")
 	}
-	if fi, err := os.Stat(filepath.Join(storage, "ca.invalid-directory", "llm.example.net")); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(filepath.Join(storage, acme.IssuerDir("https://ca.invalid/directory"), "llm.example.net")); err != nil || !fi.IsDir() {
 		t.Fatalf("domain directory not created before the sandbox: %v", err)
 	}
 

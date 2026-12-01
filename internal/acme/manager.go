@@ -195,6 +195,10 @@ func NewManager(cfg Config) (*Manager, error) {
 		if err != nil {
 			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now", "domain", d, "error", err)
 		}
+		if b, changed := a.Bounded(now); changed {
+			m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)
+			a = b
+		}
 		st.attempts = a
 		cert, meta, recovered, err := loadCertFrom(cfg.Store.domainDir(d), d)
 		if err != nil {
@@ -1150,6 +1154,9 @@ func (h *headerRecorder) retryAfter(now time.Time) time.Duration {
 	if s, err := strconv.Atoi(ra); err == nil {
 		// Clamped before multiplying, which could otherwise overflow.
 		return time.Duration(min(max(s, 0), int(maxRetryAfter/time.Second))) * time.Second
+	} else if errors.Is(err, strconv.ErrRange) && strings.Trim(ra, "0123456789") == "" {
+		// Delay seconds too large for an int is still a delay, the longest.
+		return maxRetryAfter
 	}
 	t, err := http.ParseTime(ra)
 	if err != nil {

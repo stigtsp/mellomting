@@ -19,6 +19,10 @@ const (
 
 	maxRetryAfter = 7 * 24 * time.Hour // a malformed value must not park a domain for good
 
+	// maxFutureOrder is how far ahead of the clock a recorded order may
+	// be; anything later was written while the clock ran ahead.
+	maxFutureOrder = time.Hour
+
 	hourlyPerDomain = 3
 	dailyPerDomain  = 10
 	hourlyTotal     = 10
@@ -120,6 +124,27 @@ func (a Attempts) Succeeded() Attempts {
 	a.Failures = 0
 	a.NextAttempt = time.Time{}
 	return a
+}
+
+// Bounded drops order times later than maxFutureOrder from now and clamps
+// RetryAfter to maxRetryAfter from now, reporting whether anything changed.
+// Either, written while the clock ran ahead, would otherwise block issuance
+// once the clock is corrected, and acme retry clears neither.
+func (a Attempts) Bounded(now time.Time) (Attempts, bool) {
+	changed := false
+	orders := make([]time.Time, 0, len(a.Orders))
+	for _, o := range a.Orders {
+		if o.After(now.Add(maxFutureOrder)) {
+			changed = true
+			continue
+		}
+		orders = append(orders, o)
+	}
+	a.Orders = orders
+	if limit := now.Add(maxRetryAfter); a.RetryAfter.After(limit) {
+		a.RetryAfter, changed = limit, true
+	}
+	return a, changed
 }
 
 // Allowed reports whether an order may be placed for domain now and, when it

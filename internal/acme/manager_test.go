@@ -1241,3 +1241,19 @@ func TestRateLimitsDoNotAbandonStoredOrder(t *testing.T) {
 		t.Fatalf("stored order not resumed: %v", err)
 	}
 }
+
+func TestRetryAfterParse(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for ra, want := range map[string]time.Duration{
+		"120":                   2 * time.Minute,
+		"99999999999999999999":  maxRetryAfter,
+		"-99999999999999999999": 0,
+		"soon":                  0,
+		now.Add(time.Hour).Format(http.TimeFormat): time.Hour,
+	} {
+		h := &headerRecorder{raValue: ra, raDate: now}
+		if got := h.retryAfter(now); got != want {
+			t.Errorf("Retry-After %q = %v, want %v", ra, got, want)
+		}
+	}
+}

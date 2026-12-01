@@ -2999,7 +2999,7 @@ address must work. `security.backend_network` governs backends only.
 
 ```text
 <storage_dir>/
-  <issuer>/              directory URL host (with a port other than 443) and path, "/" as "-"
+  <issuer>/              directory URL host (with a port other than 443), "-", a hash of host, port and path
     account.key          PEM
     account.json         account URL
     <domain>/

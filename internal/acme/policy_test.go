@@ -304,3 +304,23 @@ func TestRetryAfterKeptApart(t *testing.T) {
 		t.Fatal("RetryAfter shortened")
 	}
 }
+
+func TestAttemptsBounded(t *testing.T) {
+	a := Attempts{
+		Orders:     []time.Time{t0.Add(-time.Hour), t0.Add(30 * time.Minute), t0.Add(48 * time.Hour)},
+		RetryAfter: t0.Add(30 * 24 * time.Hour),
+	}
+	got, changed := a.Bounded(t0)
+	if !changed {
+		t.Fatal("changed = false")
+	}
+	if len(got.Orders) != 2 || !got.Orders[1].Equal(t0.Add(30*time.Minute)) {
+		t.Errorf("orders = %v, want the one two days ahead dropped", got.Orders)
+	}
+	if !got.RetryAfter.Equal(t0.Add(maxRetryAfter)) {
+		t.Errorf("RetryAfter = %v, want clamped to %v", got.RetryAfter, t0.Add(maxRetryAfter))
+	}
+	if _, changed := got.Bounded(t0); changed {
+		t.Error("a bounded record changed again")
+	}
+}

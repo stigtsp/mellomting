@@ -68,15 +68,28 @@ func openTestStoreFor(t *testing.T, dir, directoryURL string, domains ...string)
 }
 
 func TestIssuerDir(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://acme-v02.api.letsencrypt.org/directory": "acme-v02.api.letsencrypt.org-directory",
-		"https://ca.example/":                            "ca.example",
-		"https://ca.example":                             "ca.example",
-		"https://ca.example:8443/acme/dir/":              "ca.example_8443-acme-dir",
-		"https://ca.example:443/directory":               "ca.example-directory",
+	le := IssuerDir("https://acme-v02.api.letsencrypt.org/directory")
+	if !strings.HasPrefix(le, "acme-v02.api.letsencrypt.org-") || len(le) != len("acme-v02.api.letsencrypt.org-")+16 {
+		t.Errorf("IssuerDir = %q, want the host and a 16-digit hash", le)
+	}
+	if got := IssuerDir("https://ca.example:8443/acme/dir/"); !strings.HasPrefix(got, "ca.example_8443-") {
+		t.Errorf("IssuerDir = %q, want the port kept", got)
+	}
+	for _, same := range [][2]string{
+		{"https://ca.example/", "https://ca.example"},
+		{"https://ca.example:443/directory", "https://CA.example/directory"},
 	} {
-		if got := IssuerDir(in); got != want {
-			t.Errorf("IssuerDir(%q) = %q, want %q", in, got, want)
+		if IssuerDir(same[0]) != IssuerDir(same[1]) {
+			t.Errorf("%q and %q map to different directories", same[0], same[1])
+		}
+	}
+	// The old "/" as "-" mapping gave these one directory.
+	for _, diff := range [][2]string{
+		{"https://ca.example/a/b", "https://ca.example/a-b"},
+		{"https://ca.example/dir", "https://ca.example:8443/dir"},
+	} {
+		if IssuerDir(diff[0]) == IssuerDir(diff[1]) {
+			t.Errorf("%q and %q share a directory", diff[0], diff[1])
 		}
 	}
 }

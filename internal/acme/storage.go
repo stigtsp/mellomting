@@ -3,6 +3,7 @@ package acme
 import (
 	"crypto"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -34,31 +35,29 @@ const (
 	fileAcctURL  = "account.json"
 )
 
-// IssuerDir names the per-issuer directory: the directory URL's host and
-// path with "/" as "-". A port other than 443 is kept as host_port. Anything
-// outside a conservative character set becomes "_", so the name is always one
-// path element.
+// IssuerDir names the per-issuer directory: the directory URL's host, kept
+// readable, then a hash of the host, port and path, so two directory URLs
+// never share a directory. A port other than 443 is kept as host_port.
+// Anything outside a conservative character set becomes "_", so the name is
+// always one path element.
 func IssuerDir(directoryURL string) string {
 	u, err := url.Parse(directoryURL)
-	if err != nil {
+	if err != nil || u.Hostname() == "" {
 		return "issuer"
 	}
 	host := strings.ToLower(u.Hostname())
 	if p := u.Port(); p != "" && p != "443" {
 		host += ":" + p
 	}
-	name := strings.TrimRight(host+strings.ReplaceAll(u.Path, "/", "-"), "-")
-	name = strings.Map(func(r rune) rune {
+	sum := sha256.Sum256([]byte(host + strings.TrimRight(u.Path, "/")))
+	name := strings.Map(func(r rune) rune {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-':
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-':
 			return r
 		}
 		return '_'
-	}, name)
-	if name == "" || strings.Trim(name, ".") == "" {
-		return "issuer"
-	}
-	return name
+	}, host)
+	return name + "-" + hex.EncodeToString(sum[:8])
 }
 
 // Store is the on-disk state of one issuer under one storage directory. It
