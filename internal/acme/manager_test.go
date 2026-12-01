@@ -167,6 +167,43 @@ func TestCertificateLinksNotFollowed(t *testing.T) {
 	}
 }
 
+// A newOrder whose response is lost may still have created an order; acmez
+// sends it again on its own, which would place orders the ceilings never
+// counted.
+func TestLostNewOrderNotResent(t *testing.T) {
+	e := newEnv(t)
+	e.ca.dropNewOrders = 2
+	m, s := e.manager("api.example.net")
+	m.cycle(context.Background())
+
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders at the CA = %d, want 1", n)
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if len(a.Orders) != 1 || a.Failures != 1 {
+		t.Fatalf("attempts = %+v, want one order recorded and one failure", a)
+	}
+	if m.classify(errOrderNotGranted) != classTransient {
+		t.Fatal("an unsent newOrder classified as a CA answer")
+	}
+}
+
+// A badNonce refusal created no order, so acmez's re-signed retry goes
+// through within the same grant.
+func TestBadNonceNewOrderRetried(t *testing.T) {
+	e := newEnv(t)
+	e.ca.badNonceOrders = 2
+	m, s := e.manager("api.example.net")
+	m.cycle(context.Background())
+
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders at the CA = %d, want 1\n%s", n, e.logs)
+	}
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("no certificate after badNonce retries: %v\n%s", err, e.logs)
+	}
+}
+
 func TestNoOrderWithValidCert(t *testing.T) {
 	e := newEnv(t)
 	s := e.store("api.example.net")

@@ -2968,7 +2968,10 @@ Encrypt's limits:
 - **Schedule.** After a failure: 10 minutes, 1 hour, 6 hours, then daily.
 - **Ceilings.** Per domain at most 3 orders in any rolling hour and 10 in
   any rolling day; across all domains at most 10 an hour. Reaching one logs
-  an error and waits.
+  an error and waits. The ceilings count recorded orders, so each recorded
+  order lets exactly one newOrder request reach the CA: acmez's own resend
+  after a lost response or a 5xx is stopped locally, and only a 4xx, which
+  created nothing (badNonce), lets it try again.
 - **The CA's word wins.** A `Retry-After` on a failed request (rate
   limiting, 429, 503) delays the next attempt at least that long, capped at
   seven days. It is persisted apart from the backoff, and `acme retry` never

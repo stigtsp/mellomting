@@ -460,6 +460,7 @@ func (m *Manager) recordOrder(d string) error {
 	m.mu.Lock()
 	m.state[d].attempts = a
 	m.mu.Unlock()
+	m.headers.grantOrder()
 	return nil
 }
 
@@ -571,6 +572,13 @@ func (m *Manager) admit(d string) error {
 func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account, run *attemptRun) (*issued, error) {
 	if res, err, done := m.resume(ctx, parent, d, old, acct); done {
 		return res, err
+	}
+	dir, err := m.client.GetDirectory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.headers.setOrderURL(dir.NewOrder); err != nil {
+		return nil, err
 	}
 
 	o := acme.Order{Identifiers: []acme.Identifier{{Type: "dns", Value: d}}}
@@ -1073,27 +1081,72 @@ func describe(err error, secrets []string) (typ, detail string) {
 	return typ, capDetail(detail, maxDetail)
 }
 
+// errOrderNotGranted is a newOrder request beyond the one recorded order
+// allows. acmez re-sends a POST whose response was lost, and re-signs one
+// refused for a 5xx, so the first may have created an order nobody knows of.
+var errOrderNotGranted = errors.New("acme: newOrder not sent again: the previous one's outcome is unknown and only one order was recorded")
+
 // headerRecorder wraps the CA client's transport to keep what acmez does
 // not pass on: the Date of the last response, for the clock-skew check, and
 // the status and Retry-After of the last round trip, which belong to the
-// response that failed when a call fails.
+// response that failed when a call fails. It also lets through one newOrder
+// POST per grant, so the ceilings, which count recorded orders, count every
+// order the CA may have created.
 type headerRecorder struct {
 	inner http.RoundTripper
 
-	mu      sync.Mutex
-	date    time.Time
-	status  int // 0 after a round trip with no response, or one cut short
-	raValue string
-	raDate  time.Time
+	mu         sync.Mutex
+	date       time.Time
+	status     int // 0 after a round trip with no response, or one cut short
+	raValue    string
+	raDate     time.Time
+	orderURL   string
+	orderGrant bool
+}
+
+// grantOrder allows the next newOrder POST; recordOrder calls it once the
+// order is on disk.
+func (h *headerRecorder) grantOrder() {
+	h.mu.Lock()
+	h.orderGrant = true
+	h.mu.Unlock()
+}
+
+func (h *headerRecorder) setOrderURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || raw == "" {
+		return localf("CA directory has no usable newOrder URL")
+	}
+	h.mu.Lock()
+	h.orderURL = u.String()
+	h.mu.Unlock()
+	return nil
 }
 
 func (h *headerRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.mu.Lock()
+	newOrder := r.Method == http.MethodPost && h.orderURL != "" && r.URL.String() == h.orderURL
+	if newOrder {
+		if !h.orderGrant {
+			h.status, h.raValue, h.raDate = 0, "", time.Time{}
+			h.mu.Unlock()
+			return nil, errOrderNotGranted
+		}
+		h.orderGrant = false
+	}
+	h.mu.Unlock()
+
 	resp, err := h.inner.RoundTrip(r)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.status, h.raValue, h.raDate = 0, "", time.Time{}
 	if err != nil {
 		return resp, err
+	}
+	if newOrder && resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		// A 4xx created nothing, so acmez may send it again: after a
+		// badNonce it must.
+		h.orderGrant = true
 	}
 	date, _ := http.ParseTime(resp.Header.Get("Date"))
 	if !date.IsZero() {

@@ -143,6 +143,8 @@ type fakeCA struct {
 	enteredOrder    chan struct{}
 	dateOffset      time.Duration
 	certLinks       bool // send Link rel="up" and rel="alternate" pointing back at the certificate
+	dropNewOrders   int  // create this many orders, then drop the response
+	badNonceOrders  int  // refuse this many newOrders with badNonce
 
 	// Counters.
 	requests      int
@@ -540,7 +542,17 @@ func (ca *fakeCA) newOrder(w http.ResponseWriter, acct string, payload []byte) {
 		problem(w, status, typ, "replacement refused")
 		return
 	}
+	if ca.badNonceOrders > 0 {
+		ca.badNonceOrders--
+		ca.refusedOrders++
+		problem(w, http.StatusBadRequest, "badNonce", "stale nonce")
+		return
+	}
 	ca.newOrders++
+	if ca.dropNewOrders > 0 {
+		ca.dropNewOrders--
+		w.Header().Set(dropHeader, "1")
+	}
 	o := &fakeOrder{
 		id:     ca.newOrders,
 		acct:   acct,
