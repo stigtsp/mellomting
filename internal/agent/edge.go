@@ -622,6 +622,10 @@ func newEdgeTransport(c *trackedConn, goAway, gone func()) *http.Transport {
 			SendPingTimeout:           pingInterval,
 			PingTimeout:               pingTimeout,
 			MaxReceiveBufferPerStream: maxStreamReceiveBuffer,
+			// The protocol's minimum: no edge request needs a larger frame,
+			// and the default (1 MiB) let a GOAWAY carry a megabyte of
+			// debug data into the transport's error.
+			MaxReadFrameSize: 16 << 10,
 			// Keepalive pings only start once the connection reads
 			// nothing, so an agent that keeps sending frames while it
 			// stops reading would otherwise block every write, and the
@@ -679,6 +683,34 @@ func (g *Registry) filterRegister(a *attachment, models []advertised) ([]adverti
 	return kept, nil
 }
 
+// transportError describes a failed round trip to an agent in the edge's
+// own words. The transport's errors can quote what the agent sent: a
+// GOAWAY's debug data, a malformed header's value. They are logged and
+// echoed back in the refusal, so only a fixed description and, for a
+// GOAWAY, its error code are kept.
+func transportError(op string, err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: timed out", op)
+	case errors.Is(err, context.Canceled), errors.Is(err, errAgentGone):
+		return fmt.Errorf("%s: connection closed", op)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "GOAWAY") {
+		return fmt.Errorf("%s: request failed", op)
+	}
+	// net/http formats "... ErrCode=PROTOCOL_ERROR, debug=..." with the
+	// code before the agent's debug data; anything else is not a code.
+	code := "unknown"
+	if _, rest, ok := strings.Cut(msg, "ErrCode="); ok {
+		c, _, _ := strings.Cut(rest, ",")
+		if len(c) <= 32 && strings.Trim(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == "" && c != "" {
+			code = c
+		}
+	}
+	return fmt.Errorf("%s: agent sent GOAWAY (%s)", op, code)
+}
+
 // discover asks the agent which models its server advertises.
 // It gives up when the connection closes, or after discoveryTimeout.
 func discover(rt http.RoundTripper, maxModels int, closed <-chan struct{}) ([]advertised, error) {
@@ -697,7 +729,7 @@ func discover(rt http.RoundTripper, maxModels int, closed <-chan struct{}) ([]ad
 	}
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
-		return nil, err
+		return nil, transportError("GET /v1/models", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
