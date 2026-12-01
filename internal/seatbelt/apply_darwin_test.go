@@ -447,6 +447,7 @@ func TestApplyEnforcesStateDir(t *testing.T) {
 		"ACCEPTED 2",
 		"STATE-RENAME ok",
 		"STATE-READBACK ok",
+		"STATE-DIRSYNC ok",
 		"STATE-REMOVE ok",
 		"OUTSIDE-CREATE denied",
 		"STATE-MKDIR denied",
@@ -513,6 +514,16 @@ func confinedStateChild() {
 		fmt.Println("STATE-READBACK ok")
 	} else {
 		fmt.Println("STATE-READBACK FAILED", string(b), err)
+	}
+	// The store fsyncs the directory after each rename.
+	if d, err := os.Open(state); err != nil {
+		fmt.Println("STATE-DIRSYNC FAILED", err)
+	} else if err := d.Sync(); err != nil {
+		d.Close()
+		fmt.Println("STATE-DIRSYNC FAILED", err)
+	} else {
+		d.Close()
+		fmt.Println("STATE-DIRSYNC ok")
 	}
 
 	// A temporary file left by an interrupted save is removed by name.
