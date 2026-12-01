@@ -2185,14 +2185,19 @@ func TestBodyBudgetReleasedOnResponse(t *testing.T) {
 // S1: one key cannot hold more than its concurrency share of the budget.
 func TestBodyBudgetKeyShare(t *testing.T) {
 	t.Parallel()
-	if got := keyShare(1<<30, 8, 64); got != 1<<27 {
-		t.Fatalf("keyShare(1GiB, 8, 64) = %d, want 128MiB", got)
+	if got := keyShare(1<<30, 1<<20, 8, 64); got != 1<<27 {
+		t.Fatalf("keyShare(1GiB, 1MiB, 8, 64) = %d, want 128MiB", got)
 	}
-	if keyShare(1<<30, 0, 64) != 0 || keyShare(1<<30, 64, 64) != 0 {
+	if keyShare(1<<30, 1<<20, 0, 64) != 0 || keyShare(1<<30, 1<<20, 64, 64) != 0 {
 		t.Fatal("an unbounded key, or one allowed every slot, must get the whole budget")
 	}
+	// One slot of 64 is 16MiB, less than a 4MiB body at 16x: the share
+	// rises to one full body so the key can still send it.
+	if got := keyShare(1<<30, 4<<20, 1, 64); got != 4<<20*budgetWeight {
+		t.Fatalf("keyShare(1GiB, 4MiB, 1, 64) = %d, want one weighted max body", got)
+	}
 	b := newBudget(64 * budgetWeight)
-	share := keyShare(b.total, 1, 4) // a quarter
+	share := keyShare(b.total, 1, 1, 4) // a quarter
 	if !b.Acquire("a", share, 16) {
 		t.Fatal("first acquire within the share refused")
 	}

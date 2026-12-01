@@ -903,7 +903,7 @@ func (p *Proxy) readBody(q *Req, o operation) ([]byte, func(), *apiError) {
 	}
 
 	maxBody := int64(p.cfg.Server.MaxBodyBytes)
-	share := keyShare(p.budget.total, q.Key.Limits.ConcurrentRequests, p.cfg.Server.MaxInflightRequests)
+	share := keyShare(p.budget.total, maxBody, q.Key.Limits.ConcurrentRequests, p.cfg.Server.MaxInflightRequests)
 	if cl := q.R.ContentLength; cl > 0 && cl <= maxBody {
 		if !p.budget.Acquire(keyID, share, cl) {
 			return nil, release, &errOverloaded

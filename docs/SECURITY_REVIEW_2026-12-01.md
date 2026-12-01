@@ -328,7 +328,7 @@ quotas bound each key's share of the backends; nothing here is billing.
 
 | # | Outcome |
 |---|---|
-| S1 | Fixed. The body reservation is released once a response arrives, since no attempt follows; each key may hold at most the share of the byte budget its `concurrent_requests` is of `max_inflight_requests` (a key allowed every slot, or unbounded, keeps the whole budget). |
+| S1 | Fixed. The body reservation is released once a response arrives, since no attempt follows; each key may hold at most the share of the byte budget its `concurrent_requests` is of `max_inflight_requests` (a key allowed every slot, or unbounded, keeps the whole budget), and never less than one `max_body_bytes` request, so a low-concurrency key can still send a full body. |
 | S2 | Fixed. A request the key's own rate limit refuses gives its global token back (`Bucket.Refund`); PLAN §32's order is unchanged. |
 | S3 | Fixed. A successful request without reported usage counts the larger of the reservation and `bytes_in / 4`. Output bytes are left out: SSE and JSON framing would overcount them many times, and the reservation already covers the output. |
 | S4 | Fixed. `n` and `best_of` share the cap: limit × max(n, best_of) must fit, and an injected limit is the cap divided by it. A non-positive or non-integer value is a 400 `invalid_choice_count`. |

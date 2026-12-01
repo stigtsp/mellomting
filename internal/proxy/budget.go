@@ -68,10 +68,12 @@ func (b *budget) Release(key string, bodyBytes int64) {
 // keyShare is the part of a total budget one key may hold: the fraction
 // of the in-flight slots its concurrency limit lets it occupy. A key
 // allowed as many requests as the server admits, or an unbounded one,
-// gets the whole budget.
-func keyShare(total int64, keyConcurrency, maxInflight int) int64 {
+// gets the whole budget. The share is never less than one maxBody
+// request: below that, a low-concurrency key could send no large or
+// chunked body even to an idle server.
+func keyShare(total, maxBody int64, keyConcurrency, maxInflight int) int64 {
 	if keyConcurrency <= 0 || maxInflight <= 0 || keyConcurrency >= maxInflight {
 		return 0
 	}
-	return total / int64(maxInflight) * int64(keyConcurrency)
+	return max(total/int64(maxInflight)*int64(keyConcurrency), maxBody*budgetWeight)
 }
