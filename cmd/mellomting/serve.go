@@ -921,7 +921,10 @@ func (l *connLimit) evictIdleLocked() bool {
 		return false
 	}
 	l.releaseLocked(oldest)
-	_ = oldest.Close()
+	// Off the lock and off the new connection's goroutine: closing a TLS
+	// connection sends close_notify, which a peer that stops reading can
+	// hold for the write deadline crypto/tls sets.
+	go oldest.Close()
 	return true
 }
 
