@@ -113,6 +113,18 @@ server:
     # html_file: /etc/mellomting/index.html
 ```
 
+Only `domains` is required. With nothing else set, Mellomting uses Let's
+Encrypt production, no account email, `:80` for challenges, and the default
+storage directory:
+
+```yaml
+server:
+  listen: {network: tcp, address: ":443"}
+  tls:
+    acme:
+      domains: [llm.example.net]
+```
+
 Validation (config check fails closed):
 
 - `acme` requires `listen.network: tcp`; it is refused with `cert_file` or
