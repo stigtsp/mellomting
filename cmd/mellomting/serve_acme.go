@@ -130,21 +130,13 @@ func privilegedBindError(err error, system bool, goos string) error {
 // It runs before the sandbox: the CA roots, the EAB key and the store's
 // directories are out of reach afterwards. It contacts no CA.
 func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger) (*acme.Manager, error) {
-	roots := systemRoots
-	if a.CARootFile != "" {
-		pem, err := securefile.ReadPublic(a.CARootFile, 1<<20)
-		if err != nil {
-			return nil, fmt.Errorf("server.tls.acme.ca_root_file: %w", err)
-		}
-		roots = x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("server.tls.acme.ca_root_file %q holds no PEM certificate", a.CARootFile)
-		}
+	roots, err := acmeRoots(a, systemRoots)
+	if err != nil {
+		return nil, err
 	}
 	var kid string
 	var mac []byte
 	if a.EAB != nil {
-		var err error
 		kid = a.EAB.KeyID
 		if mac, err = readEABKey(a.EAB.MACKeyFile); err != nil {
 			return nil, err
@@ -181,6 +173,23 @@ func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger
 		log.Warn("acme directory looks like a staging CA; its certificates will not be trusted by clients", "directory_url", a.DirectoryURL)
 	}
 	return m, nil
+}
+
+// acmeRoots is the pool the CA's TLS certificate is verified against:
+// ca_root_file when set, else systemRoots.
+func acmeRoots(a *config.ACME, systemRoots *x509.CertPool) (*x509.CertPool, error) {
+	if a.CARootFile == "" {
+		return systemRoots, nil
+	}
+	pem, err := securefile.ReadPublic(a.CARootFile, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("server.tls.acme.ca_root_file: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("server.tls.acme.ca_root_file %q holds no PEM certificate", a.CARootFile)
+	}
+	return roots, nil
 }
 
 // acmeTLSConfig serves whatever certificate the manager holds for the SNI

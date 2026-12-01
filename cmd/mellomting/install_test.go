@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/launchd"
 	"mellomting/internal/systemd"
@@ -527,5 +528,32 @@ func TestSystemdNextStepsReportsDropIn(t *testing.T) {
 	got := systemdNextSteps("/usr/bin/mellomting", systemd.Report{ACMEDropIn: true})
 	if !strings.Contains(got, systemd.ACMEDropInPath) || !strings.Contains(got, "CAP_NET_BIND_SERVICE") {
 		t.Errorf("output lacks drop-in line: %q", got)
+	}
+}
+
+// With tls.acme the preflight reads the CA roots and the EAB key too.
+func TestCheckStartupFilesACME(t *testing.T) {
+	dir := t.TempDir()
+	pepper := filepath.Join(dir, "auth.pepper")
+	if err := os.WriteFile(pepper, []byte("pepper-requires-16-bytes!!"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	users := filepath.Join(dir, "users.yaml")
+	if err := auth.Update(users, func(*auth.UsersFile) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.Auth.PepperFile, cfg.Auth.UsersFile = pepper, users
+	cfg.Server.TLS.ACME = &config.ACME{CARootFile: filepath.Join(dir, "missing-ca.pem")}
+	if err := checkStartupFiles(cfg); err == nil || !strings.Contains(err.Error(), "ca_root_file") {
+		t.Fatalf("err = %v, want ca_root_file refused", err)
+	}
+	cfg.Server.TLS.ACME = &config.ACME{EAB: &config.EAB{KeyID: "kid", MACKeyFile: filepath.Join(dir, "missing-eab.key")}}
+	if err := checkStartupFiles(cfg); err == nil || !strings.Contains(err.Error(), "mac_key_file") {
+		t.Fatalf("err = %v, want mac_key_file refused", err)
+	}
+	cfg.Server.TLS.ACME = &config.ACME{}
+	if err := checkStartupFiles(cfg); err != nil {
+		t.Fatal(err)
 	}
 }

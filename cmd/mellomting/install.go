@@ -200,7 +200,8 @@ func onPath(dir, path string) bool {
 
 // checkStartupFiles reads the files serve reads before it does anything
 // else, which config.Load leaves alone: the agent's key and CA, or the
-// proxy's pepper, users file and TLS pair. It contacts nothing.
+// proxy's pepper, users file and TLS pair, or the ACME CA roots and EAB
+// key. It contacts nothing.
 func checkStartupFiles(cfg *config.Config) error {
 	if a := cfg.Attach; a != nil {
 		if _, err := readSecret(a.KeyFile); err != nil {
@@ -227,6 +228,16 @@ func checkStartupFiles(cfg *config.Config) error {
 	if t := cfg.Server.TLS; t.CertFile != "" || t.KeyFile != "" {
 		if _, err := tlsconfig.Files(t.CertFile, t.KeyFile); err != nil {
 			return fmt.Errorf("server.tls: %w", err)
+		}
+	}
+	if a := cfg.Server.TLS.ACME; a != nil {
+		if _, err := acmeRoots(a, nil); err != nil {
+			return err
+		}
+		if a.EAB != nil {
+			if _, err := readEABKey(a.EAB.MACKeyFile); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
