@@ -97,7 +97,7 @@ server:
     address: ":443"
   tls:
     acme:
-      domains: [llm.example.net]            # required, DNS names, no wildcards
+      domains: [llm.example.net, api.example.net]  # required; one certificate each
       email: ops@example.net                # optional
       directory_url: https://acme-v02.api.letsencrypt.org/directory  # default
       http_address: ":80"                   # default ":80"
@@ -130,7 +130,7 @@ Validation (config check fails closed):
 - `acme` requires `listen.network: tcp`; it is refused with `cert_file` or
   `key_file`, on a Unix socket, and with an empty `domains`.
 - Each domain is a lower-case DNS name, not an IP literal, no `*`, no
-  trailing dot, at most 100 names (Let's Encrypt's SAN limit).
+  trailing dot, no duplicates, at most 50 names.
 - `directory_url` must be `https`, carry no userinfo, query or fragment.
 - `eab.mac_key_file` follows the secret-file rules (PLAN §26/§28); the file
   holds the base64url MAC key. `key_id` without `mac_key_file`, or the
@@ -150,10 +150,10 @@ ingress, TLS or not.
 
 1. Load config, keys, pepper as today.
 2. Read `ca_root_file`, the EAB MAC key and `html_file` into memory.
-3. Read any stored account key and certificate from `storage_dir`
-   (created 0700 if missing, before the sandbox). A stored certificate
-   whose names equal the configured domain list exactly is loaded into the
-   certificate cache; any other is ignored.
+3. Read the stored account key and each configured domain's certificate
+   from `storage_dir` (created 0700 if missing, before the sandbox). A
+   stored certificate is loaded only if its sole name is that domain;
+   certificates for domains no longer configured are not loaded.
 4. Bind the ingress (`:443`) and the HTTP listener (`http_address`), both
    with MPTCP off.
 5. On Linux, drop every capability from the effective, permitted and
@@ -237,13 +237,21 @@ rule extends to them).
 
 ### Certificates and renewal
 
-- Certificate selection is a `tls.Config.GetCertificate` reading an
-  atomically swapped in-memory certificate. The listener stays
-  `tls.NewListener`, TLS 1.2 minimum (PLAN §97).
-- SNI that matches no configured domain still gets the certificate (the
-  handshake then fails client-side), rather than an alternative path.
-- Keys: certificate and account keys are ECDSA P-256, newly generated per
-  certificate. The CSR lists every configured domain as a DNS SAN, no CN.
+- **One certificate per domain.** Each configured domain has its own
+  certificate, key, renewal time and attempt history. A domain whose DNS
+  or validation is broken never holds up another's issuance or renewal,
+  and Let's Encrypt's per-hostname limits apply to each separately. Adding
+  or removing a domain touches only that domain's certificate.
+- Certificate selection is a `tls.Config.GetCertificate` that looks the
+  SNI name up (lower-cased, exact match) in an atomically swapped map of
+  domain to certificate. The listener stays `tls.NewListener`, TLS 1.2
+  minimum (PLAN §97).
+- A handshake without SNI, or with SNI naming no configured domain, gets
+  the first configured domain's certificate (the client then rejects a
+  name mismatch itself). A domain with no certificate yet behaves the
+  same way until its certificate arrives.
+- Keys: certificate and account keys are ECDSA P-256, a new key per
+  certificate. Each CSR carries one DNS SAN, its domain, and no CN.
 - Account: one per issuer, created on first use, with `email` if set,
   terms of service agreed, EAB when configured. Account URL and key are
   stored; the account key is reused, certificate keys are not.
@@ -265,22 +273,23 @@ a restart loop, a misbehaving CA), Mellomting stays well inside Let's
 Encrypt's published limits: 5 failed validations per hostname per hour, 5
 duplicate certificates per week, 300 new orders per account per 3 hours.
 
-- **One order at a time.** A single goroutine owns issuance; there is never
-  a second order in flight, and both renewal and first issuance go through
-  it.
+- **One order at a time.** A single goroutine owns issuance for every
+  domain; there is never a second order in flight. Domains due at the same
+  moment are taken in configuration order, one after another.
 - **Backoff that survives restarts.** The time of every attempt, the count
   of consecutive failures, and the earliest next attempt are written to
-  `<issuer>/attempts.json` before the order is placed. On startup the
+  the domain's `attempts.json` before the order is placed. On startup the
   manager waits until that earliest time, so a crash or restart loop under
   systemd cannot turn into an order per restart. A missing or unreadable
   file means "attempted just now" for safety, never "never attempted".
 - **Slow schedule.** After a failure, wait 5m, 30m, 2h, then 6h between
   attempts, forever. That is at most 2 failed validations in the first hour
   and no more than 4 a day once the 6h cap is reached.
-- **Hard ceilings, independent of the schedule:** at most 3 orders in any
-  rolling hour and 10 in any rolling 24 hours, counted from
-  `attempts.json`. Reaching one logs an error and waits; nothing bypasses
-  it.
+- **Hard ceilings, independent of the schedule:** per domain, at most 3
+  orders in any rolling hour and 10 in any rolling 24 hours; across all
+  domains on the account, at most 30 in any rolling hour (a tenth of Let's
+  Encrypt's per-account order limit). Counted from the `attempts.json`
+  files. Reaching one logs an error and waits; nothing bypasses it.
 - **The CA's word wins.** A `rateLimited` problem, an HTTP 429 or 503, or a
   `Retry-After` on any response pushes the next attempt to at least that
   time; an ARI `Retry-After` sets the next renewal-info check.
@@ -306,8 +315,8 @@ duplicate certificates per week, 300 new orders per account per 3 hours.
 - An ARI window already in the past means "renew now", still subject to
   the ceilings above.
 - A renewed certificate is checked before it replaces the old one: it
-  parses, its key matches, its names equal the configured list, and its
-  validity has started. A certificate failing these is discarded, counted
+  parses, its key matches, its only name is the domain it was ordered
+  for, and its validity has started. A certificate failing these is discarded, counted
   as a failure, and the old one keeps serving.
 - After a successful renewal the next renewal time is computed and logged
   at info, and published on the admin socket, so an operator can see when
@@ -325,18 +334,23 @@ duplicate certificates per week, 300 new orders per account per 3 hours.
   <issuer>/                       # directory URL host + path, "/" as "-"
     account.key                   # PEM, 0600
     account.json                  # account URL, 0600
-    certificate.pem               # chain, 0600
-    certificate.key               # PEM, 0600
-    certificate.json              # domains, not-after, ARI state, 0600
-    attempts.json                 # recent attempts, failures, next try, 0600
+    attempts.json                 # account-wide order times, for the ceiling
+    <domain>/                     # one per configured domain
+      certificate.pem             # chain, 0600
+      certificate.key             # PEM, 0600
+      certificate.json            # not-after, ARI state, 0600
+      attempts.json               # recent attempts, failures, next try, 0600
 ```
 
 - Directories 0700. Files are written to a temporary name in the same
   directory, fsynced, and renamed into place. One Mellomting per storage
   directory; no lock files (a second instance is a misconfiguration the
   docs name).
-- Changing `domains` makes the stored certificate stale: it is not served
-  and a new one is obtained.
+- A domain is a directory name only after validation has made it a
+  lower-case DNS name, so it can hold no `/` or `..`.
+- Removing a domain from `domains` stops serving and renewing its
+  certificate; its directory is left on disk. Adding one obtains a
+  certificate for it alone.
 - Changing `directory_url` uses a new `<issuer>` directory; nothing is
   migrated.
 
@@ -368,7 +382,7 @@ Seatbelt mirrors the same grants.
 
 ### Logging
 
-- Info: certificate obtained/renewed (domains, issuer host, not-after,
+- Info: certificate obtained/renewed (domain, issuer host, not-after,
   next renewal time), account created.
 - Warn/error: as under Failure.
 - Never: keys, MAC keys, key authorizations, tokens.
@@ -399,6 +413,8 @@ Seatbelt mirrors the same grants.
   - renewal: Pebble set to issue minutes-long certificates; at least two
     consecutive renewals happen on schedule, each served without a
     restart and without dropping open connections;
+  - several domains: each gets its own certificate, served by SNI; with
+    one domain made to fail validation, the others still issue and renew;
   - ARI: Pebble's renewal-info window drives the renewal time;
   - CA outage: with Pebble stopped, the old certificate keeps serving and
     attempts follow the schedule; when Pebble returns, renewal succeeds;
@@ -430,8 +446,10 @@ Settled by the designer, open to correction:
 - `install --systemd` writes the capability drop-in only when `tls.acme`
   is configured.
 - `/` redirects with 302; root responses send `Cache-Control: no-store`.
-- A stored certificate is reused only when its names equal the configured
-  list exactly.
+- One certificate per domain rather than one certificate listing all of
+  them, so a broken domain cannot block the others; at most 50 domains.
+- A handshake for an unknown name, or without SNI, gets the first
+  domain's certificate.
 
 ## Left to the builder
 
