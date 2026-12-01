@@ -54,10 +54,23 @@ func (c *fakeClock) Advance(d time.Duration) {
 // inProcess is an http.RoundTripper that serves requests from a handler in
 // the same process: the local sandbox refuses listening sockets. A handler
 // that sets the dropHeader makes the request fail as a lost connection after
-// it has been processed.
+// it has been processed; one that sets cutHeader has its body cut short.
 type inProcess struct{ h http.Handler }
 
-const dropHeader = "X-Fake-Drop"
+const (
+	dropHeader = "X-Fake-Drop"
+	cutHeader  = "X-Fake-Cut"
+)
+
+type cutBody struct{ r io.Reader }
+
+func (b cutBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
 
 func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := r.Context().Err(); err != nil {
@@ -70,6 +83,9 @@ func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	resp := rec.Result()
 	resp.Request = r
+	if rec.Header().Get(cutHeader) != "" {
+		resp.Body = io.NopCloser(cutBody{resp.Body})
+	}
 	return resp, nil
 }
 
@@ -107,6 +123,7 @@ type fakeCA struct {
 	orderGetPlain   bool          // answer order fetches with a plain-text 404
 	orderGetGarbage int           // answer this many order fetches with 200 and a body that is not JSON
 	orderGetRA      string        // answer order fetches with 429 rateLimited and this Retry-After
+	orderGetCut     bool          // answer order fetches with 200 and a body the connection cuts short
 	processingPolls int           // a finalized order reports processing this many times
 	dropFinalize    bool          // drop finalize unprocessed, then every request until down is cleared
 	replacesRA      string        // Retry-After sent with a refused replaces
@@ -411,6 +428,13 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("<html>"))
+			return
+		}
+		if ca.count(func() int { return b2i(ca.orderGetCut) }) > 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(cutHeader, "1")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":`))
 			return
 		}
 		ca.mu.Lock()

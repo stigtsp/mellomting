@@ -958,6 +958,22 @@ func TestResumeOutageKeepsOrder(t *testing.T) {
 	}
 }
 
+// A 200 whose body the connection cuts short is no answer: the stored order
+// is kept, not replaced by a new one.
+func TestResumeCutBodyKeepsOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.interrupt(m, func() { e.ca.orderGetCut = true })
+	e.clock.Advance(Backoff(1))
+	m.cycle(context.Background())
+	if n := orderRequests(e.ca); n != 1 {
+		t.Fatalf("order requests = %d, want 1: a cut body abandoned the stored order", n)
+	}
+	if _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order not kept")
+	}
+}
+
 func TestResumeGivesUpAfterAWeek(t *testing.T) {
 	e := newEnv(t)
 	m, _ := e.manager("api.example.net")

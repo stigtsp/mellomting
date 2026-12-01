@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	mrand "math/rand/v2"
@@ -1066,7 +1067,7 @@ type headerRecorder struct {
 
 	mu      sync.Mutex
 	date    time.Time
-	status  int // 0 after a round trip with no response
+	status  int // 0 after a round trip with no response, or one cut short
 	raValue string
 	raDate  time.Time
 }
@@ -1087,7 +1088,28 @@ func (h *headerRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	if resp.StatusCode >= 400 {
 		h.raValue = resp.Header.Get("Retry-After")
 	}
+	resp.Body = &recordedBody{ReadCloser: resp.Body, h: h}
 	return resp, nil
+}
+
+// recordedBody clears the recorded status when the body is cut short: a
+// 200 whose body was lost is no answer from the CA, and classify must not
+// read it as one. acmez reads each body in full before its next request, so
+// the status cleared is this response's. An oversized body did arrive, and
+// keeps its status.
+type recordedBody struct {
+	io.ReadCloser
+	h *headerRecorder
+}
+
+func (b *recordedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && !errors.Is(err, errBodyTooLarge) {
+		b.h.mu.Lock()
+		b.h.status = 0
+		b.h.mu.Unlock()
+	}
+	return n, err
 }
 
 func (h *headerRecorder) lastStatus() int {
