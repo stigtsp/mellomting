@@ -1,0 +1,733 @@
+package acme
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	acmez "github.com/mholt/acmez/v3/acme"
+)
+
+type testEnv struct {
+	t     *testing.T
+	clock *fakeClock
+	ca    *fakeCA
+	dir   string
+	logs  *logBuffer
+}
+
+func newEnv(t *testing.T) *testEnv {
+	clock := newFakeClock()
+	return &testEnv{t: t, clock: clock, ca: newFakeCA(t, clock), dir: t.TempDir(), logs: &logBuffer{}}
+}
+
+func (e *testEnv) store(domains ...string) *Store {
+	e.t.Helper()
+	s, err := OpenStore(e.dir, e.ca.directoryURL(), domains)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s
+}
+
+func (e *testEnv) config(s *Store, client *http.Client, domains ...string) Config {
+	return Config{
+		Domains:      domains,
+		DirectoryURL: e.ca.directoryURL(),
+		Store:        s,
+		HTTPClient:   client,
+		Log:          slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Now:          e.clock.Now,
+	}
+}
+
+// manager opens the store and builds a manager whose CA is the fake, wired
+// so the fake validates through the real port-80 handler.
+func (e *testEnv) manager(domains ...string) (*Manager, *Store) {
+	e.t.Helper()
+	s := e.store(domains...)
+	return e.managerFrom(e.config(s, e.ca.client(), domains...)), s
+}
+
+func (e *testEnv) managerFrom(cfg Config) *Manager {
+	e.t.Helper()
+	m, err := NewManager(cfg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	m.rnd = func(d time.Duration) time.Duration { return d / 2 }
+	e.ca.validate = HTTPHandler(cfg.Domains, 443, m)
+	return m
+}
+
+// storeCert saves a certificate signed by the fake CA as if a previous run
+// had obtained it.
+func (e *testEnv) storeCert(s *Store, domain string, notBefore, notAfter time.Time) []byte {
+	e.t.Helper()
+	chain, key, leaf := e.ca.issue(domain, notBefore, notAfter)
+	meta := CertMeta{NotAfter: leaf.NotAfter, RenewAt: RenewalTime(leaf.NotBefore, leaf.NotAfter, nil, func(d time.Duration) time.Duration { return 0 })}
+	if err := s.SaveCert(domain, chain, key, meta); err != nil {
+		e.t.Fatal(err)
+	}
+	return leaf.Raw
+}
+
+func served(t *testing.T, m *Manager, sni string) []byte {
+	t.Helper()
+	c, err := m.GetCertificate(&tls.ClientHelloInfo{ServerName: sni})
+	if err != nil {
+		t.Fatalf("GetCertificate(%q): %v", sni, err)
+	}
+	return c.Certificate[0]
+}
+
+func statusOf(t *testing.T, m *Manager, domain string) DomainStatus {
+	t.Helper()
+	for _, s := range m.Status() {
+		if s.Domain == domain {
+			return s
+		}
+	}
+	t.Fatalf("no status for %s", domain)
+	return DomainStatus{}
+}
+
+const day90 = 90 * 24 * time.Hour
+
+func TestIssueOnFirstRun(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	m.cycle(context.Background())
+
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+	cert, meta, err := s.LoadCert("api.example.net")
+	if err != nil {
+		t.Fatalf("stored certificate: %v\n%s", err, e.logs)
+	}
+	if got := served(t, m, "api.example.net"); string(got) != string(cert.Certificate[0]) {
+		t.Fatal("served certificate is not the stored one")
+	}
+	if meta.ARI == nil || meta.RenewAt.IsZero() {
+		t.Fatalf("metadata lacks the ARI window or renewal time: %+v", meta)
+	}
+	if _, _, ok := s.LoadOrder("api.example.net"); ok {
+		t.Fatal("order.json left behind after a stored certificate")
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if a.Failures != 0 || len(a.Orders) != 1 {
+		t.Fatalf("attempts = %+v, want no failures and one order", a)
+	}
+	st := statusOf(t, m, "api.example.net")
+	if !st.NotAfter.Equal(cert.Leaf.NotAfter) || !st.RenewAt.Equal(meta.RenewAt) || st.LastError != "" {
+		t.Fatalf("status = %+v", st)
+	}
+
+	// Later cycles before the renewal time order nothing.
+	for range 6 {
+		e.clock.Advance(10 * time.Minute)
+		m.cycle(context.Background())
+	}
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders after more cycles = %d, want 1", n)
+	}
+	if !strings.Contains(e.logs.String(), `"msg":"acme certificate obtained"`) {
+		t.Fatalf("no issuance log line:\n%s", e.logs)
+	}
+}
+
+func TestNoOrderWithValidCert(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	raw := e.storeCert(s, "api.example.net", now.Add(-24*time.Hour), now.Add(day90-24*time.Hour))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	for range 3 {
+		m.cycle(context.Background())
+		e.clock.Advance(10 * time.Minute)
+	}
+	if n := e.ca.orderCount(); n != 0 {
+		t.Fatalf("orders = %d, want 0", n)
+	}
+	if string(served(t, m, "api.example.net")) != string(raw) {
+		t.Fatal("stored certificate not served")
+	}
+}
+
+func TestAttemptsWrittenBeforeOrder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	dir := filepath.Join(e.dir, IssuerDir(e.ca.directoryURL()), "api.example.net")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	m.cycle(context.Background())
+	if n := e.ca.requestCount(); n != 0 {
+		t.Fatalf("CA saw %d requests although the attempt could not be recorded", n)
+	}
+	st := statusOf(t, m, "api.example.net")
+	if st.LastError == "" || !st.NextAttempt.After(e.clock.Now()) {
+		t.Fatalf("status = %+v, want an error and a backoff", st)
+	}
+	// The backoff holds in memory although it could not be written.
+	m.cycle(context.Background())
+	if n := e.ca.requestCount(); n != 0 {
+		t.Fatalf("CA saw %d requests during the backoff", n)
+	}
+}
+
+func TestResumeInterruptedOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.ca.set(func() { e.ca.dropAfterFinal = true })
+	m.cycle(context.Background())
+	if _, err := os.Stat(filepath.Join(e.dir, IssuerDir(e.ca.directoryURL()), "api.example.net", fileCert)); err == nil {
+		t.Fatal("certificate stored although the download never happened")
+	}
+	if _, _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("order.json not kept after an interrupted finalize")
+	}
+	st := statusOf(t, m, "api.example.net")
+	if st.LastError == "" {
+		t.Fatal("interrupted attempt not reported")
+	}
+
+	e.ca.set(func() { e.ca.down = false })
+	e.clock.Advance(Backoff(1))
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1 (resumed, not reordered)", n)
+	}
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("resumed certificate not stored: %v", err)
+	}
+	if _, _, ok := s.LoadOrder("api.example.net"); ok {
+		t.Fatal("order.json left behind after resuming")
+	}
+	served(t, m, "api.example.net")
+}
+
+func TestResumeAcrossRestart(t *testing.T) {
+	e := newEnv(t)
+	m, _ := e.manager("api.example.net")
+	e.ca.set(func() { e.ca.dropAfterFinal = true })
+	m.cycle(context.Background())
+	e.ca.set(func() { e.ca.down = false })
+
+	s2 := e.store("api.example.net")
+	m2 := e.managerFrom(e.config(s2, e.ca.client(), "api.example.net"))
+	e.clock.Advance(Backoff(1))
+	m2.cycle(context.Background())
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+	served(t, m2, "api.example.net")
+}
+
+func TestReplacesFallback(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	oldRaw := e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.ca.set(func() { e.ca.refuseReplaces = 1 })
+	m.cycle(context.Background())
+
+	old, _ := parseLeaf(oldRaw)
+	id, _ := acmez.ARIUniqueIdentifier(old)
+	e.ca.mu.Lock()
+	reps := append([]string(nil), e.ca.replaces...)
+	e.ca.mu.Unlock()
+	if len(reps) != 2 || reps[0] != id || reps[1] != "" {
+		t.Fatalf("replaces sent = %q, want [%q \"\"]", reps, id)
+	}
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+	if string(served(t, m, "api.example.net")) == string(oldRaw) {
+		t.Fatal("still serving the old certificate")
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if len(a.Orders) != 2 {
+		t.Fatalf("recorded orders = %d, want 2 (the refused one counts)", len(a.Orders))
+	}
+}
+
+func TestReplacesSentOnRenewal(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	oldRaw := e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	m.cycle(context.Background())
+	old, _ := parseLeaf(oldRaw)
+	id, _ := acmez.ARIUniqueIdentifier(old)
+	e.ca.mu.Lock()
+	defer e.ca.mu.Unlock()
+	if len(e.ca.replaces) != 1 || e.ca.replaces[0] != id {
+		t.Fatalf("replaces = %q, want [%q]", e.ca.replaces, id)
+	}
+}
+
+func TestFutureNotBefore(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	oldRaw := e.storeCert(s, "api.example.net", now.Add(-80*24*time.Hour), now.Add(10*24*time.Hour))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.ca.set(func() { e.ca.notBeforeOffset = 5 * time.Minute })
+	m.cycle(context.Background())
+
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+	stored, _, err := s.LoadCert("api.example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stored.Certificate[0]) == string(oldRaw) {
+		t.Fatal("future certificate not stored")
+	}
+	if string(served(t, m, "api.example.net")) != string(oldRaw) {
+		t.Fatal("future certificate served before its start time")
+	}
+	e.clock.Advance(5 * time.Minute)
+	if string(served(t, m, "api.example.net")) != string(stored.Certificate[0]) {
+		t.Fatal("new certificate not served at its start time")
+	}
+	for range 6 {
+		e.clock.Advance(10 * time.Minute)
+		m.cycle(context.Background())
+	}
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1 (never re-ordered)", n)
+	}
+}
+
+func TestOneDomainFailing(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("bad.example.net", "good.example.net")
+	e.ca.set(func() { e.ca.failValidation["bad.example.net"] = true })
+	start := e.clock.Now()
+	m.cycle(context.Background())
+
+	if _, _, err := s.LoadCert("good.example.net"); err != nil {
+		t.Fatalf("good domain not issued: %v", err)
+	}
+	a, _ := s.LoadAttempts("bad.example.net", e.clock.Now())
+	if a.Failures != 1 || !a.NextAttempt.Equal(start.Add(Backoff(1))) {
+		t.Fatalf("bad attempts = %+v, want one failure, next at +%v", a, Backoff(1))
+	}
+	if st := statusOf(t, m, "bad.example.net"); st.LastError == "" || !st.NextAttempt.Equal(a.NextAttempt) {
+		t.Fatalf("bad status = %+v", st)
+	}
+	orders := e.ca.orderCount()
+
+	e.clock.Advance(5 * time.Minute)
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != orders {
+		t.Fatalf("ordered during the backoff: %d -> %d", orders, n)
+	}
+
+	e.clock.Advance(5 * time.Minute)
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != orders+1 {
+		t.Fatalf("no retry after the backoff: %d -> %d", orders, n)
+	}
+	a, _ = s.LoadAttempts("bad.example.net", e.clock.Now())
+	if a.Failures != 2 || !a.NextAttempt.Equal(e.clock.Now().Add(Backoff(2))) {
+		t.Fatalf("second failure attempts = %+v", a)
+	}
+}
+
+func TestRateLimitedRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.ca.set(func() { e.ca.orderRetryAfter = "7200" })
+	m.cycle(context.Background())
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if want := e.clock.Now().Add(2 * time.Hour); !a.NextAttempt.Equal(want) {
+		t.Fatalf("next attempt = %v, want %v (the CA's Retry-After)", a.NextAttempt, want)
+	}
+	// Retry clears the backoff but not the CA's Retry-After.
+	if err := m.Retry("api.example.net"); err != nil {
+		t.Fatal(err)
+	}
+	e.ca.set(func() { e.ca.orderRetryAfter = "" })
+	m.cycle(context.Background())
+	if n := e.ca.count(func() int { return e.ca.refusedOrders + e.ca.newOrders }); n != 1 {
+		t.Fatalf("order requests = %d, want 1: Retry must not override the CA", n)
+	}
+}
+
+func TestOperatorErrorWaitsADay(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.ca.set(func() {
+		e.ca.failValidation["api.example.net"] = true
+		e.ca.failType = acmez.ProblemTypeUnauthorized
+	})
+	m.cycle(context.Background())
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if want := e.clock.Now().Add(24 * time.Hour); !a.NextAttempt.Equal(want) {
+		t.Fatalf("next attempt = %v, want %v for an unauthorized problem", a.NextAttempt, want)
+	}
+	if !strings.Contains(e.logs.String(), `"level":"ERROR"`) {
+		t.Fatal("operator-class failure not logged as an error")
+	}
+}
+
+func TestAccountReRegistered(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("a.example.net", "b.example.net")
+	m.cycle(context.Background())
+	key1, url1, err := s.LoadAccount()
+	if err != nil || url1 == "" {
+		t.Fatalf("account not stored: %v", err)
+	}
+	// A reset private CA: the stored account is unknown.
+	e.ca.set(func() { e.ca.forgetAccounts = true })
+	if err := os.Remove(filepath.Join(e.dir, IssuerDir(e.ca.directoryURL()), "a.example.net", fileCert)); err != nil {
+		t.Fatal(err)
+	}
+	s2 := e.store("a.example.net", "b.example.net")
+	m2 := e.managerFrom(e.config(s2, e.ca.client(), "a.example.net", "b.example.net"))
+	m2.cycle(context.Background())
+	key2, url2, err := s2.LoadAccount()
+	if err != nil || url2 == url1 {
+		t.Fatalf("account URL %q -> %q, err %v: want a new registration", url1, url2, err)
+	}
+	if !key1.(*ecdsa.PrivateKey).Equal(key2) {
+		t.Fatal("re-registration generated a new account key")
+	}
+	if _, _, err := s2.LoadCert("a.example.net"); err != nil {
+		t.Fatalf("not issued after re-registering: %v", err)
+	}
+}
+
+func TestUnreadableAccountKeyEndsAttempt(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	p := filepath.Join(e.dir, IssuerDir(e.ca.directoryURL()), fileAcctKey)
+	if err := os.WriteFile(p, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	m.cycle(context.Background())
+	if n := e.ca.count(func() int { return e.ca.newAccounts }); n != 0 {
+		t.Fatalf("registered %d accounts despite an unreadable key", n)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "junk" {
+		t.Fatal("unreadable account key was replaced")
+	}
+	a, _ := s.LoadAttempts("api.example.net", e.clock.Now())
+	if a.Failures != 1 {
+		t.Fatalf("attempts = %+v, want one failure", a)
+	}
+}
+
+func TestRetry(t *testing.T) {
+	e := newEnv(t)
+	m, _ := e.manager("api.example.net")
+	if err := m.Retry("other.example.net"); err == nil {
+		t.Fatal("Retry accepted an unknown domain")
+	}
+
+	tick := make(chan time.Time)
+	cycles := make(chan struct{}, 16)
+	m.tick = tick
+	m.onCycle = func() { cycles <- struct{}{} }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	e.ca.set(func() { e.ca.failValidation["api.example.net"] = true })
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	<-cycles
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+
+	// After the failure, Retry brings the next attempt forward without
+	// the clock moving.
+	e.ca.set(func() {
+		e.ca.failValidation["api.example.net"] = false
+		e.ca.blockOrder = make(chan struct{})
+		e.ca.enteredOrder = make(chan struct{}, 1)
+	})
+	if err := m.Retry("api.example.net"); err != nil {
+		t.Fatal(err)
+	}
+	<-e.ca.enteredOrder
+	// An order is in flight; a second Retry must not start another.
+	if err := m.Retry("api.example.net"); err != nil {
+		t.Fatal(err)
+	}
+	close(e.ca.blockOrder)
+	<-cycles
+	<-cycles // the wake from the second Retry
+	if n := e.ca.orderCount(); n != 2 {
+		t.Fatalf("orders = %d, want 2", n)
+	}
+	if mx := e.ca.count(func() int { return e.ca.maxInOrder }); mx != 1 {
+		t.Fatalf("concurrent orders = %d, want 1", mx)
+	}
+	served(t, m, "api.example.net")
+	cancel()
+	<-done
+}
+
+func TestGetCertificateNormalization(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("llm.example.net", "api.example.net")
+	now := e.clock.Now()
+
+	m0 := e.managerFrom(e.config(s, e.ca.client(), "llm.example.net", "api.example.net"))
+	if _, err := m0.GetCertificate(&tls.ClientHelloInfo{}); err == nil {
+		t.Fatal("GetCertificate succeeded with no certificate at all")
+	}
+
+	raw := e.storeCert(s, "api.example.net", now.Add(-time.Hour), now.Add(day90))
+	m := e.managerFrom(e.config(s, e.ca.client(), "llm.example.net", "api.example.net"))
+	for _, sni := range []string{"API.Example.NET.", "api.example.net", "", "unknown.example.org", "llm.example.net"} {
+		if string(served(t, m, sni)) != string(raw) {
+			t.Fatalf("SNI %q: wrong certificate", sni)
+		}
+	}
+	raw2 := e.storeCert(s, "llm.example.net", now.Add(-time.Hour), now.Add(day90))
+	m = e.managerFrom(e.config(s, e.ca.client(), "llm.example.net", "api.example.net"))
+	if string(served(t, m, "")) != string(raw2) {
+		t.Fatal("empty SNI did not get the first configured domain")
+	}
+	if string(served(t, m, "API.EXAMPLE.NET")) != string(raw) {
+		t.Fatal("upper-case SNI did not get its own certificate")
+	}
+}
+
+func TestPreviousIssuerServed(t *testing.T) {
+	e := newEnv(t)
+	now := e.clock.Now()
+	old, err := OpenStore(e.dir, "https://old-ca.test/dir", []string{"api.example.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := e.storeCert(old, "api.example.net", now.Add(-time.Hour), now.Add(day90))
+	m, _ := e.manager("api.example.net")
+	if string(served(t, m, "api.example.net")) != string(raw) {
+		t.Fatal("previous issuer's certificate not served")
+	}
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1 from the new issuer", n)
+	}
+	e.ca.mu.Lock()
+	defer e.ca.mu.Unlock()
+	if e.ca.replaces[0] != "" {
+		t.Fatal("replaces sent for another issuer's certificate")
+	}
+}
+
+func TestSwapRace(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	e.storeCert(s, "api.example.net", now.Add(-time.Hour), now.Add(day90))
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	cert, _, err := s.LoadCert("api.example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	swapped := make(chan struct{})
+	go func() {
+		defer close(swapped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				m.setCert("api.example.net", certEntry{cur: cert})
+			}
+		}
+	}()
+	errs := make(chan error, 1000)
+	for range 1000 {
+		go func() {
+			_, err := m.GetCertificate(&tls.ClientHelloInfo{ServerName: "api.example.net"})
+			errs <- err
+		}()
+	}
+	for range 1000 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	<-swapped
+}
+
+func TestNoSecretsLogged(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	cfg := e.config(s, e.ca.client(), "api.example.net")
+	mac := []byte("super-secret-eab-mac-key-0123456789")
+	cfg.EABKeyID, cfg.EABMACKey = "kid-1", mac
+	m := e.managerFrom(cfg)
+	e.ca.set(func() { e.ca.eabKid, e.ca.eabKey = "kid-1", mac })
+
+	// A failure whose detail echoes the key authorization, then success.
+	e.ca.set(func() {
+		e.ca.failValidation["api.example.net"] = true
+		e.ca.echoKeyAuth = true
+	})
+	m.cycle(context.Background())
+	e.ca.set(func() { e.ca.failValidation["api.example.net"] = false })
+	if err := m.Retry("api.example.net"); err != nil {
+		t.Fatal(err)
+	}
+	m.cycle(context.Background())
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("not issued: %v", err)
+	}
+
+	logs := e.logs.String()
+	e.ca.mu.Lock()
+	var secrets []string
+	for _, o := range e.ca.orders {
+		secrets = append(secrets, o.token)
+	}
+	e.ca.mu.Unlock()
+	secrets = append(secrets, string(mac), base64.RawURLEncoding.EncodeToString(mac))
+	for _, sec := range secrets {
+		if strings.Contains(logs, sec) {
+			t.Fatalf("log contains a secret %q:\n%s", sec, logs)
+		}
+	}
+	if strings.Contains(logs, "-----BEGIN") || strings.Contains(logs, "PRIVATE KEY") {
+		t.Fatalf("log contains PEM:\n%s", logs)
+	}
+	if st := statusOf(t, m, "api.example.net"); st.LastError != "" {
+		t.Fatalf("last error not cleared: %q", st.LastError)
+	}
+	if !strings.Contains(logs, "acme attempt failed") {
+		t.Fatalf("failure not logged:\n%s", logs)
+	}
+}
+
+func TestStatusRedacted(t *testing.T) {
+	e := newEnv(t)
+	m, _ := e.manager("api.example.net")
+	e.ca.set(func() {
+		e.ca.failValidation["api.example.net"] = true
+		e.ca.echoKeyAuth = true
+	})
+	m.cycle(context.Background())
+	st := statusOf(t, m, "api.example.net")
+	e.ca.mu.Lock()
+	tok := e.ca.orders[1].token
+	e.ca.mu.Unlock()
+	if st.LastError == "" || strings.Contains(st.LastError, tok) {
+		t.Fatalf("last error = %q", st.LastError)
+	}
+}
+
+func TestThroughLimiter(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	p, err := newPinnedTransport(e.ca.directoryURL(), inProcess{e.ca}, 50, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: p}
+	m := e.managerFrom(e.config(s, client, "api.example.net"))
+	m.cycle(context.Background())
+	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+		t.Fatalf("not issued through the pinned transport: %v", err)
+	}
+	// acmez got the caller's client, and the pinned transport is still
+	// what reaches the CA.
+	if m.client.HTTPClient != client || m.headers.inner != p {
+		t.Fatal("the manager did not keep the given client and its limiter")
+	}
+}
+
+func TestClockSkewLogged(t *testing.T) {
+	e := newEnv(t)
+	m, _ := e.manager("api.example.net")
+	e.ca.set(func() { e.ca.dateOffset = 5 * time.Minute })
+	m.cycle(context.Background())
+	if !strings.Contains(e.logs.String(), "acme clock skew") {
+		t.Fatalf("skew not logged:\n%s", e.logs)
+	}
+}
+
+func TestNoSkewLogged(t *testing.T) {
+	e := newEnv(t)
+	m, _ := e.manager("api.example.net")
+	m.cycle(context.Background())
+	if strings.Contains(e.logs.String(), "acme clock skew") {
+		t.Fatalf("skew logged without skew:\n%s", e.logs)
+	}
+}
+
+func TestNewManagerRefusesClientWithoutTransport(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	if _, err := NewManager(e.config(s, &http.Client{}, "api.example.net")); err == nil {
+		t.Fatal("accepted a client with the default transport, which has no limiter")
+	}
+}
+
+func TestStoredMetaRenewAtFallback(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	now := e.clock.Now()
+	chain, key, leaf := e.ca.issue("api.example.net", now.Add(-time.Hour), now.Add(day90))
+	if err := s.SaveCert("api.example.net", chain, key, CertMeta{NotAfter: leaf.NotAfter}); err != nil {
+		t.Fatal(err)
+	}
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	st := statusOf(t, m, "api.example.net")
+	if st.RenewAt.IsZero() || !st.RenewAt.After(now) {
+		t.Fatalf("renew_at = %v, want one computed from the lifetime", st.RenewAt)
+	}
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != 0 {
+		t.Fatalf("orders = %d, want 0", n)
+	}
+}
+
+func parseLeaf(der []byte) (*x509.Certificate, error) { return x509.ParseCertificate(der) }
+
+func TestResumeWithoutAnswerPlacesNoOrder(t *testing.T) {
+	e := newEnv(t)
+	m, s := e.manager("api.example.net")
+	e.ca.set(func() { e.ca.dropAfterFinal = true })
+	m.cycle(context.Background())
+	// The stored order cannot be checked, so no new order may be placed in
+	// its stead.
+	e.ca.set(func() { e.ca.down, e.ca.orderGetErrors = false, 1 })
+	e.clock.Advance(Backoff(1))
+	m.cycle(context.Background())
+	if n := e.ca.orderCount(); n != 1 {
+		t.Fatalf("orders = %d, want 1", n)
+	}
+	if _, _, ok := s.LoadOrder("api.example.net"); !ok {
+		t.Fatal("stored order dropped while its state was unknown")
+	}
+}
