@@ -839,6 +839,13 @@ func newBackendClients(cfg *config.Config, policy backend.Policy, roots *x509.Ce
 // certificate and key (PLAN §57 step 9); all of those FDs are closed
 // before the sandbox is applied.
 func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
+	// Placeholder until issuance is wired: config validation accepts
+	// tls.acme as TLS, but nothing here builds a tls.Config for it, so
+	// serving would be plaintext on a listener the operator believes is
+	// encrypted. Fail closed. Replaced by the ACME setup.
+	if config.ACMEConfigured(cfg.Server.TLS) {
+		return nil, errors.New("server.tls.acme is not yet supported by serve")
+	}
 	pepper, err := auth.LoadPepper(cfg.Auth.PepperFile)
 	if err != nil {
 		return nil, fmt.Errorf("load pepper: %w", err)
