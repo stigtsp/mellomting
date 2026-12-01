@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -227,13 +228,8 @@ func NewManager(cfg Config) (*Manager, error) {
 			table[d] = certEntry{cur: cert}
 		}
 	}
-	// Keep the latest hourlyTotal orders from removed hosts. Their existing
-	// per-domain records remain the source of truth across configuration changes.
-	// Only a record that exists and parses counts, and none is written: a
-	// directory without one (an operator's backup, a host removed before
-	// records were kept) read through loadAttempts would count as Lost,
-	// three orders placed now, and four of them would stop issuance for
-	// an hour at every start.
+	// Keep the latest hourlyTotal orders from removed hosts. The issuer
+	// directory may also contain backups without an attempts record.
 	entries, err := os.ReadDir(cfg.Store.root)
 	if err != nil {
 		return nil, err
@@ -242,14 +238,19 @@ func NewManager(cfg Config) (*Manager, error) {
 		if !e.IsDir() || m.state[e.Name()] != nil {
 			continue
 		}
-		a, err := cfg.Store.LoadAttempts(e.Name(), now)
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
-				m.log.Warn("acme attempt record of a removed host unreadable; not counted", "domain", e.Name(), "error", err)
+		dir := cfg.Store.domainDir(e.Name())
+		if _, err := os.Lstat(filepath.Join(dir, fileAttempts)); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
-			continue
+			return nil, err
 		}
-		a, _ = a.Bounded(now)
+		// OpenStore checks configured hosts. Check this directory too before
+		// loadAttempts can write a repaired record into it.
+		if err := requireDir(dir); err != nil {
+			return nil, err
+		}
+		a := m.loadAttempts(e.Name(), now)
 		for _, order := range a.Orders {
 			if order.After(now.Add(-time.Hour)) {
 				m.retired.Orders = append(m.retired.Orders, order)

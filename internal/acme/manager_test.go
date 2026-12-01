@@ -1383,6 +1383,65 @@ func TestRemovedHostsCountTowardIssuerCeiling(t *testing.T) {
 	}
 }
 
+func TestRemovedHostRepairsSurviveRestart(t *testing.T) {
+	for _, failure := range []string{"corrupt", "clock ahead"} {
+		t.Run(failure, func(t *testing.T) {
+			e := newEnv(t)
+			start := e.clock.Now()
+			for n := 0; n < hourlyTotal; n += hourlyPerDomain {
+				host := fmt.Sprintf("old-%d.example.net", n)
+				s := e.store(host)
+				if failure == "corrupt" {
+					if err := os.WriteFile(filepath.Join(s.domainDir(host), fileAttempts), []byte("{"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				var a Attempts
+				for range min(hourlyPerDomain, hourlyTotal-n) {
+					a = a.Ordered(start.Add(24 * time.Hour))
+				}
+				if err := s.SaveAttempts(host, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const host = "new.example.net"
+			for range 2 {
+				m, _ := e.manager(host)
+				if got := statusOf(t, m, host).NextAttempt; !got.Equal(start.Add(time.Hour)) {
+					t.Fatalf("at %v, next order at %v, want %v", e.clock.Now(), got, start.Add(time.Hour))
+				}
+				e.clock.Advance(30 * time.Minute)
+			}
+			m, _ := e.manager(host)
+			m.cycle(t.Context())
+			if got := e.ca.orderCount(); got != 1 {
+				t.Fatalf("orders after the original hour elapsed = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestRemovedHostRepairRequiresTrustedDirectory(t *testing.T) {
+	e := newEnv(t)
+	const oldHost, newHost = "old.example.net", "new.example.net"
+	s := e.store(oldHost, newHost)
+	dir := s.domainDir(oldHost)
+	record := filepath.Join(dir, fileAttempts)
+	if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewManager(e.config(s, e.ca.client(), newHost)); err == nil {
+		t.Fatal("accepted a group-writable removed host directory")
+	}
+	if got, err := os.ReadFile(record); err != nil || string(got) != "{" {
+		t.Fatalf("attempt record after refused startup = %q, %v", got, err)
+	}
+}
+
 // Directories under the issuer root that hold no attempt record are not
 // removed hosts with lost records: they place no orders and are not
 // written to.
