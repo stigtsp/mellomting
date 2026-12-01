@@ -409,7 +409,8 @@ them without a reverse proxy, taking ports 80 and 443. Before enabling it:
 - **Port 80 from everywhere.** The CA validates from several vantage points
   at once, so do not allow-list addresses or geo-block port 80. Port 80
   answers only challenges and `robots.txt`, refuses `/v1/` with a message
-  to use HTTPS, and redirects everything else to HTTPS.
+  to use HTTPS, and redirects everything else to HTTPS. It listens on the
+  ingress's address, so an ingress bound to one IP takes port 80 there only.
 - **Staging first.** Set `directory_url` to Let's Encrypt staging,
   `https://acme-staging-v02.api.letsencrypt.org/directory`, until a
   certificate arrives, then remove it. Production starts with a fresh

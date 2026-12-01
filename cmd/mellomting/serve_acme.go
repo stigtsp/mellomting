@@ -8,6 +8,7 @@ import (
 	"fmt"
 	stdlog "log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,9 +31,17 @@ import (
 // build loses nothing. A variable so a test can force it.
 var acmeRefusedForCgo = cgoEnabled && runtime.GOOS == "linux"
 
-// http01Address is where HTTP-01 is answered: all addresses, IPv4 and IPv6,
-// on the port the protocol fixes.
-const http01Address = ":80"
+// http01Address is where HTTP-01 is answered: port 80, the one the protocol
+// fixes, on the ingress's host, so an ingress bound to one address does not
+// open port 80 on every other. An empty host is every address, IPv4 and
+// IPv6, as for the ingress.
+func http01Address(ingress string) string {
+	host, _, err := net.SplitHostPort(ingress)
+	if err != nil {
+		return ":80"
+	}
+	return net.JoinHostPort(host, "80")
+}
 
 // The port-80 server answers small GETs only, so its bounds are fixed
 // rather than configured. MaxHeaderBytes also bounds the path a redirect

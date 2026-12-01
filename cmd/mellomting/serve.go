@@ -197,11 +197,12 @@ func serveCmd(args []string) int {
 	// the sandbox mode or ABI.
 	var httpLn net.Listener
 	if d.certs != nil {
-		httpLn, err = mptcpOffListen(http01Address)
+		http01Addr := http01Address(cfg.Server.Listen.Address)
+		httpLn, err = mptcpOffListen(http01Addr)
 		if err != nil {
 			closeAdmin()
 			_ = ln.Close()
-			log.Error("listener failed", "error_class", "listener", "network", "tcp", "address", http01Address)
+			log.Error("listener failed", "error_class", "listener", "network", "tcp", "address", http01Addr)
 			fmt.Fprintf(os.Stderr, "mellomting: serve: port 80: %v\n", privilegedBindError(err, system, runtime.GOOS))
 			return 1
 		}

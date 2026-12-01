@@ -483,3 +483,17 @@ func TestACMEStorageOverlapsExecutableAndConfig(t *testing.T) {
 		t.Fatalf("default storage_dir refused: %v", errs)
 	}
 }
+
+func TestHTTP01Address(t *testing.T) {
+	for ingress, want := range map[string]string{
+		":443":              ":80",
+		"0.0.0.0:443":       "0.0.0.0:80",
+		"192.0.2.10:8443":   "192.0.2.10:80",
+		"[2001:db8::1]:443": "[2001:db8::1]:80",
+		"[::]:443":          "[::]:80",
+	} {
+		if got := http01Address(ingress); got != want {
+			t.Errorf("http01Address(%q) = %q, want %q", ingress, got, want)
+		}
+	}
+}

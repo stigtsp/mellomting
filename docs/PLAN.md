@@ -2467,7 +2467,7 @@ With `tls.acme` (§68) the sequence gains four steps:
  4a. on Linux, refuse a cgo build before any socket is bound
  9a. read ca_root_file and the EAB MAC key, create the storage
      directories, load the account, stored certificates and attempt records
-13a. bind :80 (MPTCP off), after the ingress
+13a. bind port 80 on the ingress host (MPTCP off), after the ingress
 13b. on Linux, clear the permitted, effective, inheritable and ambient
      capability sets on every thread
 ```
@@ -2876,8 +2876,8 @@ removes it; serve without `tls.acme` warns when it starts with
 `CAP_NET_BIND_SERVICE` in its ambient set. The Debian package does not
 install it.
 
-serve binds the ingress and `:80` (all addresses, both families, MPTCP
-off), then clears every capability set on every thread (§57 step 13b), so
+serve binds the ingress and port 80 on the ingress's host (all
+addresses, both families, when the ingress has none; MPTCP off), then clears every capability set on every thread (§57 step 13b), so
 the confined process holds none whatever the sandbox mode or ABI. A
 permission error on either bind names the drop-in, or for a per-user
 install the sysctl `net.ipv4.ip_unprivileged_port_start`. macOS lets an
