@@ -59,10 +59,11 @@ type Policy struct {
 	// the accounting log only if it is (re-)opened by pathname
 	// (PLAN §58).
 	WriteFiles []string
-	// StateDirs are directories the daemon may read, write, create and
-	// remove regular files beneath, but not create directories in: the
-	// ACME certificate store, which saves by renaming a fresh temporary
-	// file over the final name in the same directory.
+	// StateDirs are directories the daemon may list, and read, write,
+	// create and remove regular files beneath, but not create directories
+	// in: the ACME certificate store, which saves by renaming a fresh
+	// temporary file over the final name in the same directory, then
+	// opens the directory to fsync it.
 	StateDirs []string
 	// ConnectTCP are the TCP destination ports the daemon may connect
 	// to. Both backends filter by port and carry no destination IP
