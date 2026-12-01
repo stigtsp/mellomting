@@ -448,3 +448,38 @@ func TestWaitCertsPrefersDone(t *testing.T) {
 		t.Fatalf("warned about a stopped manager: %s", buf.String())
 	}
 }
+
+// A user install keeps the binary under the home directory; a storage_dir
+// that covers its directory would let the confined daemon replace it. The
+// configuration file's directory is protected the same way.
+func TestACMEStorageOverlapsExecutableAndConfig(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{".local/bin", ".config/mellomting", ".local/state/mellomting/acme"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe := filepath.Join(home, ".local/bin/mellomting")
+	if err := os.WriteFile(exe, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := executablePath
+	executablePath = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { executablePath = old })
+	configPath := filepath.Join(home, ".config/mellomting/config.yaml")
+
+	cfgFor := func(storage string) *config.Config {
+		c := &config.Config{}
+		c.Server.TLS.ACME = &config.ACME{StorageDir: filepath.Join(home, storage)}
+		return c
+	}
+	if errs := acmeStorageOverlaps(cfgFor(".local"), configPath); len(errs) != 1 || !strings.Contains(errs[0], "contains the mellomting executable") {
+		t.Fatalf("storage_dir above the executable: errs = %v", errs)
+	}
+	if errs := acmeStorageOverlaps(cfgFor(".config"), configPath); len(errs) != 1 || !strings.Contains(errs[0], "configuration file") {
+		t.Fatalf("storage_dir above the configuration: errs = %v", errs)
+	}
+	if errs := acmeStorageOverlaps(cfgFor(".local/state/mellomting/acme"), configPath); len(errs) != 0 {
+		t.Fatalf("default storage_dir refused: %v", errs)
+	}
+}

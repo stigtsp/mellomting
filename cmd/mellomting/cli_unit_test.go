@@ -486,7 +486,7 @@ func TestACMEFindingsStorageOutsideStateDir(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			warns, errs := acmeFindings(c.cfg, c.system, false, testHome)
+			warns, errs := acmeFindings(c.cfg, "", c.system, false, testHome)
 			if len(errs) != 0 {
 				t.Fatalf("errs = %v", errs)
 			}
@@ -540,7 +540,7 @@ func TestACMEFindingsDefaultStorageOverlap(t *testing.T) {
 	c := &config.Config{}
 	c.Server.TLS.ACME = &config.ACME{}
 	c.Auth.UsersFile = "/home/op/.local/state/mellomting/acme/users.yaml"
-	if _, errs := acmeFindings(c, false, false, testHome); len(errs) != 1 || !strings.Contains(errs[0], "auth.users_file") {
+	if _, errs := acmeFindings(c, "", false, false, testHome); len(errs) != 1 || !strings.Contains(errs[0], "auth.users_file") {
 		t.Fatalf("errs = %v, want the users file overlap", errs)
 	}
 	if c.Server.TLS.ACME.StorageDir != "" {
@@ -548,7 +548,7 @@ func TestACMEFindingsDefaultStorageOverlap(t *testing.T) {
 	}
 	// No default without HOME: serve refuses, so config check must too.
 	noHome := func(string) string { return "" }
-	if _, errs := acmeFindings(c, false, false, noHome); len(errs) != 1 || !strings.Contains(errs[0], "no default") {
+	if _, errs := acmeFindings(c, "", false, false, noHome); len(errs) != 1 || !strings.Contains(errs[0], "no default") {
 		t.Fatalf("errs = %v, want the missing default reported", errs)
 	}
 }
@@ -556,13 +556,13 @@ func TestACMEFindingsDefaultStorageOverlap(t *testing.T) {
 func TestConfigCheckReportsCgo(t *testing.T) {
 	c := &config.Config{}
 	c.Server.TLS.ACME = &config.ACME{}
-	if _, errs := acmeFindings(c, false, true, testHome); len(errs) != 1 || !strings.Contains(errs[0], "cgo") {
+	if _, errs := acmeFindings(c, "", false, true, testHome); len(errs) != 1 || !strings.Contains(errs[0], "cgo") {
 		t.Fatalf("cgo build with acme: errs = %v", errs)
 	}
-	if _, errs := acmeFindings(c, false, false, testHome); len(errs) != 0 {
+	if _, errs := acmeFindings(c, "", false, false, testHome); len(errs) != 0 {
 		t.Fatalf("non-cgo build: errs = %v", errs)
 	}
-	if _, errs := acmeFindings(&config.Config{}, false, true, testHome); len(errs) != 0 {
+	if _, errs := acmeFindings(&config.Config{}, "", false, true, testHome); len(errs) != 0 {
 		t.Fatalf("cgo build without acme: errs = %v", errs)
 	}
 }

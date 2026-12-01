@@ -2857,6 +2857,13 @@ server:
   `config check` warns when a system install names one outside
   `/var/lib/mellomting`, which the unit's `ProtectSystem=strict` leaves
   read-only, and fails on a Linux cgo build (§57 step 4a).
+- `storage_dir` must not be, or be above, the directory of the users
+  file, pepper, EAB MAC key, CA roots, accounting log, configuration file
+  or executable: the sandbox grants it write and remove. Validation
+  compares paths; serve, once the directory exists and before the sandbox,
+  and `config check` where it exists, compare resolved directories with
+  `os.SameFile`, which a symlink or a case-insensitive file system cannot
+  get past.
 
 ## 68.2 Ports and capabilities
 

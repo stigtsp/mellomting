@@ -9,6 +9,7 @@ import (
 	stdlog "log"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -88,6 +89,25 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 		}
 	}
 	return nil
+}
+
+// executablePath is os.Executable, a variable so a test can name one.
+var executablePath = os.Executable
+
+// acmeStorageOverlaps runs config.ACMEStorageOverlaps with what serve knows
+// beyond the configuration: the configuration file, and the executable, which
+// a user install keeps under the home directory a storage_dir could cover.
+func acmeStorageOverlaps(cfg *config.Config, configPath string) []string {
+	extra := []config.NamedPath{{Name: "the configuration file", Path: configPath}}
+	exe, err := executablePath()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("server.tls.acme.storage_dir: locating the executable to check it is outside: %v", err)}
+	}
+	extra = append(extra, config.NamedPath{Name: "the mellomting executable", Path: exe})
+	return config.ACMEStorageOverlaps(cfg, extra...)
 }
 
 // warnLeftoverCapabilities warns when serve starts with the ACME drop-in's

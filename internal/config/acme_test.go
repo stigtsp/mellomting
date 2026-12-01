@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -165,7 +167,7 @@ func TestACMEStorageOverlap(t *testing.T) {
 
 	const auth = "auth:\n  users_file: /srv/m/keys/users.yaml\n  pepper_file: /srv/m/secret/auth.pepper\n"
 	const accounting = "accounting:\n  enabled: true\n  path: /srv/m/log/usage.jsonl\n"
-	const eab = "      eab:\n        key_id: kid\n        mac_key_file: /srv/m/eab/mac.key\n"
+	const eab = "      ca_root_file: /srv/m/ca/roots.pem\n      eab:\n        key_id: kid\n        mac_key_file: /srv/m/eab/mac.key\n"
 	tests := []struct {
 		name, storage, wantErr string
 	}{
@@ -175,6 +177,7 @@ func TestACMEStorageOverlap(t *testing.T) {
 		{"pepper dir unclean", "/srv/m/secret/./", "auth.pepper_file"},
 		{"accounting dir", "/srv/m/log", "accounting.path"},
 		{"eab dir", "/srv/m/eab", "eab.mac_key_file"},
+		{"ca root dir", "/srv/m/ca", "ca_root_file"},
 		// A grant on a subtree cannot reach files in its parent.
 		{"under users dir", "/srv/m/keys/acme", ""},
 		{"under accounting dir", "/srv/m/log/acme", ""},
@@ -196,6 +199,70 @@ func TestACMEStorageOverlap(t *testing.T) {
 				t.Fatalf("error %v does not name %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// A storage_dir that reaches a protected directory through a symlink, or by
+// another spelling on a case-insensitive file system, passes the lexical
+// check, and the sandbox would still grant it.
+func TestACMEStorageOverlapsFileSystem(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	keys := filepath.Join(tmp, "keys")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := func(name, target string) string {
+		p := filepath.Join(tmp, name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cfgFor := func(storage string) *Config {
+		c := &Config{}
+		c.Auth.UsersFile = filepath.Join(keys, "users.yaml")
+		c.Auth.PepperFile = filepath.Join(tmp, "secret", "auth.pepper") // does not exist
+		c.Server.TLS.ACME = &ACME{StorageDir: storage}
+		return c
+	}
+	under := filepath.Join(keys, "acme")
+	if err := os.Mkdir(under, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, storage, wantErr string
+	}{
+		{"symlink to users dir", link("to-keys", keys), "auth.users_file"},
+		{"symlink to an ancestor", link("to-tmp", tmp), "auth.pepper_file"},
+		{"below users dir", under, ""},
+		{"missing", filepath.Join(tmp, "nope"), ""},
+	}
+	if fi, err := os.Stat(strings.ToUpper(keys)); err == nil {
+		if ki, _ := os.Stat(keys); os.SameFile(fi, ki) {
+			tests = append(tests, struct{ name, storage, wantErr string }{"other case", strings.ToUpper(keys), "auth.users_file"})
+		}
+	}
+	for _, tt := range tests {
+		c := cfgFor(tt.storage)
+		if errs := ACMEStorageConflicts(c); len(errs) != 0 {
+			t.Fatalf("%s: lexical check already refuses it: %v", tt.name, errs)
+		}
+		errs := ACMEStorageOverlaps(c)
+		if tt.wantErr == "" {
+			if len(errs) != 0 {
+				t.Errorf("%s: %v", tt.name, errs)
+			}
+			continue
+		}
+		if len(errs) == 0 || !strings.Contains(strings.Join(errs, "; "), tt.wantErr) {
+			t.Errorf("%s: errs %v do not name %s", tt.name, errs, tt.wantErr)
+		}
+	}
+
+	extra := NamedPath{Name: "the mellomting executable", Path: filepath.Join(tmp, "bin", "mellomting")}
+	if errs := ACMEStorageOverlaps(cfgFor(link("to-tmp2", tmp)), extra); !strings.Contains(strings.Join(errs, "; "), extra.Name) {
+		t.Errorf("extra path not checked: %v", errs)
 	}
 }
 

@@ -161,6 +161,13 @@ func serveCmd(args []string) int {
 	if err == nil && d.stats != nil {
 		d.stats.logs = logs
 	}
+	if err == nil && d.certs != nil {
+		// storage_dir exists now (OpenStore made it) and the sandbox, which
+		// grants it, is still to come.
+		if errs := acmeStorageOverlaps(cfg, resolved); len(errs) > 0 {
+			err = errors.New(strings.Join(errs, "; "))
+		}
+	}
 	if err != nil {
 		closeAdmin()
 		log.Error("startup failed", "error_class", "startup")

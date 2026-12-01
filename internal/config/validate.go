@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -461,12 +462,36 @@ func validateACME(s *Server) []string {
 	return errs
 }
 
+// NamedPath is a file storage_dir must not reach, named for the error.
+type NamedPath struct{ Name, Path string }
+
+// acmeProtected is what storage_dir must not contain, from the configuration.
+func acmeProtected(c *Config) []NamedPath {
+	a := c.Server.TLS.ACME
+	ps := []NamedPath{
+		{"auth.users_file", c.Auth.UsersFile},
+		{"auth.pepper_file", c.Auth.PepperFile},
+	}
+	if a.EAB != nil {
+		ps = append(ps, NamedPath{"server.tls.acme.eab.mac_key_file", a.EAB.MACKeyFile})
+	}
+	if a.CARootFile != "" {
+		ps = append(ps, NamedPath{"server.tls.acme.ca_root_file", a.CARootFile})
+	}
+	if c.Accounting.Enabled {
+		ps = append(ps, NamedPath{"accounting.path", c.Accounting.Path})
+	}
+	return ps
+}
+
 // ACMEStorageConflicts refuses a storage_dir that is, or is an ancestor of,
-// the directory of the users file, the pepper, the EAB MAC key or the
-// accounting log. The sandbox grants storage_dir read, write, create and
-// remove, which must not reach those files. A storage_dir below one of them
-// is allowed: a grant on a subtree cannot reach files in its parent. serve
-// calls it again once it has filled in the default.
+// the directory of the users file, the pepper, the EAB MAC key, the CA
+// roots or the accounting log. The sandbox grants storage_dir read, write,
+// create and remove, which must not reach those files. A storage_dir below
+// one of them is allowed: a grant on a subtree cannot reach files in its
+// parent. serve calls it again once it has filled in the default. It
+// compares strings only; ACMEStorageOverlaps is the check a symlink or a
+// case-insensitive file system cannot get past.
 func ACMEStorageConflicts(c *Config) []string {
 	a := c.Server.TLS.ACME
 	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
@@ -476,27 +501,71 @@ func ACMEStorageConflicts(c *Config) []string {
 	if dir == "/" {
 		return []string{`server.tls.acme.storage_dir: "/" would let the daemon write anywhere`}
 	}
-	others := []struct{ name, path string }{
-		{"auth.users_file", c.Auth.UsersFile},
-		{"auth.pepper_file", c.Auth.PepperFile},
-	}
-	if a.EAB != nil {
-		others = append(others, struct{ name, path string }{"server.tls.acme.eab.mac_key_file", a.EAB.MACKeyFile})
-	}
-	if c.Accounting.Enabled {
-		others = append(others, struct{ name, path string }{"accounting.path", c.Accounting.Path})
-	}
 	var errs []string
-	for _, o := range others {
-		if !filepath.IsAbs(o.path) {
+	for _, o := range acmeProtected(c) {
+		if !filepath.IsAbs(o.Path) {
 			continue
 		}
-		od := filepath.Dir(filepath.Clean(o.path))
+		od := filepath.Dir(filepath.Clean(o.Path))
 		if within(dir, od) {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s contains %s, the directory of %s; give it a directory of its own", dir, od, o.name))
+			errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s contains %s, the directory of %s; give it a directory of its own", dir, od, o.Name))
 		}
 	}
 	return errs
+}
+
+// ACMEStorageOverlaps is ACMEStorageConflicts against the file system, for
+// the paths in the configuration plus extra (the configuration file and the
+// executable, which only the caller knows). The sandbox grants the resolved
+// storage_dir, so it is compared by identity with each protected file's
+// resolved directory and every ancestor of it: a symlink, a bind mount or a
+// different spelling on a case-insensitive file system does not hide an
+// overlap. A storage_dir that does not exist yet has nothing to compare.
+func ACMEStorageOverlaps(c *Config, extra ...NamedPath) []string {
+	a := c.Server.TLS.ACME
+	if a == nil || a.StorageDir == "" || !filepath.IsAbs(a.StorageDir) {
+		return nil
+	}
+	sd, err := os.Stat(a.StorageDir)
+	if err != nil {
+		return nil
+	}
+	var errs []string
+	for _, o := range append(acmeProtected(c), extra...) {
+		if !filepath.IsAbs(o.Path) {
+			continue
+		}
+		for d := resolvedDir(filepath.Dir(filepath.Clean(o.Path))); d != ""; d = parentDir(d) {
+			if fi, err := os.Stat(d); err == nil && os.SameFile(fi, sd) {
+				errs = append(errs, fmt.Sprintf("server.tls.acme.storage_dir: %s is %s, which contains %s; give it a directory of its own", a.StorageDir, d, o.Name))
+				break
+			}
+		}
+	}
+	return errs
+}
+
+// resolvedDir resolves the symlinks in dir, or in its nearest existing
+// ancestor when dir does not exist yet, so that the lexical ancestors of the
+// result are its real ancestors. "" when nothing resolves.
+func resolvedDir(dir string) string {
+	for {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return r
+		}
+		if dir = parentDir(dir); dir == "" {
+			return ""
+		}
+	}
+}
+
+// parentDir is dir's parent, or "" at the root.
+func parentDir(dir string) string {
+	p := filepath.Dir(dir)
+	if p == dir {
+		return ""
+	}
+	return p
 }
 
 // within reports whether p is base or below it; both are clean and absolute.

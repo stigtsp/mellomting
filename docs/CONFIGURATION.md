@@ -213,8 +213,11 @@ server:
   (`~/.local/state/mellomting`). `config check` warns when a system install
   names a directory outside `/var/lib/mellomting`, which the unit leaves
   read-only. It may not be `/`, nor the directory of the users file, the
-  pepper, the EAB MAC key or the accounting log, nor any directory above
-  them.
+  pepper, the EAB MAC key, the CA roots, the accounting log, the
+  configuration file or the `mellomting` executable, nor any directory
+  above them. Once it exists the check follows symlinks and compares
+  directories by identity, so a link or another spelling does not get
+  past it.
 - `eab`: `key_id` and `mac_key_file` together. The file holds the
   base64url MAC key and follows the same permission rules as the pepper.
 - `ca_root_file`: a PEM bundle that replaces the system roots when

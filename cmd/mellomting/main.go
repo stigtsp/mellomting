@@ -117,7 +117,7 @@ func configCmd(args []string) int {
 			return 1
 		}
 		system := isSystemConfig(origin, resolved)
-		warns, errs := acmeFindings(cfg, system, acmeRefusedForCgo, os.Getenv)
+		warns, errs := acmeFindings(cfg, resolved, system, acmeRefusedForCgo, os.Getenv)
 		for _, w := range warns {
 			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)
 		}

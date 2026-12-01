@@ -19,8 +19,9 @@ const acmeCgoRefusal = "server.tls.acme needs a build without cgo (CGO_ENABLED=0
 // directory of a system install is a warning, not an error: the unit's
 // ReadWritePaths is the only writable state it grants, and only the unit
 // (not this process) makes other paths read-only. The default storage_dir,
-// which serve fills in, is checked for overlap as serve checks it.
-func acmeFindings(cfg *config.Config, system, cgo bool, getenv func(string) string) (warns, errs []string) {
+// which serve fills in, is checked for overlap as serve checks it, on the
+// file system as well where it already exists.
+func acmeFindings(cfg *config.Config, configPath string, system, cgo bool, getenv func(string) string) (warns, errs []string) {
 	a := cfg.Server.TLS.ACME
 	if !config.ACMEConfigured(cfg.Server.TLS) {
 		return nil, nil
@@ -28,15 +29,21 @@ func acmeFindings(cfg *config.Config, system, cgo bool, getenv func(string) stri
 	if cgo {
 		errs = append(errs, acmeCgoRefusal)
 	}
+	effective := cfg
 	if a.StorageDir == "" {
 		if dir, err := defaultACMEStorage(system, getenv); err != nil {
 			errs = append(errs, err.Error())
+			effective = nil
 		} else {
 			withDefault, ac := *cfg, *a
 			ac.StorageDir = dir
 			withDefault.Server.TLS.ACME = &ac
 			errs = append(errs, config.ACMEStorageConflicts(&withDefault)...)
+			effective = &withDefault
 		}
+	}
+	if effective != nil {
+		errs = append(errs, acmeStorageOverlaps(effective, configPath)...)
 	}
 	if system && a.StorageDir != "" {
 		rel, err := filepath.Rel(systemd.StateDir, filepath.Clean(a.StorageDir))
