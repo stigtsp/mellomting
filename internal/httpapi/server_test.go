@@ -1310,6 +1310,36 @@ func TestKeyRateLimit429(t *testing.T) {
 	}
 }
 
+// S2 (SECURITY_REVIEW_2026-12-01): requests a key's own rate limit
+// refuses give their global token back, so a key hammering past its limit
+// cannot hold every other key at 429.
+func TestKeyRateRefusalRefundsGlobalToken(t *testing.T) {
+	t.Parallel()
+	e := buildEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}, func(c *config.Config) {
+		c.Limits.GlobalRequestsPerSecond = 0.001
+		c.Limits.GlobalBurst = 3
+		c.Limits.PreauthRequestsPerSecond = 1000
+		c.Limits.PreauthBurst = 1000
+	}, auth.KeyLimits{RequestsPerSecond: 0.001, Burst: 1})
+	if w := e.do(t, http.MethodPost, "/v1/chat/completions", "bearer", `{"model":"model-a"}`); w.Code != 200 {
+		t.Fatalf("first: %d", w.Code)
+	}
+	// Past its own limit: each refusal must cost the global bucket nothing.
+	for i := range 20 {
+		if w := e.do(t, http.MethodPost, "/v1/chat/completions", "bearer", `{"model":"model-a"}`); w.Code != 429 {
+			t.Fatalf("over-limit request %d: %d (want 429)", i, w.Code)
+		}
+	}
+	// Two global tokens remain for the sibling key.
+	for i := range 2 {
+		if w := e.do(t, http.MethodPost, "/v1/chat/completions", "bearer2", `{"model":"model-a"}`); w.Code != 200 {
+			t.Fatalf("sibling request %d: %d body=%s (want 200)", i, w.Code, w.Body.String())
+		}
+	}
+}
+
 // PLAN §35: a key with concurrent_requests=1 cannot hold more than one
 // in-flight request; a different key is unaffected.
 func TestKeyConcurrencyLimit429(t *testing.T) {
@@ -1685,5 +1715,42 @@ func TestForwardedHeaderIgnoredFromUntrustedPeer(t *testing.T) {
 	}
 	if !throttled {
 		t.Fatal("an untrusted peer rotated X-Forwarded-For to escape its own rate bucket")
+	}
+}
+
+// Every answer given before a key authenticates closes the connection,
+// so an unauthenticated client cannot keep its socket for idle_timeout;
+// an authenticated one keeps keep-alive (SECURITY_REVIEW_2026-12-01 S5).
+func TestUnauthenticatedAnswersCloseConnection(t *testing.T) {
+	t.Parallel()
+	e := buildEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}, nil, auth.KeyLimits{})
+	for _, tc := range []struct {
+		name, method, path, key string
+		want                    int
+	}{
+		{"no key", http.MethodPost, "/v1/chat/completions", "", 401},
+		{"bad key", http.MethodPost, "/v1/chat/completions", "badbearer", 401},
+		{"unknown path", http.MethodGet, "/admin", "", 401},
+		{"health", http.MethodGet, "/healthz", "", 200},
+		{"robots", http.MethodGet, "/robots.txt", "", 200},
+	} {
+		w := e.do(t, tc.method, tc.path, tc.key, "")
+		if w.Code != tc.want {
+			t.Fatalf("%s: status %d, want %d", tc.name, w.Code, tc.want)
+		}
+		if got := w.Header().Get("Connection"); got != "close" {
+			t.Errorf("%s: Connection = %q, want close", tc.name, got)
+		}
+	}
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"inference", http.MethodPost, "/v1/chat/completions", `{"model":"model-a"}`},
+		{"authenticated 404", http.MethodGet, "/nope", ""},
+	} {
+		w := e.do(t, tc.method, tc.path, "bearer", tc.body)
+		if got := w.Header().Get("Connection"); got != "" {
+			t.Errorf("%s: authenticated answer sets Connection = %q", tc.name, got)
+		}
 	}
 }

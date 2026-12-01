@@ -458,3 +458,28 @@ func TestSourceKey(t *testing.T) {
 		}
 	}
 }
+
+func TestBucketRefundCappedAtBurst(t *testing.T) {
+	b, err := NewBucket(0.001, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	b.Allow(now)
+	b.Allow(now)
+	if ok, _ := b.Allow(now); ok {
+		t.Fatal("bucket not exhausted")
+	}
+	b.Refund()
+	if ok, _ := b.Allow(now); !ok {
+		t.Fatal("refunded token not available")
+	}
+	for range 10 {
+		b.Refund()
+	}
+	b.Allow(now)
+	b.Allow(now)
+	if ok, _ := b.Allow(now); ok {
+		t.Fatal("refunds raised the bucket past its burst")
+	}
+}

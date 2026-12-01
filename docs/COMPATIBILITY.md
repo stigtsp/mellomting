@@ -159,3 +159,10 @@ No real-vLLM version is recorded as tested here yet.
 
 See [Configuration](CONFIGURATION.md) for settings and
 [the design](PLAN.md) for the full contract.
+
+## Connections before authentication
+
+Every answer given before a key authenticates (`/healthz`, `/readyz`,
+`/robots.txt`, `server.root` and authentication refusals) carries
+`Connection: close`. A health checker that keeps the connection alive
+opens a new one per probe.

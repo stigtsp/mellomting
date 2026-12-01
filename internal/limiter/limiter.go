@@ -73,6 +73,15 @@ func (b *Bucket) Allow(now time.Time) (ok bool, retryAfter time.Duration) {
 	return false, ret
 }
 
+// Refund returns one token taken by Allow, up to the burst. It undoes a
+// charge for a request a later layer refused, so the refusal costs this
+// bucket nothing.
+func (b *Bucket) Refund() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.avail = min(b.avail+1, b.cap)
+}
+
 // Concurrency bounds the number of simultaneously in-flight requests
 // of one key (PLAN §35). A limit of 0 means unbounded.
 type Concurrency struct {

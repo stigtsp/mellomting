@@ -857,11 +857,25 @@ func ingressPerSource(cfg *config.Config) int {
 
 // connLimit bounds a server's accepted connections (T-L15, PLAN §9.1): at
 // most max, and at most perSource from one source (limiter.SourceKey) when
-// perSource is positive, peers inside exempt aside. At the total cap a new
-// connection displaces the longest-idle keep-alive connection, and at its
-// source's cap that source's own longest-idle one, so idle sockets cannot
-// hold the slots; only when none is idle is it refused. A refused connection is
-// closed at accept time, so a flood of idle sockets cannot exhaust fds.
+// perSource is positive, peers inside exempt aside. A refused connection
+// is closed at accept time, so a flood of sockets cannot exhaust fds.
+//
+// At the total cap a new connection displaces, in order:
+//
+//   - the oldest connection that has not finished a request yet (a TLS
+//     handshake or a request head still arriving, or nothing sent at
+//     all) from the source holding the most connections, provided that
+//     source holds at least as many as the newcomer's;
+//   - the longest-idle keep-alive connection.
+//
+// A connection carrying a request is never displaced, so a stream is
+// never cut. Shedding unfinished connections from the heaviest source is
+// what lets a client with one connection in, past a few hosts holding
+// every slot with sockets that never send a request: theirs go first,
+// and the newcomer is never the heaviest. At its own source's cap a
+// connection may displace only that source's longest-idle one, so one
+// source never takes another's share.
+//
 // StateHijacked releases a slot like StateClosed: net/http fires it when
 // a handler hijacks the connection (only agent attach does; SSE streams
 // flush over the connection and keep counting).
@@ -876,7 +890,10 @@ type connLimit struct {
 }
 
 type connEntry struct {
-	source    string // "" when not counted per source
+	source string // "" when not counted per source
+	// fresh: no request has been read on it yet (StateNew).
+	fresh     bool
+	since     time.Time // admitted
 	idle      bool
 	idleSince time.Time
 }
@@ -902,6 +919,7 @@ func (l *connLimit) state(c net.Conn, s http.ConnState) {
 	switch s {
 	case http.StateIdle, http.StateActive:
 		if e := l.conns[c]; e != nil {
+			e.fresh = false
 			e.idle = s == http.StateIdle
 			e.idleSince = l.now()
 		}
@@ -913,20 +931,23 @@ func (l *connLimit) state(c net.Conn, s http.ConnState) {
 }
 
 // admit counts a new connection, reporting whether it may stay and the
-// idle connection it displaces, which the caller closes off the lock.
+// connection it displaces, which the caller closes off the lock.
 func (l *connLimit) admit(c net.Conn) (victim net.Conn, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e := &connEntry{source: l.sourceOf(c.RemoteAddr())}
-	// Only a source's own idle connection makes way at its cap, so one
-	// source never displaces another's to exceed its share.
+	e := &connEntry{source: l.sourceOf(c.RemoteAddr()), fresh: true, since: l.now()}
 	atSource := e.source != "" && l.sources[e.source] >= l.perSource
-	if atSource || len(l.conns) >= l.max {
-		scope := ""
-		if atSource {
-			scope = e.source
+	switch {
+	case atSource:
+		victim = l.longestIdleLocked(e.source)
+	case len(l.conns) >= l.max:
+		victim = l.heaviestFreshLocked(l.weight(e.source))
+		if victim == nil {
+			victim = l.longestIdleLocked("")
 		}
-		if victim = l.longestIdleLocked(scope); victim == nil {
+	}
+	if atSource || len(l.conns) >= l.max {
+		if victim == nil {
 			return nil, false
 		}
 		l.releaseLocked(victim)
@@ -936,6 +957,37 @@ func (l *connLimit) admit(c net.Conn) (victim net.Conn, ok bool) {
 		l.sources[e.source]++
 	}
 	return victim, true
+}
+
+// weight is how many connections a source holds; uncounted peers weigh
+// nothing.
+func (l *connLimit) weight(source string) int {
+	if source == "" {
+		return 0
+	}
+	return l.sources[source]
+}
+
+// heaviestFreshLocked is the oldest connection without a request yet
+// from the source holding the most connections, among sources holding at
+// least floor; nil when there is none.
+func (l *connLimit) heaviestFreshLocked(floor int) net.Conn {
+	var pick net.Conn
+	var pickW int
+	var pickSince time.Time
+	for c, e := range l.conns {
+		if !e.fresh {
+			continue
+		}
+		w := l.weight(e.source)
+		if w < floor {
+			continue
+		}
+		if pick == nil || w > pickW || w == pickW && e.since.Before(pickSince) {
+			pick, pickW, pickSince = c, w, e.since
+		}
+	}
+	return pick
 }
 
 // longestIdleLocked is the connection idle the longest, from source unless

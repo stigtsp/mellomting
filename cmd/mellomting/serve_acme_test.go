@@ -687,3 +687,78 @@ func TestCapabilitiesToDrop(t *testing.T) {
 		t.Error("an unreadable status counted as holding nothing")
 	}
 }
+
+// At the total cap a few hosts holding every slot with connections that
+// never send a request cannot keep a new client out: the oldest
+// unfinished connection of the heaviest source makes way, before any
+// idle one, and a connection carrying a request never does
+// (SECURITY_REVIEW_2026-12-01 S5/S8).
+func TestConnLimitShedsHeaviestUnfinished(t *testing.T) {
+	l := limitConnections(&http.Server{}, 4, 3, nil)
+	clock := time.Unix(0, 0)
+	l.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	busy, busyc := fakeConnFrom(t, "198.51.100.7")
+	l.state(busy, http.StateNew)
+	l.state(busy, http.StateActive)
+	idle, idlec := fakeConnFrom(t, "198.51.100.8")
+	l.state(idle, http.StateNew)
+	l.state(idle, http.StateIdle)
+	s1, s1c := fakeConnFrom(t, "192.0.2.1")
+	s2, s2c := fakeConnFrom(t, "192.0.2.1")
+	l.state(s1, http.StateNew)
+	l.state(s2, http.StateNew)
+
+	n1, n1c := fakeConnFrom(t, "203.0.113.9")
+	l.state(n1, http.StateNew)
+	if closedNow(n1c) {
+		t.Fatal("new client refused while a heavier source held unfinished connections")
+	}
+	if !closedNow(s1c) || closedNow(s2c) || closedNow(idlec) || closedNow(busyc) {
+		t.Fatal("not the heaviest source's oldest unfinished connection that made way")
+	}
+
+	// The silent source now holds one, as many as the newcomer's: still
+	// shed before the idle keep-alive.
+	n2, n2c := fakeConnFrom(t, "203.0.113.10")
+	l.state(n2, http.StateNew)
+	if closedNow(n2c) || !closedNow(s2c) || closedNow(idlec) {
+		t.Fatal("unfinished connection not shed before an idle one")
+	}
+
+	// No unfinished connection from a source at least as heavy: the idle
+	// keep-alive goes, then nothing does.
+	l.state(n1, http.StateActive)
+	l.state(n2, http.StateActive)
+	n3, n3c := fakeConnFrom(t, "203.0.113.11")
+	l.state(n3, http.StateNew)
+	if closedNow(n3c) || !closedNow(idlec) {
+		t.Fatal("idle connection not displaced when no unfinished one was")
+	}
+	l.state(n3, http.StateActive)
+	n4, n4c := fakeConnFrom(t, "203.0.113.12")
+	l.state(n4, http.StateNew)
+	if !closedNow(n4c) || closedNow(busyc) {
+		t.Fatal("connection admitted over the cap by displacing an active one")
+	}
+}
+
+// A heavy source's own new connection cannot push out a lighter source's
+// unfinished one at the total cap.
+func TestConnLimitHeavySourceCannotShedLighter(t *testing.T) {
+	l := limitConnections(&http.Server{}, 3, 3, nil)
+	clock := time.Unix(0, 0)
+	l.now = func() time.Time { clock = clock.Add(time.Second); return clock }
+	h1, _ := fakeConnFrom(t, "192.0.2.1")
+	h2, _ := fakeConnFrom(t, "192.0.2.1")
+	l.state(h1, http.StateNew)
+	l.state(h1, http.StateActive)
+	l.state(h2, http.StateNew)
+	l.state(h2, http.StateActive)
+	light, lightc := fakeConnFrom(t, "198.51.100.7")
+	l.state(light, http.StateNew)
+	h3, h3c := fakeConnFrom(t, "192.0.2.1")
+	l.state(h3, http.StateNew)
+	if !closedNow(h3c) || closedNow(lightc) {
+		t.Fatal("heavier source displaced a lighter source's unfinished connection")
+	}
+}

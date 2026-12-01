@@ -269,6 +269,12 @@ func sanitizePanic(rec any) string {
 func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string) {
 	rid := newRequestID()
 	w.Header().Set("X-Request-ID", rid)
+	// Every answer given before a key authenticates closes the connection:
+	// the health and static routes, and each pre-auth refusal. Kept open,
+	// an unauthenticated client would hold its slot for idle_timeout after
+	// the answer, and net/http would read up to 256 KiB of an unread body
+	// to reuse it. Removed below once a key has authenticated.
+	w.Header().Set("Connection", "close")
 
 	if s.serveStatic(w, r) {
 		return
@@ -328,6 +334,7 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return
 	}
+	w.Header().Del("Connection")
 
 	// Global request-rate limit (PLAN §32–§34), charged only once a key
 	// has authenticated: were bad credentials charged here, one source
@@ -348,6 +355,7 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		return
 	}
 	if key.IsAgent() {
+		w.Header().Set("Connection", "close")
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return
 	}
@@ -357,6 +365,10 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 	// point) so a single key cannot pile up resources (PLAN §35).
 	ks := snap.limits.For(key)
 	if ok, ra := ks.AllowRate(time.Now()); !ok {
+		// The global token goes back: a key over its own limit must not
+		// spend the bucket every other key shares, or one host with one
+		// tightly limited key could hold them all at 429.
+		s.globalRPS.Refund()
 		s.stats.Refuse(stats.KeyRate, key.ID, key.Name, "", "")
 		writeRateLimit(w, ra)
 		return

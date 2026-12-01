@@ -1592,7 +1592,10 @@ model/backend admission
 
 Each layer addresses a different failure mode. The global limiter counts
 only authenticated requests: charging it for bad credentials would let one
-source spend every token and turn every valid key away.
+source spend every token and turn every valid key away. For the same
+reason a request the key's own request limiter refuses gives its global
+token back: a key past its limit must not spend the bucket every key
+shares.
 
 ---
 
@@ -1609,6 +1612,18 @@ Before full key processing, enforce:
 - bounded invalid-auth log rate.
 
 Do not log every invalid token during a flood.
+
+An unauthenticated client holds a connection no longer than it must.
+Every answer given before a key authenticates (the health and static
+routes, and each pre-auth refusal) carries `Connection: close`, so the
+socket is not kept for `idle_timeout` and an unread body is not drained.
+At `max_connections`, a new connection displaces the oldest connection
+that has not finished a request yet from the source holding the most
+connections (provided it holds at least as many as the newcomer's
+source), then the longest-idle keep-alive connection; a connection
+carrying a request is never displaced. A few hosts holding every slot
+with sockets that never send a request therefore cannot keep a new client
+out.
 
 If behind a trusted reverse proxy, use the validated original client IP.
 A source is an IPv4 address or an IPv6 /64, which one host commonly holds
