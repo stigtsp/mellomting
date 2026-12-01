@@ -30,11 +30,10 @@ var abiPresets = map[int]ll.Config{
 
 // Apply enforces the policy on every thread of this process
 // (PLAN §56). It is strictly fail-closed: when the selected ABI cannot
-// express the policy it returns an error instead of degrading
-// (PLAN §55 step 5). It never uses the library's BestEffort()
-// downgrade path, which can degrade all the way to no protection
-// (PLAN §55 step 5, §57 step 17); the serve mode gate decides whether
-// to enforce or to abort.
+// express the policy it returns an error. It never uses the library's
+// BestEffort() downgrade, which can degrade all the way to no
+// protection (PLAN §55 step 5, §57 step 17); the serve mode gate
+// decides what a failure means.
 //
 // All-thread semantics (PLAN §56): on ABI 8+ the kernel's
 // LANDLOCK_FLAG_RESTRICT_SELF_TSYNC restricts every current runtime

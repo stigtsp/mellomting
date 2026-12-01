@@ -30,10 +30,9 @@ import (
 	"mellomting/internal/systemd"
 )
 
-// initSandboxCheck is the production capability probe for this
-// platform's sandbox. Tests
-// replace it so supported, too-old, and unsupported-host behavior is
-// deterministic on every CI platform.
+// initSandboxCheck is the capability probe for this platform's sandbox.
+// Tests replace it so supported, too-old, and unsupported-host behavior
+// is deterministic on every CI platform.
 var initSandboxCheck = func() sandbox.Report {
 	if runtime.GOOS == "darwin" {
 		return seatbelt.Check()
@@ -62,9 +61,6 @@ func (s *serverList) Set(v string) error {
 type initListener struct {
 	Network        string
 	Address        string
-	Host           string
-	Port           int
-	Path           string
 	AllowPlaintext bool
 }
 
@@ -508,11 +504,7 @@ func parseInitListen(raw string) (initListener, error) {
 		if cleaned != raw || cleaned == "/" {
 			return initListener{}, fmt.Errorf("--listen Unix path must be an absolute cleaned path")
 		}
-		return initListener{
-			Network: "unix",
-			Address: cleaned,
-			Path:    cleaned,
-		}, nil
+		return initListener{Network: "unix", Address: cleaned}, nil
 	}
 
 	host, portStr, err := net.SplitHostPort(raw)
@@ -550,20 +542,11 @@ func parseInitListen(raw string) (initListener, error) {
 		allowPlaintext = !ip.IsLoopback()
 	}
 
-	var address string
-	switch {
-	case host == "":
-		address = ":" + strconv.Itoa(port)
-	default:
+	address := ":" + strconv.Itoa(port)
+	if host != "" {
 		address = net.JoinHostPort(ip.String(), strconv.Itoa(port))
 	}
-	return initListener{
-		Network:        "tcp",
-		Address:        address,
-		Host:           host,
-		Port:           port,
-		AllowPlaintext: allowPlaintext,
-	}, nil
+	return initListener{Network: "tcp", Address: address, AllowPlaintext: allowPlaintext}, nil
 }
 
 func resolveInitAuthPaths(configRaw string) (configPath, usersPath, pepperPath string, err error) {

@@ -22,7 +22,6 @@ import (
 // distinguishes them. The raw key is high-sensitivity: it must never be logged,
 // returned, or embedded in error messages.
 const (
-	// Prefix is the key prefix.
 	Prefix = "sk"
 
 	keyIDBytes  = 8  // 8 random bytes -> 16 lowercase hex chars

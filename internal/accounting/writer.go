@@ -41,10 +41,8 @@ type WriterConfig struct {
 	QueueSize     int
 	FSync         string // "interval", "every", or "never"
 	FSyncInterval time.Duration
-	// Overflow is the queue-full policy (PLAN §42). "drop-and-alert"
-	// is the only supported mode; anything else fails closed. The knob
-	// is threaded from config so the writer is parameterized by the
-	// field that governs it (T-Q7), matching how config declares it.
+	// Overflow is the queue-full policy (PLAN §42, T-Q7). "drop-and-alert"
+	// is the only supported mode; anything else fails closed.
 	Overflow string
 	Log      *slog.Logger
 }
@@ -111,11 +109,9 @@ const alertCadence = 30
 
 // alertDue reports whether an overflow alert is due at Unix time now
 // and, if so, claims the next alert window. lastAlert starts at 0, so
-// the first drop fires an alert immediately; afterwards at most one
-// alert fires per alertCadence. The CompareAndSwap uses the previously
-// loaded value as the expected old value, so the first alert actually
-// matches (T-M6: the CAS previously expected `now`, which never equals
-// the initial 0, so the alert could never fire).
+// the first drop alerts at once; afterwards at most one alert fires per
+// alertCadence. The CompareAndSwap must expect the loaded value, not
+// now, or the first alert never matches the initial 0 (T-M6).
 func (w *Writer) alertDue(now int64) bool {
 	prev := w.lastAlert.Load()
 	if now < prev {
@@ -148,7 +144,6 @@ func (w *Writer) run() {
 				lastFsync = time.Now()
 			}
 		case <-w.stop:
-			// Drain remaining queued records before finishing.
 			for {
 				select {
 				case r := <-w.q:
@@ -185,10 +180,8 @@ func (w *Writer) writeRecord(r Record) error {
 	if err != nil {
 		return err
 	}
-	if _, err := w.fh.Write(append(b, '\n')); err != nil {
-		return err
-	}
-	return nil
+	_, err = w.fh.Write(append(b, '\n'))
+	return err
 }
 
 // Close stops the consumer, drains the queue, syncs, and closes the file.

@@ -210,8 +210,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	routeBody(s, rw, r, remote)
 }
 
-// committedWriter tracks whether a response header has been written so a
-// recovery path can avoid a superfluous second WriteHeader.
+// committedWriter tracks whether a response header has been written so
+// the panic recovery does not write a second one.
 type committedWriter struct {
 	http.ResponseWriter
 	committed bool
@@ -241,8 +241,8 @@ func (c *committedWriter) Flush() {
 	}
 }
 
-// Hijack forwards connection hijacking for protocols that need the raw
-// connection (compatibility with net/http's optional interface).
+// Hijack forwards connection hijacking, which the agent attach upgrade
+// needs.
 func (c *committedWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if h, ok := c.ResponseWriter.(http.Hijacker); ok {
 		return h.Hijack()
@@ -450,15 +450,10 @@ func (s *Server) allowFor(path string) string {
 		return "GET"
 	case path == "/health" && s.cfg.Server.ModelsCompat == config.ModelsCompatVLLM:
 		return "GET"
-	case path == "/v1/responses":
+	case path == "/v1/responses", path == "/v1/chat/completions", path == "/v1/completions",
+		path == "/v1/embeddings", path == "/v1/systemone":
 		return "POST"
-	case path == "/v1/chat/completions", path == "/v1/completions",
-		path == "/v1/embeddings", path == "/v1/systemone",
-		path == "/healthz", path == "/readyz":
-		if path == "/v1/chat/completions" || path == "/v1/completions" ||
-			path == "/v1/embeddings" || path == "/v1/systemone" {
-			return "POST"
-		}
+	case path == "/healthz", path == "/readyz":
 		return "GET"
 	case strings.HasPrefix(path, "/v1/responses/"):
 		rest := strings.TrimPrefix(path, "/v1/responses/")
@@ -497,10 +492,7 @@ func (s *Server) authorize(r *http.Request, store *auth.Store, remote string) (*
 	}
 	if len(auths) == 1 {
 		scheme, _, ok := strings.Cut(auths[0], " ")
-		if !ok {
-			return nil, errAuth
-		}
-		if !strings.EqualFold(scheme, "bearer") {
+		if !ok || !strings.EqualFold(scheme, "bearer") {
 			return nil, errAuth
 		}
 		bearer = strings.TrimSpace(auths[0][len(scheme)+1:])
@@ -538,10 +530,8 @@ func (s *Server) authorize(r *http.Request, store *auth.Store, remote string) (*
 		// All key failures read identically to the client (no oracle);
 		// the cause is an operator concern, not a client one.
 		class := classifyAuthError(err)
-		// Bounded invalid-auth logging (PLAN §33): during a bogus-token
-		// flood we do not log every invalid token. A single rate-limited
-		// warn line is emitted, carrying the count of attempts suppressed
-		// since the previous line.
+		// Rate-limited (PLAN §33); each line carries the count suppressed
+		// since the previous one.
 		if ok, _ := s.authLog.Allow(time.Now()); ok {
 			s.log.Warn("auth rejected", "class", class, "remote", remote, "suppressed", s.authDropped.Swap(0))
 		} else {
@@ -614,9 +604,8 @@ func newRequestID() string {
 	return "req_" + hex.EncodeToString(b[:])
 }
 
-// peerString is the logging-friendly peer address (PLAN §18.1: in v1 the
-// socket peer is the only trustworthy source; X-Forwarded-* is never
-// consumed on the ingress side).
+// peerString is the socket peer's address without its port. clientIP
+// decides whether a forwarded address replaces it (PLAN §18.1).
 func peerString(r *http.Request) string {
 	// A Unix-socket peer has no address of its own. Naming the
 	// transport says that, where "unknown" reads like something went

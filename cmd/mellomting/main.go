@@ -346,7 +346,7 @@ func keyParseFlags(sub string, rest []string) (*keyFlags, int) {
 		return nil, flagExitCode(err)
 	}
 	if c.operand == "" && operand != "" && fs.NArg() == 1 {
-		c.operand, rest = fs.Arg(0), nil
+		c.operand = fs.Arg(0)
 	} else if fs.NArg() != 0 {
 		fmt.Fprintf(os.Stderr, "mellomting: key %s: unexpected arguments %q\n", sub, fs.Args())
 		return nil, 2

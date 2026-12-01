@@ -609,8 +609,8 @@ const maxStreamReceiveBuffer = 256 << 10
 // newEdgeTransport speaks prior-knowledge HTTP/2 over the agent's
 // connection, with keepalive pings so a vanished agent is detected.
 // goAway is called (synchronously, from the read path; it must not
-// block) when the agent starts a graceful detach, gone once
-// the connection can take no new requests for any reason.
+// block) when the agent starts a graceful detach, gone once the
+// connection can take no new requests for any reason.
 func newEdgeTransport(c *trackedConn, goAway, gone func()) *http.Transport {
 	t := &http.Transport{
 		DialContext:            dialOnce(&goAwayConn{trackedConn: c, onGoAway: goAway}, gone),

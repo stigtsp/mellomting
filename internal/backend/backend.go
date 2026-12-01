@@ -13,10 +13,6 @@
 //   - responses are bounded: non-stream bodies by max_response_bytes,
 //     headers by header_timeout; stream idleness is enforced by the
 //     caller (PLAN §24).
-//
-// Note: v1 dials backends by IP literal (PLAN §16.1 recommends IP
-// literals); HTTPS backends with certificate names other than the IP
-// are not supported until a concrete need appears.
 package backend
 
 import (
@@ -54,8 +50,8 @@ import (
 // does not poison passive health. ErrQueueFull (no queue slot) and
 // ErrQueueTimeout (a queue slot, but no concurrency slot within
 // queue_timeout) are admission failures: fallback candidates, not
-// health-poisoning. ErrTimeout covers bounded
-// total/body timeouts, which are not on the PLAN §23 retry list.
+// health-poisoning. ErrTimeout covers bounded total/body timeouts, which
+// are not on the PLAN §23 retry list.
 var (
 	ErrConnect       = errors.New("backend_connect")
 	ErrDialTimeout   = errors.New("backend_dial_timeout")
@@ -156,12 +152,8 @@ type Options struct {
 
 // Client owns one backend's connection and admission state.
 type Client struct {
-	name             string
-	upstream         string
 	base             *url.URL
 	apiKey           string
-	policy           Policy
-	log              *slog.Logger
 	requestTimeout   time.Duration
 	streamIdle       time.Duration
 	maxResponseBytes int
@@ -270,7 +262,6 @@ func New(o Options) (*Client, error) {
 	maxConc := cap(adm.conc)
 
 	t := &http.Transport{
-		DisableKeepAlives: false,
 		// Bound physical connections to the backend host by the
 		// admission concurrency cap: at most maxConc requests are
 		// in-flight to a backend, so more connections can never be
@@ -294,9 +285,7 @@ func New(o Options) (*Client, error) {
 		// PLAN §9.2 SHOULD: the proxy passes response bodies through
 		// byte-identical; transparent gzip decoding would corrupt the
 		// accounting byte count and SSE framing (T-L7).
-		DisableCompression: true,
-		// Bound response headers so a hostile backend cannot grow them
-		// unboundedly (T-L7).
+		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxBackendResponseHeaderBytes,
 	}
 	if o.RootCAs != nil {
@@ -323,12 +312,8 @@ func New(o Options) (*Client, error) {
 	}
 
 	return &Client{
-		name:             o.Name,
-		upstream:         o.Cfg.UpstreamModel,
 		base:             u,
 		apiKey:           apiKey,
-		policy:           policy,
-		log:              o.Log,
 		requestTimeout:   o.Cfg.RequestTimeout.Duration(),
 		streamIdle:       o.Cfg.StreamIdleTimeout.Duration(),
 		maxResponseBytes: o.MaxResponseBytes,
@@ -353,9 +338,8 @@ func New(o Options) (*Client, error) {
 	}, nil
 }
 
-// ParsePolicy validates a policy (fail closed). It is the exported seam
-// used by discovery to apply the production egress rules without copying
-// policy logic.
+// ParsePolicy validates a policy (fail closed). Discovery uses it to apply
+// the production egress rules without copying them.
 func ParsePolicy(p Policy) (Policy, error) {
 	return parsePolicy(p)
 }
@@ -451,9 +435,7 @@ func policyDial(p Policy, connectTimeout time.Duration, resolver Resolver) func(
 		if timeout == 0 {
 			timeout = 30 * time.Second
 		}
-		// The deadline covers name resolution and the TCP connect
-		// (T-M14); the net.Dialer.Timeout below remains as a second,
-		// shorter-or-equal bound on the connect itself.
+		// The deadline covers name resolution and the TCP connect (T-M14).
 		dialCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		var target string
@@ -586,8 +568,6 @@ func (h *hold) release() {
 // wait indefinitely.
 func (c *Client) acquire(ctx context.Context) (*hold, error) {
 	a := c.adm
-	// Fast path: a concurrency slot is free right now — admit without
-	// touching the queue.
 	select {
 	case <-a.drain:
 		return nil, ErrDraining
@@ -702,11 +682,6 @@ func (c *Client) Forward(ctx context.Context, req Request) (*Result, error) {
 		outReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	// Streaming requests expect the first byte promptly (header bound =
-	// header_timeout); non-streaming work's headers arrive at
-	// completion, so it uses the plain client whose header bound is the
-	// completion request_timeout (X6: a long non-streaming generation
-	// must not be truncated by header_timeout).
 	httpClient := c.http
 	if !req.Stream {
 		httpClient = c.httpPlain
@@ -716,16 +691,12 @@ func (c *Client) Forward(ctx context.Context, req Request) (*Result, error) {
 		h.release()
 		return nil, requestError(err, req.Stream)
 	}
-	// Response liveness is decided from the response's Content-Type, not
-	// from the client's stream flag (FIX-03/N3 of FIX_REVIEW_2026-08-22):
-	// a stream-flagged request answered with a plain application/json
-	// 200 (e.g. /v1/embeddings, which OpenAI never streams) is buffered
-	// and accounted like any non-streaming response, never fed to the
-	// SSE pump where it would charge zero tokens.
-	// Both directions matter. FIX-03/N3 is the narrowing one: a
-	// stream-flagged request answered with plain application/json (e.g.
-	// /v1/embeddings) is buffered, never fed to the SSE pump where it
-	// would charge zero tokens. The widening one is req.Stream: a caller
+	// Response liveness needs both the client's stream flag and the
+	// response's Content-Type. FIX-03/N3 of FIX_REVIEW_2026-08-22 is the
+	// narrowing direction: a stream-flagged request answered with plain
+	// application/json (e.g. /v1/embeddings, which OpenAI never streams)
+	// is buffered, never fed to the SSE pump where it would charge zero
+	// tokens. The widening one is req.Stream: a caller
 	// that did not ask for a stream must never be handed a live body,
 	// because the non-stream path holds a request-timeout context whose
 	// deferred cancel fires the moment Forward returns — the body would
@@ -784,9 +755,7 @@ func (c *Client) Forward(ctx context.Context, req Request) (*Result, error) {
 }
 
 // isEventStream reports whether the backend is sending a Server-Sent
-// Events body. Liveness is decided from the response Content-Type, not
-// the client's stream flag, so a plain application/json 200 is never fed
-// to the SSE pump (FIX-03/N3).
+// Events body.
 func isEventStream(resp *http.Response) bool {
 	ct := resp.Header.Get("Content-Type")
 	return strings.HasPrefix(strings.ToLower(ct), "text/event-stream")
@@ -816,7 +785,6 @@ func requestError(err error, stream bool) error {
 			}
 			return ErrTimeout
 		}
-		return ErrConnect
 	}
 	return ErrConnect
 }

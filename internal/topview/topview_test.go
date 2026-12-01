@@ -209,6 +209,15 @@ func TestFilterAndSort(t *testing.T) {
 	}
 }
 
+func sortIndex(v View, name string) int {
+	for i, n := range sortModes[v] {
+		if n == name {
+			return i
+		}
+	}
+	return 0
+}
+
 func rowNames(rows []row) []string {
 	var out []string
 	for _, r := range rows {
@@ -309,6 +318,16 @@ func TestResizeRelayout(t *testing.T) {
 			}
 		}
 	}
+}
+
+// poll reads the daemon once into m.
+func poll(ctx context.Context, src Source, m *Model) {
+	st, err := src.Stats(ctx, m.Since(), m.LogsAfter())
+	if err != nil {
+		m.Fail(err)
+		return
+	}
+	m.Apply(st)
 }
 
 type stubSource struct {

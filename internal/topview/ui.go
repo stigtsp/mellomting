@@ -66,15 +66,6 @@ var sortModes = [numViews][]string{
 	Usage:    {"tokens 7d", "tokens 24h", "tokens 1h", "name"},
 }
 
-func sortIndex(v View, name string) int {
-	for i, n := range sortModes[v] {
-		if n == name {
-			return i
-		}
-	}
-	return 0
-}
-
 var usageDims = [...]string{"keys", "models", "servers"}
 
 // usageHeads name the first Usage column by dimension.

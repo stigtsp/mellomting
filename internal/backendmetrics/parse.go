@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 )
 
 const (
@@ -293,11 +292,5 @@ func clean(s string) string {
 		}
 		return r
 	}, s)
-	if len(s) > maxModelName {
-		s = s[:maxModelName]
-		for !utf8.ValidString(s) {
-			s = s[:len(s)-1]
-		}
-	}
-	return s
+	return cutBytes(s, maxModelName)
 }

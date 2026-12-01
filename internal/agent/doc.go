@@ -2,8 +2,8 @@
 //
 // An agent (serve with an attach section) runs next to an inference
 // server that the edge cannot reach, for example on a cloud GPU instance
-// without inbound access. It dials the edge's ingress listener, authenticates with an
-// agent key and asks to upgrade the connection:
+// without inbound access. It dials the edge's ingress listener,
+// authenticates with an agent key and asks to upgrade the connection:
 //
 //	GET /v1/agent/attach HTTP/1.1
 //	Authorization: Bearer sk-...
@@ -20,10 +20,10 @@
 // On attach the edge asks the agent for GET /v1/models and registers
 // each advertised model as "<namespace>/<id>", where the namespace comes
 // from the agent key, never from the agent. The agent answers from its
-// own probe of the local server, adding the context window Ollama's API
-// reports where the server's cards carry none (windows.go). The models leave the routing
-// table when the connection ends, and when the agent key is revoked,
-// disabled or expires. When the edge registers none of them, or
+// own probe of the local server, adding what the server's own API
+// reports where its cards carry none (modelinfo.go). The models leave the
+// routing table when the connection ends, and when the agent key is
+// revoked, disabled or expires. When the edge registers none of them, or
 // discovery fails, it says why with POST /v1/agent/refused before
 // closing, which the agent logs and never relays.
 //

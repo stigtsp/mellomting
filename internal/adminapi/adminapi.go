@@ -44,8 +44,7 @@ type CertSource interface {
 const maxRetryForm = 4 << 10
 
 // Handler serves the admin routes. Like the ingress it is an explicit
-// route table with no catch-all (PLAN §11.3): this socket answers one
-// question and nothing else.
+// route table with no catch-all (PLAN §11.3).
 //
 // agents may be nil (agents disabled); st may be nil (no statistics),
 // which leaves GET /stats a 404 like any unknown route; certs may be nil

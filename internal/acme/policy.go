@@ -46,8 +46,8 @@ type Window struct {
 // point inside it; otherwise one third of the lifetime before expiry, or one
 // half for short-lived certificates. Either way it is never later than one
 // tenth of the lifetime before expiry. If notAfter is not after notBefore
-// the result is not meaningful and callers renew now. A time in the past is returned as is;
-// callers treat it as now.
+// the result is not meaningful and callers renew now. A time in the past is
+// returned as is; callers treat it as now.
 func RenewalTime(notBefore, notAfter time.Time, ari *Window, rnd func(time.Duration) time.Duration) time.Time {
 	life := notAfter.Sub(notBefore)
 	var t time.Time

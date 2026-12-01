@@ -1,6 +1,7 @@
-// Package discovery parses bounded OpenAI model-discovery responses
-// (D7). The parser is network-free: it receives an already-bounded reader
-// and fixed bounds, and it never includes response bytes in errors.
+// Package discovery reads OpenAI model lists from inference servers: a
+// strict, network-free parser of bounded responses (D7), and the bounded
+// fetch, egress policy and aggregation `mellomting init` probes servers
+// with (D6). Errors never include response bytes.
 package discovery
 
 import (
@@ -373,8 +374,7 @@ func jsonHex16(b []byte) (uint16, error) {
 	return v, nil
 }
 
-// Discovery bounds (D6). These are fixed for the first implementation;
-// they are not configuration.
+// Discovery bounds (D6): fixed, not configuration.
 const (
 	MaxResponseBytes = 1 << 20
 	MaxModels        = 256
@@ -424,8 +424,6 @@ var newDialerFunc = backend.DialContext
 type Options struct {
 	Network config.BackendNetwork
 
-	resolver       backend.Resolver
-	parseNetwork   func(config.BackendNetwork) (backend.Policy, error)
 	newDialer      func(backend.Policy, time.Duration, backend.Resolver) func(context.Context, string, string) (net.Conn, error)
 	do             func(*http.Client, *http.Request) (*http.Response, error)
 	connectTimeout time.Duration
@@ -450,18 +448,11 @@ func Fetch(ctx context.Context, server Server, opts Options) ([]string, error) {
 	if opts.totalTimeout == 0 {
 		opts.totalTimeout = defaultTotalTimeout
 	}
-	if opts.parseNetwork == nil {
-		opts.parseNetwork = backend.PolicyFromConfig
-	}
 	if opts.newDialer == nil {
 		opts.newDialer = newDialerFunc
 	}
-	resolver := opts.resolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
 
-	policy, err := opts.parseNetwork(opts.Network)
+	policy, err := backend.PolicyFromConfig(opts.Network)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPolicy, err)
 	}
@@ -476,7 +467,7 @@ func Fetch(ctx context.Context, server Server, opts Options) ([]string, error) {
 
 	transport := &http.Transport{
 		Proxy:                  nil,
-		DialContext:            opts.newDialer(policy, opts.connectTimeout, resolver),
+		DialContext:            opts.newDialer(policy, opts.connectTimeout, net.DefaultResolver),
 		DisableCompression:     true,
 		ResponseHeaderTimeout:  opts.headerTimeout,
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
@@ -626,8 +617,7 @@ func (r Result) SortedModels() []string {
 // Aggregate merges per-server discovery results into one deterministic
 // routing table. It preserves server argument order within each model's
 // replica list, applies the D6 global bounds, and fails closed on missing,
-// duplicate, or oversized entries. It is deliberately sequential: no
-// goroutines, deterministic errors, small footprint.
+// duplicate, or oversized entries.
 func Aggregate(ordered []Server, discovered map[string][]string) (Result, error) {
 	if len(ordered) == 0 {
 		return Result{}, errors.New("discovery: at least one server is required")

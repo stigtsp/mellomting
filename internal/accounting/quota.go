@@ -165,14 +165,14 @@ func (q *Quota) now() time.Time {
 	return time.Now()
 }
 
-// replay reconstructs per-key token windows from a JSONL log (PLAN §40).
+// Replay reconstructs per-key token windows from a JSONL log (PLAN §40).
 // It scans up to maxBytes from the end of the file (the longest active
 // window is the recent tail) and aggregates only records that fall in the
 // current fixed hour/day, so restart does not trivially reset quotas.
 //
 // A missing or empty file yields empty state. A read error returns it; the
 // caller decides whether that is fatal (strict quota) or a warning.
-func (q *Quota) Replay(path string, maxBytes int64) (err error) {
+func (q *Quota) Replay(path string, maxBytes int64) error {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -188,42 +188,31 @@ func (q *Quota) Replay(path string, maxBytes int64) (err error) {
 	}
 	size := st.Size()
 	if maxBytes <= 0 || size <= maxBytes {
-		// Scan the whole file.
-		return q.scan(f)
+		return q.scanBounded(bufio.NewReaderSize(f, maxAccountingLine), q.now())
 	}
 	// Read only the tail. Peek at the byte before the window: when it is
 	// a newline the window already starts on a record boundary and the
 	// first line is whole, so discarding it would drop a real record and
 	// under-count the quota. Otherwise the first line is a fragment and
-	// must go.
+	// must go. start is positive: size exceeds a positive maxBytes here.
 	start := size - maxBytes
 	aligned := false
-	if start > 0 {
-		var prev [1]byte
-		if _, err := f.ReadAt(prev[:], start-1); err != nil && err != io.EOF {
-			return err
-		} else if err == nil {
-			aligned = prev[0] == '\n'
-		}
-	} else {
-		aligned = true // the window is the whole file
+	var prev [1]byte
+	if _, err := f.ReadAt(prev[:], start-1); err != nil && err != io.EOF {
+		return err
+	} else if err == nil {
+		aligned = prev[0] == '\n'
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return err
 	}
 	br := bufio.NewReaderSize(f, maxAccountingLine)
 	if !aligned {
-		// Discard up to and including the first newline, dropping the
-		// partial leading line.
 		if _, err := br.ReadSlice('\n'); err != nil && err != io.EOF && err != bufio.ErrBufferFull {
 			return err
 		}
 	}
 	return q.scanBounded(br, q.now())
-}
-
-func (q *Quota) scan(f *os.File) error {
-	return q.scanBounded(bufio.NewReaderSize(f, maxAccountingLine), q.now())
 }
 
 // maxAccountingLine caps the length of a single JSONL line read during
@@ -241,8 +230,6 @@ func scanBounded(br *bufio.Reader, fn func(line []byte)) error {
 	for {
 		chunk, err := br.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
-			// Line exceeds the cap: drain the remainder in bounded
-			// chunks and skip it entirely.
 			for err == bufio.ErrBufferFull {
 				_, err = br.ReadSlice('\n')
 			}
@@ -292,8 +279,7 @@ func (q *Quota) replayLine(line []byte, now time.Time) {
 	}
 	q.mu.Lock()
 	st := q.stateFor(r.KeyID, now)
-	// A record from an earlier window does not count toward the current
-	// window.
+	// A record from an earlier window does not count toward this one.
 	if hourKey(r.Time) == st.hourKey {
 		st.hour = satAdd(st.hour, tokens)
 	}

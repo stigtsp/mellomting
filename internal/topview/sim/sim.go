@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -46,7 +47,7 @@ var keys = []key{
 		models: []string{"chat-fast", "local-30b"}, remote: "2001:db8::17", ua: "openai-python/1.99.0"},
 	{id: "k-ops", name: "dashboard", share: 0.10, tph: 2_000_000,
 		models: []string{"local-30b", "embed-small"}, remote: "192.0.2.44", ua: "curl/8.11.1"},
-	{id: "k-lab", name: "notebooks", agent: "", share: 0.08, conc: 4,
+	{id: "k-lab", name: "notebooks", share: 0.08, conc: 4,
 		models: []string{"embed-small"}, remote: "198.51.100.23", ua: "Mozilla/5.0 (X11; Linux x86_64)"},
 	{id: "k-agent", name: "lab", agent: "lab"},
 }
@@ -379,10 +380,8 @@ func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 }
 
 func bracket(ip string) string {
-	for _, c := range ip {
-		if c == ':' {
-			return "[" + ip + "]"
-		}
+	if strings.Contains(ip, ":") {
+		return "[" + ip + "]"
 	}
 	return ip
 }

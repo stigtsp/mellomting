@@ -10,7 +10,7 @@ const Name = "mellomting"
 var (
 	// Version is set at build time (PLAN §89):
 	//
-	//	-X mellemting/internal/version.Version=...
+	//	-X mellomting/internal/version.Version=...
 	Version = "0.0.0-dev"
 	// Commit is the git commit the binary was built from.
 	Commit = "unknown"

@@ -847,8 +847,8 @@ func (m *Manager) install(d string, res *issued) {
 	meta := CertMeta{NotAfter: leaf.NotAfter, ARI: res.ari, RenewAt: RenewalTime(leaf.NotBefore, leaf.NotAfter, res.ari, m.rnd)}
 	if err := m.store.SaveCert(d, res.chain, res.key, meta); err != nil {
 		m.log.Error("acme certificate not saved; serving it from memory", "domain", d, "error", err)
-	} else if err := m.store.ClearOrder(d); err != nil {
-		m.log.Warn("acme stored order not removed", "domain", d, "error", err)
+	} else {
+		m.clearOrder(d)
 	}
 
 	m.mu.Lock()

@@ -39,10 +39,10 @@ func caDialer() *net.Dialer {
 // request is pinned to the directory URL's scheme, host and port, spaced by
 // a token bucket shared by all callers (at most one RoundTrip call per
 // interval on average; net/http may retry a call once on a stale keep-alive
-// connection, so wire requests can slightly exceed calls), and bounded in response size;
-// redirects are refused. Unlike backend dials, no address class is refused:
-// the operator named the CA host, and a private CA on a private address
-// must work.
+// connection, so wire requests can slightly exceed calls), and bounded in
+// response size; redirects are refused. Unlike backend dials, no address
+// class is refused: the operator named the CA host, and a private CA on a
+// private address must work.
 func NewHTTPClient(directoryURL string, roots *x509.CertPool) (*http.Client, error) {
 	if roots == nil {
 		return nil, errors.New("acme: no root pool for the CA connection")

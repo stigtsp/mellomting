@@ -262,7 +262,7 @@ func probeClass(err error) string {
 }
 
 // waitForBackend blocks until the local server lists at least one model,
-// logging when it starts and stops waiting, and returns the ids. It
+// logging when it starts and stops waiting, and returns the list. It
 // reports false when ctx ends first.
 func waitForBackend(ctx context.Context, o Options) ([]discovery.Model, bool) {
 	waiting, last := false, ""
@@ -323,7 +323,8 @@ type endEvent struct {
 //
 // served is the list the edge was given, with what was looked up for
 // it; when a re-read finds a different window or capability the
-// attachment is replaced like any model change. It is nil while a model change is pending.
+// attachment is replaced like any model change. It is nil while a model
+// change is pending.
 func watchBackend(ctx context.Context, o Options, models, served []discovery.Model, st *stats, out chan<- endEvent) {
 	failures := 0
 	lastWindows := time.Now()
@@ -641,10 +642,8 @@ func atCapacity(err error) bool {
 	return ok && re.status == http.StatusServiceUnavailable
 }
 
-// newDialer is the agent's TCP dialer, with multipath TCP off like every
-// dialer Mellomting owns (PLAN §61, §83).
 // backendTransport reaches the local server: no proxy, and no keep-alive
-// (see the relay).
+// (see backendHandler).
 func backendTransport(o Options) *http.Transport {
 	return &http.Transport{
 		Proxy:             nil,
@@ -654,6 +653,8 @@ func backendTransport(o Options) *http.Transport {
 	}
 }
 
+// newDialer is the agent's TCP dialer, with multipath TCP off like every
+// dialer Mellomting owns (PLAN §61, §83).
 func newDialer(timeout time.Duration) *net.Dialer {
 	d := &net.Dialer{Timeout: timeout}
 	d.SetMultipathTCP(false)
@@ -859,8 +860,7 @@ func (w *statusWriter) Flush() {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // backendHandler relays the edge's requests to the local inference
-// server. Only /v1/ paths are relayed: the edge forwards nothing else,
-// and the agent does not widen what reaches the server.
+// server, and only those relayable admits.
 func backendHandler(o Options, st *stats) http.Handler {
 	rp := &httputil.ReverseProxy{
 		// A fresh loopback connection per request. Inference servers

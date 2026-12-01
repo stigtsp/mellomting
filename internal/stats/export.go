@@ -14,10 +14,9 @@ import (
 // OK whose stream the server broke after its headers, its class
 // (backend_stream_error) in the series' Errors; a client that stopped
 // reading mid-stream (client_canceled, client_write_error) is neither
-// broken nor an error. A request
-// finished without error is OK - Broken, and one that failed after it
-// was attempted is C5xx + Broken. TTFBHist counts
-// the TTFBN first bytes on HistEdgesMs as Hist counts durations.
+// broken nor an error. A request finished without error is OK - Broken,
+// and one that failed after it was attempted is C5xx + Broken. TTFBHist
+// counts the TTFBN first bytes on HistEdgesMs as Hist counts durations.
 // Retries counts attempts after a request's first, Fallbacks those of
 // them on a different backend than the attempt before, and Rescued the
 // requests that succeeded only after a retry; all three are counted on

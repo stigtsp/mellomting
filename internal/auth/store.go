@@ -27,9 +27,8 @@ var (
 	ErrExpired    = fmt.Errorf("API key is expired")
 )
 
-// KeyLimits is the per-key rate/concurrency and token budget from PLAN §26.
-// The values are stored and surfaced by the CLI now; enforcement lands in
-// later phases (PLAN §34-40).
+// KeyLimits is the per-key rate/concurrency and token budget from PLAN §26,
+// enforced by the limiter and accounting packages (PLAN §34-40).
 type KeyLimits struct {
 	RequestsPerSecond  float64 `yaml:"requests_per_second"`
 	Burst              int     `yaml:"burst"`
@@ -41,11 +40,10 @@ type KeyLimits struct {
 // DefaultConcurrentRequests is the per-key in-flight bound applied to a key
 // that sets no concurrency limit. PLAN §35 requires that a single key cannot
 // occupy the whole process, so "no limits block" must not mean "may hold every
-// inflight slot". The default is deliberately far below the global
-// max_inflight_requests default (64) so one key can starve nobody by default;
-// an operator wanting effectively-unbounded concurrency sets an explicit high
-// value. 0 is treated as "unset" because the YAML field uses omitempty and
-// cannot distinguish an explicit 0 from an absent block.
+// inflight slot". The default is far below the max_inflight_requests default,
+// so one key starves nobody; an operator wanting effectively unbounded
+// concurrency sets an explicit high value. 0 means unset: the decoded field
+// cannot tell an explicit 0 from an absent one.
 const DefaultConcurrentRequests = 8
 
 // Key is one record of the users file (PLAN §26).
@@ -364,11 +362,8 @@ func NewStore(uf *UsersFile, pepper []byte) (*Store, error) {
 	for i := range uf.Keys {
 		k := uf.Keys[i] // copy: normalization must not rewrite the on-disk file
 		if k.Limits.ConcurrentRequests == 0 {
-			// No concurrency limit set: apply the conservative default
-			// so a single key cannot occupy every inflight slot (PLAN
-			// §35, T-X8). The store is the boundary between the file and
-			// enforcement, so both the daemon and direct callers observe
-			// the default.
+			// Defaulted here (PLAN §35, T-X8): the store is the boundary
+			// between the file and enforcement, so every caller sees it.
 			k.Limits.ConcurrentRequests = DefaultConcurrentRequests
 		}
 		s.byID[k.ID] = &k

@@ -78,9 +78,7 @@ func withClass(e apiError, class string) apiError {
 // backendFailure is the complete behaviour of one backend error: whether
 // the request may be retried (PLAN §23), whether the failure poisons the
 // backend's passive health state (PLAN §70), and the sanitized response
-// it produces. Keeping the three together means each error's behaviour
-// reads as one row, instead of being spread over three switches that had
-// to be kept in agreement.
+// it produces, so each error's behaviour reads as one row.
 type backendFailure struct {
 	retryable     bool
 	poisonsHealth bool

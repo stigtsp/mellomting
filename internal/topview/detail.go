@@ -37,6 +37,11 @@ type graph struct {
 	fill  bool      // widen each value to fill the width, for a few values each worth reading
 }
 
+// graph5m is the stats window of one series as a detail graph.
+func (m *Model) graph5m(label string, h *hist, f func(*stats.BucketExport) float64, color uint8) graph {
+	return graph{label: label, vals: m.spark(h, f), color: term.Ansi256(color), end: m.seq, span: "last 5m"}
+}
+
 // detail draws the selected item's box: what limits it, what it is
 // doing, what it relates to; and its own graphs on the right.
 func (f *frame) detail(r row, x, y, w, h int) {
@@ -369,7 +374,7 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 		}
 	}
 	out = append(out, line{{"live models ", dim}, {counted(models), term.Style{}}}, line{{"live servers ", dim}, {counted(servers), term.Style{}}})
-	return out, []graph{{"offered/s", m.spark(h, offered), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false}, {"refused/s", m.spark(h, refused), term.Ansi256(203), m.seq, "last 5m", [2]string{}, false}}
+	return out, []graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("refused/s", h, refused, 203)}
 }
 
 func counted(m map[string]int) string {
@@ -449,11 +454,11 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 		}
 	}
 	out = append(out, line{{"live keys ", dim}, {counted(keys), term.Style{}}})
-	gs := []graph{{"admitted", m.spark(h, gAdmitted), term.Ansi256(114), m.seq, "last 5m", [2]string{}, false}}
+	gs := []graph{m.graph5m("admitted", h, gAdmitted, 114)}
 	if s.metrics != nil && s.metrics.HasQueue {
-		gs = append(gs, graph{engineName(s.metrics.Engine) + " waiting", m.spark(h, gWaiting), term.Ansi256(214), m.seq, "last 5m", [2]string{}, false})
+		gs = append(gs, m.graph5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214))
 	} else {
-		gs = append(gs, graph{"req/s", m.spark(h, attempted), term.Ansi256(75), m.seq, "last 5m", [2]string{}, false})
+		gs = append(gs, m.graph5m("req/s", h, attempted, 75))
 	}
 	return out, gs
 }
@@ -475,7 +480,7 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 	if h != nil {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
-	return out, []graph{{"req/s", m.spark(h, attempted), term.Ansi256(141), m.seq, "last 5m", [2]string{}, false}, {"tok/s", m.spark(h, tokAll), term.Ansi256(177), m.seq, "last 5m", [2]string{}, false}}
+	return out, []graph{m.graph5m("req/s", h, attempted, 141), m.graph5m("tok/s", h, tokAll, 177)}
 }
 
 // finishedDetail is how a request ended.

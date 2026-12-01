@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"mellomting/internal/securefile"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/launchd"
+	"mellomting/internal/securefile"
 	"mellomting/internal/systemd"
 	"mellomting/internal/tlsconfig"
 	"mellomting/internal/version"
@@ -31,12 +31,11 @@ const defaultInstallPrefix = "/usr/local"
 // is a no-op, not an error).
 var errAlreadyInstalled = errors.New("already installed")
 
-// installCmd runs `mellomting install [--prefix DIR] [--systemd]`: it
-// copies the running binary into <prefix>/bin/ (default prefix:
-// /usr/local), so a built or downloaded binary can be installed without a
-// package manager. With --systemd it additionally provisions the daemon
-// as a systemd service (Linux, root): service user, config/log/state/run
-// dirs, the hardened unit and logrotate, and a daemon-reload.
+// installCmd runs `mellomting install`: it copies the running binary into
+// <prefix>/bin/, so a built or downloaded binary can be installed without
+// a package manager. --systemd also provisions the daemon as a systemd
+// service (internal/systemd), --launchd as a LaunchAgent
+// (internal/launchd).
 //
 // Exit codes: 0 ok (including the already-installed no-op), 1 install
 // failure, 2 usage error.
@@ -114,7 +113,7 @@ func installCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "mellomting: install --systemd: %v\n", err)
 			return 1
 		}
-		printSystemdNextSteps(dest, report)
+		fmt.Fprint(os.Stdout, systemdNextSteps(dest, report))
 	}
 	return 0
 }
@@ -300,10 +299,9 @@ func performInstall(src, prefix string) (dest string, code int) {
 	return dest, 0
 }
 
-// systemdNextSteps renders the concise post-install text (D16): one
-// completion line and the three remaining operator actions in execution
-// order. It deliberately omits the artifact/permission inventory — those
-// details live in documentation, not the ordinary success path.
+// systemdNextSteps renders the post-install text (D16): one completion
+// line and the remaining operator actions in execution order. The
+// artifact and permission inventory is left to the documentation.
 func systemdNextSteps(binaryPath string, r systemd.Report) string {
 	var b strings.Builder
 	b.WriteString("Mellomting installed.\n\n")
@@ -317,21 +315,11 @@ func systemdNextSteps(binaryPath string, r systemd.Report) string {
 	return b.String()
 }
 
-// printSystemdNextSteps prints the post-install text (systemdNextSteps):
-// what provisioning did and the operator's remaining steps.
-func printSystemdNextSteps(binaryPath string, r systemd.Report) {
-	fmt.Fprint(os.Stdout, systemdNextSteps(binaryPath, r))
-}
-
-// installBinary copies src to dest atomically: the copy is written to a
-// temporary file in the destination directory, fsynced, and renamed over
-// dest, so concurrent readers never observe a partial binary and the
-// replace is a single syscall. The installed file is always mode 0755,
-// independent of umask and of the source file's mode. installBinary
-// refuses to replace a symlink (the same stance as safeUnixListen, PLAN
-// §8.3) and returns errAlreadyInstalled when src and dest address the
-// same file, including through symlinked path components (macOS's /var
-// is a symlink to /private/var).
+// installBinary copies src to dest through securefile.Replace, so
+// concurrent readers never observe a partial binary, a symlink at dest is
+// refused (the stance of safeUnixListen, PLAN §8.3), and the installed
+// file is 0755 whatever the umask or the source's mode. It returns
+// errAlreadyInstalled when src and dest address the same file.
 func installBinary(src, dest string) error {
 	if sameResolvedPath(src, dest) {
 		return errAlreadyInstalled
@@ -352,9 +340,6 @@ func installBinary(src, dest string) error {
 	if err != nil {
 		return fmt.Errorf("stat %q: %w", src, err)
 	}
-	// securefile.Replace refuses a symlink or non-regular destination,
-	// fsyncs the copy and the parent directory, and sets the mode through
-	// the descriptor rather than by path.
 	return securefile.Replace(dest, 0o755, func(w io.Writer) error {
 		n, err := io.Copy(w, in)
 		if err != nil {
@@ -381,9 +366,8 @@ func sameResolvedPath(a, b string) bool {
 }
 
 // currentExecutable resolves the path of the running binary.
-// os.Executable already resolves symlinks on supported platforms
-// (/proc/self/exe on Linux, proc_pidpath on Darwin); EvalSymlinks is a
-// defensive re-resolve so the no-op re-install check below is exact.
+// os.Executable does not promise a symlink-free path, so EvalSymlinks
+// makes the no-op re-install check in installBinary exact.
 func currentExecutable() (string, error) {
 	p, err := os.Executable()
 	if err != nil {

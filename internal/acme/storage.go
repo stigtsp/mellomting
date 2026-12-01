@@ -70,10 +70,9 @@ type Store struct {
 }
 
 // OpenStore creates storageDir/<issuer>/<domain> (0700) for every domain.
-// Directories are made here and nowhere
-// else: the sandbox applied afterwards denies mkdir. Existing ones must be
-// owned by the effective user and not writable by group or others; a group
-// or world read bit is tightened.
+// Directories are made here and nowhere else: the sandbox applied afterwards
+// denies mkdir. Existing ones must be owned by the effective user and not
+// writable by group or others; a group or world read bit is tightened.
 func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error) {
 	if !filepath.IsAbs(storageDir) {
 		return nil, fmt.Errorf("acme storage_dir %q is not absolute", storageDir)
@@ -154,9 +153,6 @@ func requireDir(p string) error {
 	return requireOwnDir(p, fi)
 }
 
-// requireOwnDir refuses a directory another user could have put files in:
-// one owned by someone else, or writable by group or others. What is found
-// there is read as Mellomting's own state.
 // requireExistingOwnDir applies requireOwnDir to p if stat finds it; a p
 // that does not exist yet passes.
 func requireExistingOwnDir(p string, stat func(string) (fs.FileInfo, error)) error {
@@ -172,6 +168,9 @@ func requireExistingOwnDir(p string, stat func(string) (fs.FileInfo, error)) err
 	return requireOwnDir(p, fi)
 }
 
+// requireOwnDir refuses a directory another user could have put files in:
+// one owned by someone else, or writable by group or others. What is found
+// there is read as Mellomting's own state.
 func requireOwnDir(p string, fi fs.FileInfo) error {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return fmt.Errorf("acme storage: %s is owned by uid %d, not this process's %d", p, st.Uid, os.Geteuid())
@@ -291,9 +290,8 @@ func parseCertMeta(b []byte) (CertMeta, error) {
 // crash between the chain and key renames leaves the new chain beside the old
 // key; LoadCert recovers by trying the new key saved in order.json (and
 // NewManager writes it back), so the caller must clear the order only after
-// SaveCert returns nil. A crash before
-// the metadata rename leaves metadata LoadCert ignores because its expiry is
-// not the chain's.
+// SaveCert returns nil. A crash before the metadata rename leaves metadata
+// LoadCert ignores because its expiry is not the chain's.
 func (s *Store) SaveCert(domain string, chainPEM, keyPEM []byte, meta CertMeta) error {
 	dir := s.domainDir(domain)
 	mb, err := json.Marshal(meta)
@@ -450,7 +448,6 @@ func (s *Store) ClearOrder(domain string) error {
 	return err
 }
 
-// SaveAccountKey writes the account key.
 func (s *Store) SaveAccountKey(key crypto.Signer) error {
 	b, err := encodeKey(key)
 	if err != nil {

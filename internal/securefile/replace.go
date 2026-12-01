@@ -25,9 +25,6 @@ import (
 //   - the parent directory is fsynced after the rename, so the new name
 //     itself survives a crash; and
 //   - the temporary file is removed on every failure path.
-//
-// These were previously re-derived at four call sites, each missing a
-// different member of the set.
 func Replace(path string, mode os.FileMode, write func(io.Writer) error) error {
 	return replace(path, mode, 0, write)
 }

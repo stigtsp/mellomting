@@ -18,8 +18,9 @@ const DefaultMaxSize = 1 << 20
 // symlink, verifies the target is a regular file, rejects a mode that is
 // accessible by others (T-M8), and returns at most maxBytes of content
 // (DefaultMaxSize when maxBytes <= 0). Sensitive files are secret-bearing
-// (users, pepper, TLS key, backend api_key_file), so a group- or
-// world-readable mode is refused fail-closed rather than read.
+// (users, pepper, TLS key, backend api_key_file), so a mode with any bit
+// for others is refused rather than read; group access is allowed for the
+// service group.
 func Read(path string, maxBytes int64) ([]byte, error) {
 	return read(path, maxBytes, true)
 }
@@ -27,9 +28,9 @@ func Read(path string, maxBytes int64) ([]byte, error) {
 // ReadPublic is Read without the mode check: the target must still be a
 // regular file reached through no final symlink (O_NOFOLLOW, PLAN §28) and
 // is size-bounded, but a world-readable mode is accepted. It is for public
-// data only — the TLS certificate, which is 0644 in mainstream issuance
-// (certbot fullchain.pem) and carries no secret (FIX-06/M31). Private keys
-// must keep going through Read.
+// data only: certificates and CA bundles, which are 0644 in mainstream
+// issuance (certbot fullchain.pem) and carry no secret (FIX-06/M31).
+// Private keys must keep going through Read.
 func ReadPublic(path string, maxBytes int64) ([]byte, error) {
 	return read(path, maxBytes, false)
 }

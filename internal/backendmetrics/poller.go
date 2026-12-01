@@ -83,9 +83,8 @@ func (p *Poller) Latest() map[string]Reading {
 	return out
 }
 
-// pollOne reads one server and returns when to read it next: /metrics
-// for vLLM and SGLang, else /api/ps for Ollama. Nothing is logged above
-// debug: a server without metrics is normal, not a fault.
+// pollOne reads one server and returns when to read it next. Nothing is
+// logged above debug: a server without metrics is normal, not a fault.
 func (p *Poller) pollOne(ctx context.Context, name string) time.Duration {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

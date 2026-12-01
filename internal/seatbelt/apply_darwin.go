@@ -10,9 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"unsafe"
-
-	_ "unsafe" // for go:linkname
+	"unsafe" // also for go:linkname
 
 	"mellomting/internal/sandbox"
 )

@@ -20,14 +20,7 @@ func Sanitize(r *Reading) error {
 	default:
 		return errors.New("unknown engine")
 	}
-	for _, v := range []*float64{&r.Running, &r.Waiting, &r.KVPercent, &r.PromptTokens, &r.GenerationTokens, &r.Preemptions} {
-		switch {
-		case math.IsNaN(*v) || *v < 0:
-			*v = 0
-		case *v > MaxValue:
-			*v = MaxValue
-		}
-	}
+	clamp(&r.Running, &r.Waiting, &r.KVPercent, &r.PromptTokens, &r.GenerationTokens, &r.Preemptions)
 	r.KVPercent = min(r.KVPercent, 100)
 	if len(r.Loaded) > MaxLoaded {
 		r.Loaded = r.Loaded[:MaxLoaded]
@@ -39,14 +32,7 @@ func Sanitize(r *Reading) error {
 		r.Loaded[i].Quantization = cleanShort(r.Loaded[i].Quantization)
 	}
 	if d := r.Detail; d != nil {
-		for _, v := range []*float64{&d.KVTokens, &d.MaxRunning, &d.TTFTP50, &d.TTFTP95} {
-			switch {
-			case math.IsNaN(*v) || *v < 0:
-				*v = 0
-			case *v > MaxValue:
-				*v = MaxValue
-			}
-		}
+		clamp(&d.KVTokens, &d.MaxRunning, &d.TTFTP50, &d.TTFTP95)
 		d.Version = cleanShort(d.Version)
 		d.KVDtype = cleanShort(d.KVDtype)
 		d.Quantization = cleanShort(d.Quantization)
@@ -57,14 +43,28 @@ func Sanitize(r *Reading) error {
 	return nil
 }
 
+// clamp brings each figure into [0, MaxValue]; NaN becomes 0.
+func clamp(vs ...*float64) {
+	for _, v := range vs {
+		switch {
+		case math.IsNaN(*v) || *v < 0:
+			*v = 0
+		case *v > MaxValue:
+			*v = MaxValue
+		}
+	}
+}
+
 // maxShort bounds a version or type name as displayed.
 const maxShort = 48
 
 // cleanShort is clean with the tighter bound of a short label.
-func cleanShort(s string) string {
-	s = clean(s)
-	if len(s) > maxShort {
-		s = s[:maxShort]
+func cleanShort(s string) string { return cutBytes(clean(s), maxShort) }
+
+// cutBytes cuts s to at most n bytes, on a rune boundary.
+func cutBytes(s string, n int) string {
+	if len(s) > n {
+		s = s[:n]
 		for !utf8.ValidString(s) {
 			s = s[:len(s)-1]
 		}

@@ -110,9 +110,9 @@ func (l *oneConnListener) Addr() net.Addr { return l.c.LocalAddr() }
 // goAwayConn watches the HTTP/2 frames an agent sends for GOAWAY, which
 // it sends when it starts a graceful detach, and calls onGoAway once,
 // synchronously in the read path (so it must not block), before the
-// connection can be seen to close. The
-// edge then stops routing to the attachment before any request finds the
-// connection closed to new streams. Only the 9-byte frame headers are
+// connection can be seen to close. The edge then stops routing to the
+// attachment before any request finds the connection closed to new
+// streams. Only the 9-byte frame headers are
 // read (RFC 9113 §4.1: 24-bit length, type, flags, stream id); payloads
 // are skipped, never interpreted. The edge is the HTTP/2 client, so every
 // byte it reads is a server frame.

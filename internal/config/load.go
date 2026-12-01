@@ -108,7 +108,7 @@ func parseEffective(data []byte, dir string) (*Config, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := doc.MarshalEffectiveSource()
+	out, err := yaml.Marshal(doc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("render effective configuration: %w", err)
 	}
@@ -163,11 +163,7 @@ func parse(data []byte, dir string) (*Config, effectiveDoc, error) {
 }
 
 // checkShape ensures the document is a single mapping with a single copy
-// of each top-level key. Multi-document YAML is rejected outright (fail
-// closed): the strict decode below reads only the first document, so any
-// content after a `---` marker would otherwise be silently discarded —
-// e.g. an appended override file or a `security:` block — while config
-// check reports valid.
+// of each top-level key (see CheckSingleDocument for why one document).
 func checkShape(data []byte) error {
 	if err := CheckSingleDocument(data); err != nil {
 		return err
@@ -181,11 +177,11 @@ func checkShape(data []byte) error {
 }
 
 // CheckSingleDocument ensures data is exactly one YAML document: not
-// empty and with no second document after a `---` marker. It is shared by
-// the config loader and the auth users-file loader so a trailing document
-// is never silently discarded (FIX-14, PLAN §28); the strict decoders only
-// ever read the first document, so anything after the marker would
-// otherwise be lost while validation reports success.
+// empty and with no second document after a `---` marker. The strict
+// decoders read only the first document, so anything after the marker (an
+// appended `security:` block, say) would otherwise be dropped while
+// validation reports success (FIX-14, PLAN §28). The config loader and the
+// auth users-file loader share it.
 func CheckSingleDocument(data []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var first any
@@ -254,8 +250,7 @@ func allowedTag(tag string) bool {
 	return false
 }
 
-// wrapYAML gives YAML errors a stable prefix and trims the noisy
-// "while parsing..." prefix when line information is already present.
+// wrapYAML gives YAML errors a stable prefix.
 func wrapYAML(err error) error {
 	return fmt.Errorf("invalid YAML configuration: %v", err)
 }

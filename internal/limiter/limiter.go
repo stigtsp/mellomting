@@ -44,11 +44,9 @@ func NewBucket(rate float64, burst int) (*Bucket, error) {
 	if burst < 1 {
 		burst = 1
 	}
-	// last is the zero time: the first Allow refills from the epoch,
-	// which (capped at burst) leaves the bucket starting full. This
-	// keeps the initial state deterministic and independent of
-	// constructor timing.
-	return &Bucket{rate: rate, cap: float64(burst), avail: 0, last: time.Time{}}, nil
+	// last stays the zero time: the first Allow refills from it, which
+	// (capped at burst) starts the bucket full whenever it was built.
+	return &Bucket{rate: rate, cap: float64(burst)}, nil
 }
 
 // Allow consumes one token at time now. It reports ok and, when !ok,
@@ -69,8 +67,7 @@ func (b *Bucket) Allow(now time.Time) (ok bool, retryAfter time.Duration) {
 		b.avail--
 		return true, 0
 	}
-	ret := time.Duration(float64(time.Second) * (1 - b.avail) / b.rate)
-	return false, ret
+	return false, time.Duration(float64(time.Second) * (1 - b.avail) / b.rate)
 }
 
 // Refund returns one token taken by Allow, up to the burst. It undoes a
@@ -97,8 +94,6 @@ func NewConcurrency(limit int) *Concurrency {
 	return &Concurrency{ch: make(chan struct{}, limit), limit: limit}
 }
 
-// Acquire takes one slot non-blockingly. It returns a release function
-// (a no-op when unbounded) and ok; ok is false only when every slot is
 // InUse reports the slots held; 0 for an unbounded bound, which keeps
 // no count.
 func (c *Concurrency) InUse() int { return len(c.ch) }
@@ -106,6 +101,8 @@ func (c *Concurrency) InUse() int { return len(c.ch) }
 // Limit reports the bound; 0 is unbounded.
 func (c *Concurrency) Limit() int { return c.limit }
 
+// Acquire takes one slot without blocking. It returns a release function
+// (a no-op when unbounded) and ok; ok is false only when every slot is
 // held, which the caller maps to a 429.
 func (c *Concurrency) Acquire() (release func(), ok bool) {
 	if c.ch == nil {
@@ -145,10 +142,9 @@ func (b *Bucket) match(rate float64, burst int) bool {
 	return b.rate == rate && b.cap == float64(burst)
 }
 
-// Registry lazily materializes per-key limit state for authenticated
-// keys (PLAN §32, §34, §35). State is bounded by the finite key store:
-// only keys that passed authentication ever obtain a slot, and the
-// number of such keys is the number of configured keys.
+// Registry lazily materializes per-key limit state (PLAN §32, §34, §35).
+// Only keys that passed authentication obtain an entry, so the state is
+// bounded by the key store.
 type Registry struct {
 	mu    sync.Mutex
 	keys  map[string]*KeyState
@@ -159,7 +155,6 @@ type Registry struct {
 	carryConc map[string]*Concurrency
 }
 
-// NewRegistry builds an empty registry.
 func NewRegistry() *Registry {
 	return &Registry{keys: make(map[string]*KeyState)}
 }
@@ -271,10 +266,7 @@ func (r *Registry) build(key *auth.Key) *KeyState {
 	if key.Limits.RequestsPerSecond > 0 {
 		burst := derivedBurst(key.Limits.RequestsPerSecond, key.Limits.Burst)
 		b, err := NewBucket(key.Limits.RequestsPerSecond, burst)
-		if err != nil { // unreachable for store-validated keys: negative rates are
-			// rejected at the key-store boundary (auth.validateLimits), so this
-			// is a defensive fallback only; fail open rather than panic
-			ks.Bucket = nil
+		if err != nil { // unreachable: the rate is > 0
 			return ks
 		}
 		ks.Bucket = b
@@ -282,7 +274,7 @@ func (r *Registry) build(key *auth.Key) *KeyState {
 	return ks
 }
 
-// Size is the number of materialized key states (test/operational aid).
+// Size is the number of materialized key states.
 func (r *Registry) Size() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -296,13 +288,11 @@ type SourceState struct {
 	last time.Time
 }
 
-// SourceRegistry is a bounded, lazily-populated per-source pre-auth
-// limiter (PLAN §33). Unlike the key registry, sources are not bounded
-// by the key store: any IP can knock on the door, so the map is capped
-// and, when full, the least-recently-touched entry is evicted. A flood
-// of distinct addresses therefore cannot grow the process's memory
-// without bound, and a single host's flood is throttled before it can
-// drain the shared authenticated bucket.
+// SourceRegistry is the per-source pre-auth limiter (PLAN §33). Unlike
+// keys, sources are not bounded by the key store, so the map is capped
+// and, when full, an entry among the least recently touched is evicted: a
+// flood of distinct addresses cannot grow memory without bound, and one
+// host's flood is throttled before it drains the global bucket.
 type SourceRegistry struct {
 	mu    sync.Mutex
 	cap   int
@@ -372,11 +362,9 @@ func (r *SourceRegistry) Allow(ip string, now time.Time) (ok bool, retryAfter ti
 	return st.rate.Allow(now)
 }
 
-// evictProbeBudget bounds the work of one source eviction: when the map
-// is at its cap, Allow probes at most this many sources and evicts the
-// least-recently-touched one it saw (FIX-17), keeping eviction O(1)-ish
-// at the DefaultPreauthSources bound instead of a full-map scan per new
-// source.
+// evictProbeBudget bounds one eviction: it probes at most this many
+// sources and drops the least recently touched it saw (FIX-17), instead of
+// scanning the whole map for every new source.
 const evictProbeBudget = 64
 
 // evictOldest drops a source so the map stays bounded. It must be called
@@ -398,8 +386,7 @@ func (r *SourceRegistry) evictOldest() {
 	delete(r.srcs, oldest)
 }
 
-// Size is the number of materialized source states (test/operational
-// aid).
+// Size is the number of materialized source states.
 func (r *SourceRegistry) Size() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

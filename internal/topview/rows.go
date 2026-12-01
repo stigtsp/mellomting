@@ -3,6 +3,7 @@ package topview
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ import (
 // sortv lines up with the view's sort modes.
 type row struct {
 	id, name string
-	kind     string // key, server, model, request, usage, attn, log
+	kind     string // key, server, model, request, done, usage, day, attn, log
 	cells    []cell
 	sortv    []float64
 	shown    string // name as drawn, masked when redacting; see display
@@ -164,10 +165,11 @@ func (m *Model) show(ui *UIState, s string) string {
 // and text builders need not carry it; the values themselves stay as
 // they are for lookups and sorting.
 
-// name is a key's id or name, or an agent's name or namespace.
+// nameT masks a key's id or name, or an agent's name or namespace.
 func (m *Model) nameT(s string) string {
-	// The folded series of keys beyond the bound names nobody.
-	if m.redact && s != usagehist.OtherID { // the stats window folds under the same name
+	// The folded series of keys beyond the bound names nobody; the stats
+	// window folds under the same name as usage history.
+	if m.redact && s != usagehist.OtherID {
 		return Mask(s)
 	}
 	return s
@@ -187,7 +189,7 @@ func (m *Model) modelT(s string) string {
 	return s
 }
 
-// scan is text from outside that no field describes.
+// scanT masks text from outside that no field describes.
 func (m *Model) scanT(s string) string {
 	if m.redact {
 		return m.red.Scan(s)
@@ -239,7 +241,7 @@ func keyRows(m *Model) []row {
 				quota = cell{text: fmt.Sprintf("%3.0f%%", 100*f), meter: f}
 			}
 		}
-		meterCell := styled(fmt.Sprintf("%d", inflightN), term.Style{})
+		meterCell := txt(strconv.Itoa(inflightN))
 		if conc > 0 {
 			f := float64(inflightN) / float64(conc)
 			meterCell = cell{text: fmt.Sprintf("%d/%d", inflightN, conc), meter: f}
@@ -311,7 +313,7 @@ func modelRows(m *Model) []row {
 		names[id] = true
 	}
 	var rows []row
-	for _, name := range slices.Sorted(mapsKeys(names)) {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		h := m.get("model", name)
 		rps, tok := m.rate(h, attempted), m.rate(h, tokAll)
 		errMin, refMin := m.perMin(h, failed), m.perMin(h, refused)
@@ -343,16 +345,6 @@ func modelRows(m *Model) []row {
 			sortv: []float64{rps, tok, errMin, 0}})
 	}
 	return rows
-}
-
-func mapsKeys(m map[string]bool) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }
 
 // server is one row of the Servers view: a configured server or an
@@ -481,9 +473,8 @@ func serverRows(m *Model) []row {
 		if v, ok := m.percentile(h, 0.5); ok {
 			p50 = txt(dur(ms(v)))
 		}
-		kind := s.kind
 		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "server",
-			cells: []cell{txt(m.serverT(s.name)), styled(kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
+			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
 				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}
@@ -629,8 +620,8 @@ func usageTable(m *Model, which int) []usageRow {
 	return out
 }
 
-// unsorted is a list kept in time order, newest first: Usage by day,
-// finished requests.
+// unsorted is a list kept in time order: Usage by day and finished
+// requests newest first, Logs oldest first.
 func unsorted(ui *UIState) bool {
 	return (ui.View == Usage && ui.UsageDays) || (ui.View == Requests && ui.Finished) || ui.View == Logs
 }

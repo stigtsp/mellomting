@@ -46,10 +46,7 @@ type Req struct {
 	ResponseID string
 }
 
-// operation describes one allow-listed backend operation (PLAN §11.1).
-// routeKind says where an operation's target comes from. The two are
-// exhaustive and mutually exclusive, so one field states what two
-// complementary booleans used to.
+// routeKind says where an operation's target comes from.
 type routeKind int
 
 const (
@@ -60,6 +57,7 @@ const (
 	routeByResponseID
 )
 
+// operation describes one allow-listed backend operation (PLAN §11.1).
 type operation struct {
 	path     string // backend path
 	method   string
@@ -299,9 +297,6 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	// had none due.
 	out := result{status: 500, class: "internal_error", bytesIn: -1, usageStatus: accounting.UsageNone}
 	start := time.Now()
-	// The live view of this request, for `mellomting top`. Every exit
-	// path runs the deferred End, so the registry holds exactly the
-	// requests still in the daemon.
 	live := p.inflight.Begin(q.RequestID, q.Key.ID, q.Key.Name, q.Remote, userAgent(q.R), o.method+" "+o.path)
 	defer live.End()
 	defer func() {
@@ -361,8 +356,6 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	// happened before body acquisition (PLAN §10). The byte budget must
 	// stay reserved for as long as the body is in memory, so the release
 	// is deferred here rather than inside readBody.
-	var stream bool
-	var publicModel string
 	body, release, bodyErr := p.readBody(q, o)
 	defer release()
 	if bodyErr != nil {
@@ -387,7 +380,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		fail(*targetErr)
 		return
 	}
-	publicModel, stream = t.model, t.stream
+	publicModel, stream := t.model, t.stream
 	fixedBackend, outPath := t.backend, t.path
 	out.model = publicModel
 	out.modelKnown = p.router.Has(out.model)
@@ -429,9 +422,6 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		out.class = "client_canceled"
 		out.bytesOut = 0
 	}
-	// Picks of an attached backend that detached after selection. Nothing
-	// reached it, so they cost no attempt; each one is excluded from
-	// further selection, and the count is bounded regardless.
 	var prevAttempt string
 	countAttempt := func(name string) {
 		if out.attempts > 0 && name != prevAttempt {
@@ -440,6 +430,9 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 		out.attempts++
 		prevAttempt = name
 	}
+	// Picks of an attached backend that detached after selection. Nothing
+	// reached it, so they cost no attempt; each one is excluded from
+	// further selection, and the count is bounded regardless.
 	gone := 0
 	skipGone := func(name string) bool {
 		if gone++; gone > maxGonePicks {
@@ -668,8 +661,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 
 	// Budget exhausted or a non-retryable failure: emit the sanitized
 	// class of the last error (PLAN §43, §72). Exactly one error object
-	// is emitted per terminal error (X7), which one classification and
-	// one fail now make structural.
+	// is emitted per terminal error (X7).
 	if lastErr != nil {
 		f := classifyBackendError(lastErr)
 		if f.resp == errUpstreamRateLimited && lastRetryAfter != "" {
@@ -949,9 +941,6 @@ func (p *Proxy) sleepBackoff(ctx context.Context, attempt int) bool {
 	max := p.cfg.Retry.MaxBackoff.Duration()
 	for i := 1; i < attempt && d < max; i++ {
 		d *= 2
-		if d > max {
-			d = max
-		}
 	}
 	if d > max {
 		d = max
@@ -980,7 +969,7 @@ func (p *Proxy) sleepBackoff(ctx context.Context, attempt int) bool {
 // context.
 func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.CancelFunc, backendName, publicModel string, usage *accounting.Usage, injectedUsage bool, live *inflight.Request) (int, int, string) {
 	defer res.Close()
-	defer ucancel() // tear down the upstream on every exit path.
+	defer ucancel()
 	flusher, _ := q.W.(http.Flusher)
 	w := q.W
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1010,12 +999,10 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 
 	parser := newSSEParser(res.Body)
 
-	// One reader for the whole stream, rather than a goroutine, channel
-	// and timer per event. The reader waits for a token before each
+	// One reader for the whole stream. It waits for a token before each
 	// read, so it never runs ahead of the relay: exactly one event is
-	// resident at a time, as with the per-event goroutine, and the idle
-	// timer below bounds the read itself rather than the read plus the
-	// previous event's relay.
+	// resident at a time, and the idle timer below bounds the read itself
+	// rather than the read plus the previous event's relay.
 	//
 	// done is closed on every exit path below, so the reader can never
 	// block forever on a send the pump abandoned — an idle timeout
@@ -1075,8 +1062,6 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 			return 200, bytesOut, "client_canceled"
 		}
 
-		// Read the next event, enforcing upstream stream idle
-		// (PLAN §24).
 		var (
 			ev    []byte
 			rerr  error
@@ -1112,9 +1097,6 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 			continue
 		}
 
-		// The event's data payload is extracted once and shared by the
-		// affinity capture and the usage capture below; it used to be
-		// parsed out twice per event on Responses streams.
 		data, hasData := dataField(ev)
 
 		// Capture response IDs for affinity (PLAN §21.2). A backend
@@ -1345,7 +1327,6 @@ func responseIDFromData(data string) string {
 	if err := json.Unmarshal([]byte(data), &obj); err != nil {
 		return ""
 	}
-	// Prefer the nested response object.
 	if len(obj.Response) > 0 {
 		var nested struct {
 			ID string `json:"id"`
@@ -1354,13 +1335,9 @@ func responseIDFromData(data string) string {
 			return nested.ID
 		}
 	}
-	if obj.ID != "" {
-		return obj.ID
-	}
-	return ""
+	return obj.ID
 }
 
-// errBodyTooLarge is returned by readBodyLimited.
 var errBodyTooLarge = errors.New("body too large")
 
 // readBodyLimited reads a request body with a hard size bound
@@ -1618,13 +1595,9 @@ func windowLimits(l auth.KeyLimits) accounting.WindowLimit {
 	return accounting.WindowLimit{TokensPerHour: l.TokensPerHour, TokensPerDay: l.TokensPerDay}
 }
 
-// account settles token quota and (when enabled) enqueues a JSONL record
-// for one completed request (PLAN §39, §41, §42). Unknown usage on a
-// successful request conservatively charges the configured reservation;
-// the charged amount is recorded in charged_tokens so replay restores it
-// (PLAN §40). Errors settle nothing.
 // charged is the token count a finished request settles against quota
-// and records in accounting.
+// and records in accounting. Unknown usage on a successful request
+// conservatively charges the reservation; errors settle nothing.
 func charged(out result) int64 {
 	total := out.usage.Total
 	if out.usageStatus == accounting.UsageUnknown {
@@ -1661,6 +1634,9 @@ func charged(out result) int64 {
 // raises the estimate.
 const bytesPerInputToken = 4
 
+// account settles token quota and (when enabled) enqueues a JSONL record
+// for one completed request (PLAN §39, §41, §42). The charged amount is
+// recorded in charged_tokens so replay restores it (PLAN §40).
 func (p *Proxy) account(q *Req, o operation, start time.Time, out result) {
 	if p.quota == nil && p.acc == nil {
 		return

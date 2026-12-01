@@ -14,6 +14,13 @@ import (
 // (PLAN §21.1). The table is cleared on restart by design (PLAN §21.4).
 // The public model is stored because a pinned backend bypasses routing;
 // callers re-check it against the request's ACL and policy.
+type affinity struct {
+	mu    sync.Mutex
+	ttl   time.Duration
+	max   int
+	table map[affKey]affVal
+	now   func() time.Time
+}
 
 type affKey struct {
 	KeyID  string
@@ -24,14 +31,6 @@ type affVal struct {
 	Backend string
 	Model   string
 	Expiry  time.Time
-}
-
-type affinity struct {
-	mu    sync.Mutex
-	ttl   time.Duration
-	max   int
-	table map[affKey]affVal
-	now   func() time.Time
 }
 
 func newAffinity(ttl time.Duration, max int) *affinity {

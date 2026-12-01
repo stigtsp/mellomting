@@ -58,15 +58,6 @@ const (
 // pairDims are the dimension pairs Breakdown answers, first name first.
 var pairDims = [3][2]Dim{{ByKey, ByModel}, {ByKey, ByServer}, {ByModel, ByServer}}
 
-func addHour(hours map[int64]*Row, hour int64, row Row) {
-	b := hours[hour]
-	if b == nil {
-		b = &Row{}
-		hours[hour] = b
-	}
-	b.add(row)
-}
-
 // Dim is what totals are grouped by.
 type Dim int
 
@@ -354,7 +345,7 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		h.agentModels[rec.Model] = true
 	}
 	day := h.dayKey(rec.Time)
-	addDay(h.dayTotal, day, row)
+	addAt(h.dayTotal, day, row)
 	for d, id := range ids {
 		if id == "" {
 			continue
@@ -371,7 +362,7 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 				m[id] = days
 			}
 		}
-		addDay(days, day, row)
+		addAt(days, day, row)
 	}
 	if h.from.IsZero() || rec.Time.Before(h.from) {
 		h.from = rec.Time
@@ -402,7 +393,7 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 		// The pairs below use the folded name, which keeps their
 		// first half within maxIDs.
 		ids[d] = id
-		addHour(hours, hour, row)
+		addAt(hours, hour, row)
 	}
 	for p, dims := range pairDims {
 		a, b := ids[dims[0]], ids[dims[1]]
@@ -422,16 +413,17 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 				m[k] = hours
 			}
 		}
-		addHour(hours, hour, row)
+		addAt(hours, hour, row)
 	}
 	return rec.Time, true
 }
 
-func addDay(days map[int32]*Row, day int32, row Row) {
-	b := days[day]
+// addAt adds row to the bucket of one hour or day.
+func addAt[K comparable](buckets map[K]*Row, at K, row Row) {
+	b := buckets[at]
 	if b == nil {
 		b = &Row{}
-		days[day] = b
+		buckets[at] = b
 	}
 	b.add(row)
 }
@@ -494,7 +486,7 @@ func (h *History) Refresh(now time.Time) error {
 	return err
 }
 
-// prune drops hours that left the span.
+// prune drops the days and hours that left their spans.
 func (h *History) prune(now time.Time) {
 	firstDay := h.dayKey(h.dayBound(now))
 	for _, m := range h.days {

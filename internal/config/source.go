@@ -7,8 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // sourceServer is one inference server in the operator-facing source
@@ -417,12 +415,6 @@ func effectiveSource(doc sourceDoc, cfg *Config) effectiveDoc {
 		Servers:    servers,
 		Models:     models,
 	}
-}
-
-// MarshalEffectiveSource renders the effective source projection as
-// deterministic YAML.
-func (e effectiveDoc) MarshalEffectiveSource() ([]byte, error) {
-	return yaml.Marshal(e)
 }
 
 // effectiveAgents omits the agents block when agents are disabled, so a

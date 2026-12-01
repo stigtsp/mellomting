@@ -32,7 +32,6 @@ var (
 // sseParser reads one event at a time from an SSE stream.
 type sseParser struct {
 	br    *bufio.Reader
-	line  []byte
 	event []byte
 	have  bool
 }
@@ -59,7 +58,6 @@ func (p *sseParser) nextEvent() ([]byte, error) {
 						p.reset()
 						return nil, ErrSSEEventTooLarge
 					}
-					p.line = line
 					p.have = true
 					p.event = append(p.event, line...)
 				}
@@ -78,8 +76,7 @@ func (p *sseParser) nextEvent() ([]byte, error) {
 			p.reset()
 			return nil, err
 		}
-		p.line = line
-		if len(p.line) == 0 {
+		if len(line) == 0 {
 			// A blank line terminates the event (or is a separator in
 			// an empty stream). The event must include its own
 			// terminating blank line to be re-emitted verbatim.
@@ -91,30 +88,28 @@ func (p *sseParser) nextEvent() ([]byte, error) {
 			p.reset()
 			return out, nil
 		}
-		if len(p.event)+len(p.line)+2 > maxSSEEvent {
+		if len(p.event)+len(line)+2 > maxSSEEvent {
 			p.reset()
 			return nil, ErrSSEEventTooLarge
 		}
 		p.have = true
-		p.event = append(p.event, p.line...)
+		p.event = append(p.event, line...)
 		p.event = append(p.event, '\n')
 	}
 }
 
-// reset clears the accumulators for the next event. The buffers are
-// truncated rather than dropped so the next event does not regrow them
+// reset clears the accumulator for the next event. The buffer is
+// truncated rather than dropped so the next event does not regrow it
 // from zero capacity: nextEvent returns an independent copy of the
 // event, and a parser belongs to exactly one stream, so nothing outside
 // this parser can alias the retained memory.
 func (p *sseParser) reset() {
-	p.line = p.line[:0]
 	p.event = p.event[:0]
 	p.have = false
 }
 
-// readLine reads one line terminated by \n, \r, or \r\n (a trailing \r
-// is dropped in all cases; a lone \r is a spec-legal CR terminator,
-// T-X13). Lines are bounded by maxSSELine with a byte-wise scan. The
+// readLine reads one line terminated by \n, \r, or \r\n (a lone \r is
+// a spec-legal CR terminator, T-X13). Lines are bounded by maxSSELine with a byte-wise scan. The
 // final unterminated line is returned with io.EOF.
 func (p *sseParser) readLine() ([]byte, error) {
 	var line []byte
@@ -128,17 +123,9 @@ func (p *sseParser) readLine() ([]byte, error) {
 			return line, io.EOF
 		}
 		if err != nil {
-			if len(line) == 0 {
-				return nil, err
-			}
-			// Mid-line read failure: report the consumed bytes as an
-			// incomplete line (caller treats any error here as fatal).
 			return nil, err
 		}
 		if b == '\n' {
-			if len(line) > 0 && line[len(line)-1] == '\r' {
-				return line[:len(line)-1], nil
-			}
 			return line, nil
 		}
 		if b == '\r' {
@@ -162,7 +149,7 @@ func (p *sseParser) readLine() ([]byte, error) {
 // lines joined with \n). Returns ok=false for an event with no data.
 func dataField(event []byte) (string, bool) {
 	var sb bytes.Buffer
-	for line := range bytes.SplitSeq(TrimEventNewline(event), []byte("\n")) {
+	for line := range bytes.SplitSeq(bytes.TrimRight(event, "\n"), []byte("\n")) {
 		l, ok := bytes.CutPrefix(line, []byte("data:"))
 		if !ok {
 			continue
@@ -181,6 +168,3 @@ func dataField(event []byte) (string, bool) {
 	}
 	return sb.String(), true
 }
-
-// TrimEventNewline removes the trailing \n of the raw event bytes.
-func TrimEventNewline(event []byte) []byte { return bytes.TrimRight(event, "\n") }

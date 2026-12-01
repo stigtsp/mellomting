@@ -28,16 +28,6 @@ const (
 	usageEvery = 10 * time.Second
 )
 
-// poll reads the daemon once into m.
-func poll(ctx context.Context, src Source, m *Model) {
-	st, err := src.Stats(ctx, m.Since(), m.LogsAfter())
-	if err != nil {
-		m.Fail(err)
-		return
-	}
-	m.Apply(st)
-}
-
 type result struct {
 	st  adminapi.Stats
 	err error

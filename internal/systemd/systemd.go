@@ -40,26 +40,15 @@ const (
 	ACMEDropInPath = "/etc/systemd/system/mellomting.service.d/acme.conf"
 )
 
-// UnitName is the systemd unit basename (mellomting.service without the
-// suffix), i.e. the name passed to `systemctl enable --now`. It is derived
-// from UnitPath so it cannot diverge from the installed unit. It is
-// distinct from DefaultServiceUser (the account the daemon runs under) —
-// the two happen to share the string "mellomting" today but must not be
+// UnitName is the systemd unit basename, the name passed to `systemctl
+// enable --now`. It is distinct from DefaultServiceUser (the account the
+// daemon runs under): the two share a string today and must not be
 // conflated.
 const UnitName = "mellomting"
 
-// configMaxBytes bounds the size of an existing config read by the D15
-// auth-path source parse (referencedAuthPaths). It mirrors the config
-// loader's own size cap so a hostile or accidental huge file cannot make
-// provisioning allocate unboundedly.
-const configMaxBytes = 1 << 20
-
 // usersStub is the empty key store the installer writes when no users file
-// exists. It is the minimal valid on-disk record (version 1, no keys) — an
-// empty store is explicitly valid (T-M10) and the daemon fails closed (401
-// for every request) until an operator creates a key — with a note that
-// the key subcommands own the file. A test asserts the stub round-trips
-// auth.LoadUsers.
+// exists. An empty store is valid (T-M10): the daemon answers 401 to every
+// request until an operator creates a key.
 const usersStub = auth.EmptyUsers
 
 // dirSpec describes an operational directory the daemon needs but does not
@@ -110,8 +99,7 @@ type Report struct {
 //  8. systemctl daemon-reload so the unit and drop-in are picked up.
 //
 // Except for the unit, logrotate and ACME drop-in, which are rewritten from
-// the embedded copies, every step is create-only-if-absent. It reports what
-// was done so the installer can say what was set up and what was left.
+// the embedded copies, every step is create-only-if-absent.
 func (p *Provision) Run() (r Report, err error) {
 	if err := p.preflight(preflightEnv{
 		goos:          runtime.GOOS,
@@ -150,10 +138,6 @@ func (p *Provision) Run() (r Report, err error) {
 	if err != nil {
 		return Report{}, err
 	}
-	// Auth artifacts follow D15: a freshly written scaffold gets the
-	// fixed default pepper and empty users file; a pre-existing config is
-	// operator-managed and we create a missing fixed default artifact
-	// only when that config explicitly names its exact default path.
 	r.PepperCreated, r.UsersCreated, err = ensureAuthArtifacts(r.ConfigCreated, ConfigPath, UsersPath, PepperPath, 0, gid)
 	if err != nil {
 		return Report{}, err
@@ -195,12 +179,10 @@ func ensureFile(path string, mode os.FileMode, uid, gid int, content func() (str
 		if !st.Mode().IsRegular() {
 			return false, fmt.Errorf("refusing to use %q: it is not a regular file", path)
 		}
-		// The content is the operator's, but the ownership is the
-		// installer's business: a file written earlier by `init` (or by
-		// an older installer) is root:root 0600, which the service
-		// account cannot read, and the unit then fails to start with a
-		// permission error that names no cause. Re-assert owner and mode
-		// exactly as ensureDir does for the directories.
+		// The content is the operator's, the ownership the installer's:
+		// a file written earlier by `init` is root:root 0600, which the
+		// service account cannot read, and the unit then fails to start
+		// with a permission error that names no cause.
 		if err := reassertOwnership(path, st, mode, uid, gid); err != nil {
 			return false, err
 		}
@@ -339,7 +321,7 @@ func referencedAuthPaths(path string) (usersFile, pepperFile string, err error) 
 
 // decodeConfigSource decodes the YAML source of an existing config into
 // out without validating it: a regular file (never a symlink), read up
-// to configMaxBytes.
+// to the config loader's own size cap.
 func decodeConfigSource(path string, out any) error {
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -353,12 +335,12 @@ func decodeConfigSource(path string, out any) error {
 		return err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, configMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, config.MaxFileBytes+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > configMaxBytes {
-		return fmt.Errorf("%q exceeds maximum size of %d bytes", path, configMaxBytes)
+	if len(data) > config.MaxFileBytes {
+		return fmt.Errorf("%q exceeds maximum size of %d bytes", path, config.MaxFileBytes)
 	}
 	return yaml.NewDecoder(bytes.NewReader(data)).Decode(out)
 }
@@ -442,7 +424,6 @@ func (p *Provision) preflight(env preflightEnv) error {
 	return nil
 }
 
-// checkHost validates the host-level preconditions only.
 func (p *Provision) checkHost(env preflightEnv) error {
 	if env.goos != "linux" {
 		return fmt.Errorf("install --systemd requires a Linux host (got %q)", env.goos)
@@ -573,10 +554,8 @@ func ensureDir(path string, mode os.FileMode, uid, gid int) error {
 	return nil
 }
 
-// writeFileAtomic writes content to path atomically (a temp file in the
-// destination directory, fsynced, then renamed over path) with a fixed
-// mode. It refuses to replace an existing symlink or non-regular file,
-// and never leaves a partial destination on failure.
+// writeFileAtomic writes content to path through securefile.Replace,
+// creating the parent directory first.
 func writeFileAtomic(content, path string, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -48,10 +48,9 @@ func ReportFile(path string) (*Report, error) {
 				order = append(order, ku)
 			}
 			ku.Requests++
-			// FIX-07/N4: clamp each field with the X11 bounds
-			// before satAdd so a corrupt line (e.g. a negative
-			// token count from a pre-fix binary) can never blow
-			// the aggregate up to MaxInt64 or wrap it.
+			// Clamped before satAdd so a corrupt line (a negative
+			// count from a pre-fix binary) cannot saturate or wrap
+			// the aggregate (FIX-07/N4).
 			ku.InputTokens = satAdd(ku.InputTokens, clampUsage(rec.InputTokens))
 			ku.OutputTokens = satAdd(ku.OutputTokens, clampUsage(rec.OutputTokens))
 			ku.TotalTokens = satAdd(ku.TotalTokens, clampUsage(rec.TotalTokens))

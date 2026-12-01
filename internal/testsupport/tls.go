@@ -16,10 +16,8 @@ import (
 )
 
 // CertOptions states which names a test certificate must cover. They are
-// explicit because the three copies this replaces each covered a
-// different subset — one DNS-only, one IP-only, one both — so a caller
-// that needs hostname verification and a caller that needs IP
-// verification were silently exercising different things.
+// explicit so a test that verifies a hostname and one that verifies an IP
+// cannot silently exercise different things.
 type CertOptions struct {
 	CommonName string
 	DNSNames   []string
@@ -63,8 +61,6 @@ func WriteSelfSignedCert(t *testing.T, dir string, opts CertOptions) (certPath, 
 		t.Fatal(err)
 	}
 
-	// Unique per call: two certificates written into one directory must
-	// not clobber each other, which fixed names would do silently.
 	certDir, err := os.MkdirTemp(dir, "cert-")
 	if err != nil {
 		t.Fatal(err)

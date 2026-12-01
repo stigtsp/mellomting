@@ -10,7 +10,7 @@
 // Passive health (PLAN §70): a backend that fails at the connection
 // level is marked temporarily unavailable with an exponentially growing
 // cooldown that resets on the first observed success. The state is
-// bounded (one entry per configured backend).
+// bounded: one entry per routable backend.
 package routing
 
 import (
@@ -66,7 +66,7 @@ type Target struct {
 	Type string
 }
 
-// replica is one configured backend behind a public model.
+// replica is one backend behind a public model.
 type replica struct {
 	name     string
 	upstream string
@@ -243,8 +243,8 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 }
 
 // New builds a Router from validated configuration (PLAN §93).
-// inflight reports current per-backend load for the *-inflight
-// strategies; it may be nil (treated as zero load).
+// inflight reports current per-backend load for least-inflight; it may
+// be nil (treated as zero load).
 func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 	if len(cfg.Models) == 0 && !cfg.Agents.Enabled {
 		return nil, errors.New("routing: at least one public model is required")
@@ -297,7 +297,7 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 	}
 	cands := make([]int, 0, len(entry.replicas))
 	for i, rep := range entry.replicas {
-		if excluded(exclude, rep.name) || r.health.unavailable(rep.name) {
+		if slices.Contains(exclude, rep.name) || r.health.unavailable(rep.name) {
 			continue
 		}
 		cands = append(cands, i)
@@ -309,23 +309,18 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 	pick := cands[0]
 	switch entry.strategy {
 	case "single":
-		pick = cands[0]
 	case "round-robin":
 		r.rrMu.Lock()
 		r.rr[publicModel]++
 		n := r.rr[publicModel] - 1
 		r.rrMu.Unlock()
 		// Rotate over the whole replica ring and take the first
-		// eligible one, rather than indexing into the candidate slice.
-		// The counter is shared per model while the candidate set
-		// shrinks with exclusions and health cooldowns, so indexing by
-		// len(cands) locks the counter's parity onto a subset: with the
-		// proxy's retry loop (one Select per attempt, with a growing
-		// exclude list) three equal replicas received 200/400/600 of
-		// 1200 picks, and with two replicas one never saw a first
-		// attempt at all. Rotating over the full ring keeps the
-		// counter's meaning independent of how many replicas happen to
-		// be eligible.
+		// eligible one, rather than indexing into cands. The counter is
+		// shared per model while cands shrinks with exclusions and
+		// cooldowns, so indexing by len(cands) locks the counter's
+		// parity onto a subset: under the proxy's retry loop three
+		// equal replicas received 200/400/600 of 1200 picks, and with
+		// two replicas one never saw a first attempt.
 		start := int(n % uint64(len(entry.replicas)))
 		for k := range entry.replicas {
 			if i := (start + k) % len(entry.replicas); slices.Contains(cands, i) {
@@ -334,13 +329,11 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 			}
 		}
 	case "least-inflight":
-		best := cands[0]
 		for _, i := range cands[1:] {
-			if r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[best].name) {
-				best = i
+			if r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[pick].name) {
+				pick = i
 			}
 		}
-		pick = best
 	default:
 		// New validates the strategy against config.SupportedStrategies,
 		// but that coupling is one-directional: a name added there but
@@ -358,11 +351,7 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 	}, nil
 }
 
-func excluded(exclude []string, name string) bool {
-	return slices.Contains(exclude, name)
-}
-
-// Has reports whether the public model exists (without saying more).
+// Has reports whether the public model exists.
 func (r *Router) Has(publicModel string) bool {
 	_, ok := r.lookup(publicModel)
 	return ok
@@ -466,18 +455,11 @@ type hState struct {
 type health struct {
 	mu     sync.Mutex
 	now    func() time.Time
-	base   time.Duration
-	max    time.Duration
 	states map[string]*hState
 }
 
 func newHealth(now func() time.Time) *health {
-	return &health{
-		now:    now,
-		base:   healthBaseCooldown,
-		max:    healthMaxCooldown,
-		states: make(map[string]*hState),
-	}
+	return &health{now: now, states: make(map[string]*hState)}
 }
 
 func (h *health) unavailable(name string) bool {
@@ -497,8 +479,7 @@ func (h *health) recordFailure(name string) {
 	}
 	s.streak++
 	shift := min(s.streak-1, healthShiftCap)
-	cooldown := min(h.base<<shift, h.max)
-	s.until = h.now().Add(cooldown)
+	s.until = h.now().Add(min(healthBaseCooldown<<shift, healthMaxCooldown))
 }
 
 func (h *health) recordSuccess(name string) {

@@ -116,7 +116,7 @@ func serveCmd(args []string) int {
 	// known whether an admin socket will serve it; it is dropped below if
 	// none does.
 	logs := logging.NewRing()
-	log, err := newDaemonLogger(cfg, logs)
+	log, err := logging.NewWithRing(os.Stdout, cfg.Logging.Level, cfg.Logging.Format, logs)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: invalid logging configuration: %v\n", err)
 		return 1
@@ -218,14 +218,13 @@ func serveCmd(args []string) int {
 			return 1
 		}
 	}
-	// FIX-05/M19: there is deliberately NO deferred os.Remove of the Unix
-	// socket path here. Go's net.UnixListener already unlinks the socket
-	// when the listener is closed, and Shutdown/Close close it at the
-	// start of the grace period (T-L11's liveness check at serve.go:396
-	// stays). A deferred os.Remove fires only after serve() returns — up
-	// to grace_period later — against whatever then owns the path,
-	// unlinking a start-before-stop / blue-green replacement's fresh
-	// socket and taking it off the path while its process keeps running.
+	// FIX-05/M19: there is deliberately no deferred os.Remove of the Unix
+	// socket path. net.UnixListener unlinks the socket when it is closed,
+	// and Shutdown/Close close it at the start of the grace period. A
+	// deferred os.Remove would fire after serve returns, up to
+	// grace_period later, against whatever then owns the path: a
+	// start-before-stop replacement's fresh socket, taken off the path
+	// while its process keeps running.
 
 	if !config.TLSConfigured(cfg.Server.TLS) && !config.ACMEConfigured(cfg.Server.TLS) &&
 		cfg.Server.Listen.Network == "tcp" &&
@@ -251,9 +250,7 @@ func serveCmd(args []string) int {
 	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
 		_ = ln.Close()
-		if adminLn != nil {
-			_ = adminLn.Close()
-		}
+		closeAdmin()
 		if httpLn != nil {
 			_ = httpLn.Close()
 		}
@@ -359,8 +356,7 @@ func serveCmd(args []string) int {
 		case <-usersPoll.C:
 			d.refreshUsers(false)
 		case err := <-errCh:
-			// Serve returns before the drain only on failure; the drain
-			// still runs, so buffered accounting is flushed.
+			// Serve returns before the drain only on failure.
 			log.Error("server stopped", "error_class", "server", "error", err)
 			exitCode, stopping = 1, true
 		case err := <-httpErr:
@@ -531,31 +527,15 @@ func serveAttach(cfg *config.Config, log *slog.Logger) int {
 	return 0
 }
 
-// newDaemonLogger builds the structured logger per PLAN §43, copying
-// what it writes into logs for top.
-func newDaemonLogger(cfg *config.Config, logs *logging.Ring) (*slog.Logger, error) {
-	return logging.NewWithRing(os.Stdout, cfg.Logging.Level, cfg.Logging.Format, logs)
-}
-
 // applySandbox builds the post-startup policy from the validated
 // configuration and enforces it on every runtime thread (PLAN §55-63,
-// §95). It runs after all listener/secret file descriptors are settled
-// and before the listener accepts (PLAN §57 step 19); no client request
-// may be processed before it returns nil in required mode.
+// §95). It runs after all listener and secret file descriptors are
+// settled and before the listener accepts (PLAN §57 step 19, §59).
 //
-// Mode semantics (PLAN §55):
-//   - "disabled":     no sandbox; an informational log.
-//   - "best-effort":  enforce the full policy, or continue with a
-//     warning when the policy cannot be applied. The daemon never runs
-//     under a partially degraded policy.
-//   - "required":     enforce the full policy or fail startup. It never
-//     falls back to the library's BestEffort() downgrade, which could
-//     degrade to no protection (PLAN §55 step 5).
-//
-// The policy is the minimal post-startup right set (PLAN §58): read the
-// users file (SIGHUP reload, PLAN §30), write the accounting log, and
-// connect to the configured backend TCP ports. Secrets are preloaded
-// and their FDs closed before this runs (PLAN §59).
+// Modes (PLAN §55): disabled applies nothing; best-effort enforces the
+// full policy or continues with a warning, never a partial policy;
+// required enforces it or fails startup, never falling back to the
+// library's BestEffort() downgrade (PLAN §55 step 5).
 func applySandbox(cfg *config.Config, listeners []net.Addr, log *slog.Logger) error {
 	return enforceSandbox(platformSandbox(cfg), cfg, listeners, log)
 }
@@ -656,11 +636,9 @@ func platformSandbox(cfg *config.Config) sandboxBackend {
 		// Enforce at the highest ABI supported by both the kernel and
 		// the pinned library (PLAN §55 step 3).
 		//
-		// On non-Linux builds Apply always returns a non-nil error by
-		// design (PLAN §7 fail-closed), so the nil check is statically
-		// "always true" there; staticcheck reports SA4023 only under
-		// GOOS=darwin and is scoped to the linux build in the quality
-		// gate (see AGENTS.md).
+		// Off Linux, Apply always fails (PLAN §7), so enforceSandbox's
+		// nil check is always true there: the SA4023 that AGENTS.md
+		// calls a known non-issue.
 		apply: func(r sandbox.Report, p sandbox.Policy) error {
 			return landlock.Apply(min(r.KernelABI, landlock.MaxABI), p)
 		},
@@ -739,7 +717,7 @@ func backendBaseURLs(cfg *config.Config) []string {
 	return urls
 }
 
-// buildListener creates the ingress listener (PLAN §8).
+// buildListener binds the ingress or the admin socket (PLAN §8).
 func buildListener(l config.Listen) (net.Listener, error) {
 	switch l.Network {
 	case "unix":
@@ -1257,14 +1235,11 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		return nil, fmt.Errorf("routing: %w", err)
 	}
 
-	// Token accounting (PLAN §37-42). Token quotas are always enforced
-	// (T-M5): the quota tracker is in-memory and independent of JSONL
-	// persistence, so accounting.enabled:false can no longer silently
-	// void per-key token budgets. accounting.enabled only controls
-	// whether usage records are written and replayed at startup. Startup
-	// is fail-closed: an unusable accounting file is a startup error
-	// rather than a silent reset.
-
+	// Token accounting (PLAN §37-42). The quota tracker is in-memory and
+	// independent of the JSONL, so quotas are enforced whether or not
+	// accounting is enabled (T-M5); accounting.enabled only controls
+	// whether usage records are written and replayed at startup. An
+	// unusable accounting file is a startup error, not a silent reset.
 	quota := accounting.NewQuota()
 	var writer *accounting.Writer
 	if cfg.Accounting.Enabled {

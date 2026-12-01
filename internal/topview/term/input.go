@@ -32,7 +32,7 @@ type Key struct {
 // Decode turns terminal input into keys. rest is an incomplete sequence
 // to prepend to the next read. A lone ESC stays in rest: it may start a
 // sequence whose remainder has not arrived, so the caller waits briefly
-// (50 ms) and then calls Flush.
+// and then calls Flush.
 func Decode(buf []byte) (keys []Key, rest []byte) {
 	for len(buf) > 0 {
 		k, n, ok := decodeOne(buf)

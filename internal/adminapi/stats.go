@@ -33,10 +33,10 @@ type Stats struct {
 	// inflight.RecentCap; empty from a daemon without the ring.
 	Recent []inflight.Finished `json:"recent,omitempty"`
 	// Logs is the daemon's log records after the logs_after the request
-	// gave (none without it), oldest first, at most MaxLogBytes of them; LogsFirst is the
-	// oldest record the daemon still holds, so a reader further behind
-	// knows it missed some. Both are empty from a daemon without the
-	// log ring.
+	// gave (none without it), oldest first, at most MaxLogBytes of them;
+	// LogsFirst is the oldest record the daemon still holds, so a reader
+	// further behind knows it missed some. Both are empty from a daemon
+	// without the log ring.
 	Logs      []logging.Entry `json:"logs,omitempty"`
 	LogsFirst uint64          `json:"logs_first,omitempty"`
 }

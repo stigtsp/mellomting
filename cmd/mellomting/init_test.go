@@ -151,14 +151,14 @@ func TestParseInitListen(t *testing.T) {
 		raw  string
 		want initListener
 	}{
-		{"IPv4 loopback", "127.0.0.1:8080", initListener{Network: "tcp", Address: "127.0.0.1:8080", Host: "127.0.0.1", Port: 8080}},
-		{"IPv6 loopback", "[::1]:8080", initListener{Network: "tcp", Address: "[::1]:8080", Host: "::1", Port: 8080}},
-		{"IPv4 non-loopback", "192.168.1.20:8080", initListener{Network: "tcp", Address: "192.168.1.20:8080", Host: "192.168.1.20", Port: 8080, AllowPlaintext: true}},
-		{"IPv4 wildcard", "0.0.0.0:8080", initListener{Network: "tcp", Address: "0.0.0.0:8080", Host: "0.0.0.0", Port: 8080, AllowPlaintext: true}},
-		{"IPv6 wildcard", "[::]:8080", initListener{Network: "tcp", Address: "[::]:8080", Host: "::", Port: 8080, AllowPlaintext: true}},
-		{"empty host", ":8080", initListener{Network: "tcp", Address: ":8080", Port: 8080, AllowPlaintext: true}},
-		{"Unix socket", "/absolute/path/mellomting.sock", initListener{Network: "unix", Address: "/absolute/path/mellomting.sock", Path: "/absolute/path/mellomting.sock"}},
-		{"leading zero port", ":08080", initListener{Network: "tcp", Address: ":8080", Port: 8080, AllowPlaintext: true}},
+		{"IPv4 loopback", "127.0.0.1:8080", initListener{Network: "tcp", Address: "127.0.0.1:8080"}},
+		{"IPv6 loopback", "[::1]:8080", initListener{Network: "tcp", Address: "[::1]:8080"}},
+		{"IPv4 non-loopback", "192.168.1.20:8080", initListener{Network: "tcp", Address: "192.168.1.20:8080", AllowPlaintext: true}},
+		{"IPv4 wildcard", "0.0.0.0:8080", initListener{Network: "tcp", Address: "0.0.0.0:8080", AllowPlaintext: true}},
+		{"IPv6 wildcard", "[::]:8080", initListener{Network: "tcp", Address: "[::]:8080", AllowPlaintext: true}},
+		{"empty host", ":8080", initListener{Network: "tcp", Address: ":8080", AllowPlaintext: true}},
+		{"Unix socket", "/absolute/path/mellomting.sock", initListener{Network: "unix", Address: "/absolute/path/mellomting.sock"}},
+		{"leading zero port", ":08080", initListener{Network: "tcp", Address: ":8080", AllowPlaintext: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

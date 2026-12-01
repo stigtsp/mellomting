@@ -12,11 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"slices"
 
 	"mellomting/internal/landlock"
 	"mellomting/internal/sandbox"
@@ -651,7 +650,7 @@ func within(base, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// validACMEDomain accepts a lower-case LDH hostname. Upper case is refused
+// validHostName accepts a lower-case LDH hostname. Upper case is refused
 // rather than folded so the configured name is the name in the certificate
 // and in the storage path.
 func validHostName(d string) bool {
@@ -1055,7 +1054,7 @@ func validateBackends(backends map[string]Backend, bn BackendNetwork, optional b
 		}
 
 		// A trailing colon splits cleanly into a host and an empty port,
-		// so it must be rejected explicitly. backend.parseBaseURL
+		// so it must be rejected explicitly. backend.ParseBaseURL
 		// refuses it too; catching it here keeps `config check` from
 		// blessing a configuration `serve` then refuses.
 		host, port, err := net.SplitHostPort(u.Host)

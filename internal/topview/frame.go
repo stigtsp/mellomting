@@ -63,10 +63,9 @@ func Frame(m *Model, ui UIState, w, h int) *term.Screen {
 		f.banner(top)
 		return s
 	}
-	switch ui.View {
-	case Overview:
+	if ui.View == Overview {
 		f.overview(top)
-	default:
+	} else {
 		f.table(top)
 	}
 	f.banner(top)
@@ -174,20 +173,19 @@ func (f *frame) header() int {
 	pw := (f.w - 2) / 2
 	reason, _ := m.refusalReason(g, 10)
 	compRate, offRate := m.rate(g, succeeded), m.rate(g, offered)
-	full5 := func(fn func(b *stats.BucketExport) float64) []float64 { return g.values(m.seq, window, fn) }
 	// Failures are on the summary line below; the subtitle has room for
 	// one figure.
-	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", full5(succeeded), 0, num)
+	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", m.spark(g, succeeded), 0, num)
 	// Tokens are prompt and output together, as in every table; a
 	// surge of long prompts loads a server as much as long answers do.
-	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), full5(tokAll), term.Ansi256(141), num)
+	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), m.spark(g, tokAll), term.Ansi256(141), num)
 	f.panel(1, 1+gh, pw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+num(m.rate(g, bytesIn))+" · out "+num(m.rate(g, bytesOut)),
-		full5(func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), size)
+		m.spark(g, func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), size)
 	refSub := "nothing refused"
 	if reason != "" {
 		refSub = "← " + limitName(reason)
 	}
-	f.panel(1+pw, 1+gh, f.w-2-pw, gh, "refused/s", num(m.rate(g, refused)), refSub, full5(refused), term.Ansi256(203), num)
+	f.panel(1+pw, 1+gh, f.w-2-pw, gh, "refused/s", num(m.rate(g, refused)), refSub, m.spark(g, refused), term.Ansi256(203), num)
 
 	// The summary line names what the graphs cannot.
 	var b strings.Builder

@@ -325,9 +325,8 @@ func newHTTP01Server(h http.Handler, log *slog.Logger) *http.Server {
 // newHandshakeLog is the ingress ErrorLog. A public TLS port sees scanners
 // all day, each failed handshake one line otherwise, and with ACME every
 // handshake for a name without a certificate fails too, so handshake
-// errors are logged once per handshakeLogEvery,
-// with a count of those held back. Every other server error passes
-// straight through.
+// errors are logged once per handshakeLogEvery, with a count of those
+// held back. Every other server error passes straight through.
 func newHandshakeLog(log *slog.Logger, now func() time.Time) *stdlog.Logger {
 	return stdlog.New(&handshakeWriter{log: log, now: now}, "", 0)
 }
