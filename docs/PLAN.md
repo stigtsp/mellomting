@@ -3030,7 +3030,9 @@ address must work. `security.backend_network` governs backends only.
 ```
 
 Directories are 0700 and created at startup only, since the sandbox denies
-mkdir; files are 0600. Each file is written to a fresh `O_EXCL` temporary,
+mkdir; files are 0600. An existing `storage_dir`, issuer or domain
+directory owned by another user, or writable by group or others, is
+refused rather than tightened. Each file is written to a fresh `O_EXCL` temporary,
 fsynced and renamed into place; the directory is not fsynced, so a power
 cut can lose the last write, which the attempts rule above treats as a
 failure. A certificate is saved chain, then key, then metadata. A crash

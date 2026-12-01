@@ -614,6 +614,48 @@ func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
 	}
 }
 
+// A directory someone else could write into is refused, not tightened: what
+// was planted there before would still be read.
+func TestOpenStoreRefusesWritableDirs(t *testing.T) {
+	root := t.TempDir()
+	issuer := filepath.Join(root, IssuerDir(testDirectory))
+	dom := filepath.Join(issuer, "a.example")
+	if err := os.MkdirAll(dom, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{root, issuer, dom} {
+		for _, mode := range []os.FileMode{0o770, 0o707} {
+			if err := os.Chmod(p, mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenStore(root, testDirectory, []string{"a.example"}); err == nil || !strings.Contains(err.Error(), "writable") {
+				t.Errorf("%s at %04o: err = %v", p, mode, err)
+			}
+			if err := os.Chmod(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := OpenStore(root, testDirectory, []string{"a.example"}); err != nil {
+		t.Fatalf("private dirs refused: %v", err)
+	}
+}
+
+func TestRequireOwnDirOwner(t *testing.T) {
+	// The owner check reads the uid from the stat; root's own directory
+	// stands in for another user's unless the test runs as root.
+	if os.Geteuid() == 0 {
+		t.Skip("running as root")
+	}
+	fi, err := os.Stat("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireOwnDir("/", fi); err == nil || !strings.Contains(err.Error(), "owned by") {
+		t.Fatalf("directory owned by root accepted: %v", err)
+	}
+}
+
 func TestOpenStoreTightensDirModes(t *testing.T) {
 	root := t.TempDir()
 	issuer := filepath.Join(root, IssuerDir(testDirectory))

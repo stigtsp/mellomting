@@ -71,7 +71,9 @@ type Store struct {
 
 // OpenStore creates storageDir/<issuer>/<domain> (0700) for every domain.
 // Directories are made here and nowhere
-// else: the sandbox applied afterwards denies mkdir.
+// else: the sandbox applied afterwards denies mkdir. Existing ones must be
+// owned by the effective user and not writable by group or others; a group
+// or world read bit is tightened.
 func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error) {
 	if !filepath.IsAbs(storageDir) {
 		return nil, fmt.Errorf("acme storage_dir %q is not absolute", storageDir)
@@ -84,6 +86,15 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 	}
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, fmt.Errorf("acme storage: %w", err)
+	}
+	// storage_dir may be a symlink (P1's check in serve has compared what
+	// it resolves to); the directories below it may not.
+	fi, err := os.Stat(s.parent)
+	if err != nil {
+		return nil, fmt.Errorf("acme storage: %w", err)
+	}
+	if err := requireOwnDir(s.parent, fi); err != nil {
+		return nil, err
 	}
 	if err := requireDir(s.root); err != nil {
 		return nil, err
@@ -113,6 +124,9 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 		case !fi.IsDir():
 			return nil, fmt.Errorf("acme storage: %s is not a directory", dir)
 		default:
+			if err := requireOwnDir(dir, fi); err != nil {
+				return nil, err
+			}
 			if err := os.Chmod(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("acme storage: %w", err)
 			}
@@ -128,6 +142,19 @@ func requireDir(p string) error {
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("acme storage: %s is not a directory", p)
+	}
+	return requireOwnDir(p, fi)
+}
+
+// requireOwnDir refuses a directory another user could have put files in:
+// one owned by someone else, or writable by group or others. What is found
+// there is read as Mellomting's own state.
+func requireOwnDir(p string, fi fs.FileInfo) error {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("acme storage: %s is owned by uid %d, not this process's %d", p, st.Uid, os.Geteuid())
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("acme storage: %s has mode %04o: it must not be writable by group or others", p, fi.Mode().Perm())
 	}
 	return nil
 }
