@@ -16,6 +16,10 @@
 
 - Only the supported inference endpoints are forwarded. Backend admin paths,
   including `/metrics`, are inaccessible through the proxy.
+- `/robots.txt`, and `/` when `server.root` is set, answer without
+  authentication and before rate limiting, like the health endpoints. Their
+  answers are constants from configuration; nothing from the request reaches
+  them, so `/` cannot become an open redirect.
 - Client credentials and proxy identity headers are stripped before forwarding.
   Backend credentials come from configured files.
 - Requests, responses, headers, SSE events, connections, concurrency, queues,
@@ -40,8 +44,28 @@ Certificates and keys are loaded before sandbox activation. They must be
 regular files no larger than 1 MiB; the final path component cannot be a
 symlink. Private keys must have restricted permissions.
 
-Automatic certificate issuance (ACME) is not supported. A trusted reverse
-proxy can terminate TLS and forward to a Unix socket or loopback listener.
+`server.tls.acme` obtains and renews certificates over HTTP-01 instead. It
+is a convenience, not the hardened profile. With it:
+
+- **Port 80** is a separate server with no API route: it answers pending
+  challenges only for a configured Host, serves `robots.txt`, refuses
+  `/v1/` with 403 so a key sent over plain HTTP is not carried into working,
+  and redirects other `GET`/`HEAD` to HTTPS on a configured domain, never
+  one taken from the request. It has short timeouts, no request body and
+  its own connection cap.
+- **Capabilities:** `CAP_NET_BIND_SERVICE` comes from a unit drop-in written
+  only for `tls.acme`. serve binds ports 80 and 443, then clears every
+  capability set on every thread, so the confined process holds none. On
+  Linux this needs a build without cgo; a cgo build refuses `tls.acme`.
+- **The CA client** connects only to the directory URL's host and port,
+  refuses redirects, bounds every response and paces itself to one request a
+  second, so no failure can flood the CA.
+- **Storage:** certificate and account keys are written mode `0600` under
+  `storage_dir`.
+
+A trusted reverse proxy terminating TLS in front of a Unix socket or
+loopback listener remains the stronger profile: it keeps the sandbox
+narrower (below) and port 80 out of the proxy.
 
 ## Sandbox
 
@@ -71,6 +95,11 @@ are accepted. It restricts the daemon to the resources it still needs:
   policy. DNS over TCP is not granted, so a lookup whose UDP reply is
   truncated fails.
 - Accept requests on listeners opened at startup.
+- With `tls.acme` only: read, write, create and remove regular files in
+  `storage_dir` (no directories; on macOS it can also be listed); connect
+  to the CA's port, which the TCP rule allows to any host, so the CA
+  client's host check is the control; and resolve names as above, when the
+  directory URL names a host, as Let's Encrypt's does.
 
 No execution rights are granted. From ABI 6 (Linux 6.12) Landlock also
 restricts signals and abstract Unix sockets to processes outside its domain;
@@ -116,9 +145,9 @@ Operational logs are structured JSON. Prompts, responses, API keys, backend
 credentials, and raw backend errors are not logged. Client errors use the
 OpenAI JSON error format without stack traces, paths, or backend hostnames.
 
-Two narrow exceptions exist, both carrying only a backend's own `error.type`,
-`error.code` and `error.message`, each bounded and stripped of control
-characters. At `logging.level: debug` a rejected request also logs that
+Two narrow exceptions exist for backends, both carrying only a backend's
+own `error.type`, `error.code` and `error.message`, each bounded and
+stripped of control characters. At `logging.level: debug` a rejected request also logs that
 triple; because such a message can quote the request that caused it, it must
 not be enabled where logs are exported under a policy that assumes prompts
 never appear in them. And by default the same message is appended to the
@@ -129,13 +158,22 @@ relay happened and its size. Set `relay_upstream_errors: false` on a server
 whose messages should not reach clients, such as a third-party gateway, whose
 rate-limit text can name the account behind the injected credential.
 
+With ACME, a failed attempt logs the CA's problem type and detail at warn,
+or at error when it needs the operator or the renewal is overdue. Without a
+problem document the detail is the client's error text, which can quote the
+CA's response. It is capped at 512 bytes with challenge tokens and key
+authorizations removed. A CA's answer carries no client data. Private keys, the EAB MAC key,
+tokens and key authorizations are never logged.
+
 The admin socket, on by default at `/run/mellomting/admin.sock`, exposes
 active request metadata, including client addresses and token usage. Its mode
 is `0600`; only the service account and root can read it. While it is open,
 the daemon also polls each server's load report (`GET /metrics`, or Ollama's
 `/api/ps`) with that server's credential; `metrics: false` on a server stops
 that, for example for a third-party gateway. Set
-`server.admin_socket: disabled` to turn both off.
+`server.admin_socket: disabled` to turn both off. With ACME the socket also
+accepts `POST /acme/retry` (`mellomting acme retry`), which only clears a
+domain's backoff; the order ceilings and the CA's `Retry-After` still apply.
 
 ## Deployment and builds
 

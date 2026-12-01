@@ -91,7 +91,7 @@ contrib/           coding agent integrations: opencode plugin, pi
 ```
 
 Internal packages (create files as phases land, in PLAN §78):
-`accounting`, `apierr`, `auth`, `backend`, `config`, `discovery`,
+`accounting`, `acme`, `apierr`, `auth`, `backend`, `config`, `discovery`,
 `httpapi`, `landlock`, `limiter`, `logging`, `proxy`,
 `launchd`, `routing`, `sandbox`, `seatbelt`, `securefile`, `systemd`,
 `testsupport`,
@@ -133,8 +133,9 @@ daemon would really apply even where applying is refused.
 
 - Prefer the Go standard library. Allowed dependencies are those justified in
   PLAN §88 (`gopkg.in/yaml.v3`, `github.com/landlock-lsm/go-landlock`,
-  `golang.org/x/sys` if required). Every new dependency needs a documented
-  reason; pin Landlock to a reviewed release.
+  `golang.org/x/sys` if required, `github.com/mholt/acmez/v3` for its `acme`
+  package only). Every new dependency needs a documented reason; pin
+  Landlock and acmez to reviewed releases.
 - Keep interfaces narrow; avoid interface-heavy architecture for internal
   code with a single implementation (PLAN §79).
 - Use Go's `net/http` server; do not embed a full web server or framework.
@@ -269,11 +270,22 @@ Attached backends are marked
 untrusted: the proxy bounds their usage claims and response headers. `mellomting
 top` lists attachments from the admin socket.
 
-Shelved beyond the first release: the qualifier framework (PLAN §96) and
-native ACME (PLAN §68). Neither has a key in the source schema, so a
-configuration naming one is refused by the strict decoder as an unknown
-field — that rejection is the whole mechanism, and there is no separate
-runtime check to keep in step with it.
+ACME (PLAN §68): `internal/acme` obtains and renews one certificate per
+domain over HTTP-01 with acmez's `acme` package, behind a host-pinned,
+rate-limited CA client, one order at a time, under persisted backoff and
+order ceilings that a restart never resets. `serve` binds `:80` for a
+handler that has no API route, then drops `CAP_NET_BIND_SERVICE` (granted
+by `deploy/mellomting-acme.conf`, which `install --systemd` writes only
+for `tls.acme`) from every thread before the sandbox, which gains
+`storage_dir` and the CA's port. A cgo build refuses `tls.acme` on Linux.
+`mellomting acme retry` clears a backoff over the admin socket; `top
+--once` shows certificate state. `/robots.txt` and the optional
+`server.root` answer on any ingress, ACME or not.
+
+Shelved beyond the first release: the qualifier framework (PLAN §96). It
+has no key in the source schema, so a configuration naming it is refused by
+the strict decoder as an unknown field — that rejection is the whole
+mechanism, and there is no separate runtime check to keep in step with it.
 
 Remaining deferred work (later phases): optional stickiness (PLAN §20);
 defence-in-depth review (PLAN §98). (The §30 SIGHUP users-file reload is

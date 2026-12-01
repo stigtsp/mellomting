@@ -365,7 +365,8 @@ on any host with Go; it fetches nfpm through `go run`. The package installs:
 On install it creates the `mellomting` service account and the configuration,
 log, and state directories with the same owners and modes as
 `install --systemd`. It writes nothing into `/etc/mellomting` and neither
-enables nor starts the service. Generate the configuration and auth files in
+enables nor starts the service, and it does not install the ACME capability
+drop-in (see [ACME certificates](#acme-certificates)). Generate the configuration and auth files in
 place, create a key, then start the service:
 
 ```sh
@@ -395,6 +396,73 @@ download against the published sums:
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
+
+## ACME certificates
+
+With `server.tls.acme` (see [Configuration](CONFIGURATION.md#listener-and-tls))
+Mellomting gets its certificates from an ACME CA over HTTP-01 and serves
+them without a reverse proxy, taking ports 80 and 443. Before enabling it:
+
+- **DNS.** Point both the A and the AAAA record of every domain at this
+  host, or remove the AAAA record. Validators prefer IPv6 and fall back to
+  IPv4 only on a timeout, so a stale AAAA record fails every time.
+- **Port 80 from everywhere.** The CA validates from several vantage points
+  at once, so do not allow-list addresses or geo-block port 80. Port 80
+  answers only challenges and `robots.txt`, refuses `/v1/` with a message
+  to use HTTPS, and redirects everything else to HTTPS.
+- **Staging first.** Set `directory_url` to Let's Encrypt staging,
+  `https://acme-staging-v02.api.letsencrypt.org/directory`, until a
+  certificate arrives, then remove it. Production starts with a fresh
+  attempt record, and the untrusted staging certificate is served until the
+  production one arrives.
+- **Capability.** On Linux, binding ports below 1024 needs
+  `CAP_NET_BIND_SERVICE`. `sudo mellomting install --systemd` writes the
+  drop-in `/etc/systemd/system/mellomting.service.d/acme.conf` that grants it
+  when the configuration already has `tls.acme`, and removes it again once
+  `tls.acme` is gone. When you enable ACME later, or installed the Debian
+  package (which does not install the drop-in), copy
+  `deploy/mellomting-acme.conf` from the source tree to that path, then run
+  `sudo systemctl daemon-reload` and restart. serve drops the capability
+  once both ports are bound.
+- **Without root.** A per-user daemon on Linux can bind the ports only after
+  lowering the sysctl `net.ipv4.ip_unprivileged_port_start` to the lowest
+  port it listens on (80), which applies to every user on the host. macOS
+  allows the binds as is.
+
+Issuance runs in the background and never blocks startup. Until a domain has
+a certificate, TLS handshakes for it fail. To see each domain's state:
+
+```sh
+mellomting top --once
+```
+
+prints, after the snapshot, each domain's expiry, renewal time, next attempt
+and last error (output piped from `top` does too; the interactive view does
+not). The daemon logs `acme certificate obtained` with the next renewal time,
+`acme attempt failed` at warn with the CA's problem, and an error when a
+renewal is overdue, the CA's answer needs the operator, an order ceiling is
+reached, or a certificate expired.
+
+Failures back off to once a day, and a restart does not reset that, so after
+fixing the cause (DNS, a firewall, a CAA record), ask the daemon to try now:
+
+```sh
+sudo mellomting acme retry llm.example.net   # or no domain for all of them
+```
+
+This goes over the admin socket, so it does not work with
+`server.admin_socket: disabled`. The order ceilings and any `Retry-After`
+from the CA still apply; PLAN §68 lists them.
+
+Let's Encrypt no longer sends expiry emails. Monitor certificate expiry from
+outside the host, as you would any other public endpoint.
+
+ACME widens the sandbox: the daemon may read, write, create and remove files
+in `storage_dir`, connect to the CA's port (443 for Let's Encrypt) on any
+host, and resolve names, which on Linux means reading most of `/etc`. The
+CA client itself refuses every host but the CA's. Where that matters, keep
+Mellomting on a Unix socket or loopback listener behind Caddy or nginx,
+which remains the stronger profile; see [Hardening](../HARDENING.md).
 
 ## Model metadata
 
@@ -435,8 +503,8 @@ output caps and which models reason, and none of them needs
 
 ## Health, logs, and usage
 
-`/healthz` and `/readyz` are available without authentication. All inference
-requests require an API key. Unsupported routes, including backend admin
+`/healthz`, `/readyz`, `/robots.txt` and, when `server.root` is set, `/` are
+available without authentication. All inference requests require an API key. Unsupported routes, including backend admin
 paths such as `/metrics`, return `404`.
 
 Operational logs are structured JSON to stdout/stderr. API keys, prompts,
@@ -629,6 +697,11 @@ admin socket unavailable`).
   an appropriate service group. The setup commands create these modes for you.
 - Key changes not taking effect: check the daemon logs for a reload error
   and confirm the key command uses the same configuration as the daemon.
+- ACME certificate missing: run `mellomting top --once` for the domain's
+  last error, fix the cause, then `mellomting acme retry`. A `permission
+  denied` binding port 80 or 443 at startup means the capability drop-in
+  or, for a per-user daemon, the sysctl is missing (see
+  [ACME certificates](#acme-certificates)).
 - `mellomting top` cannot reach the daemon: check that it reads the same
   configuration the daemon was started with, and the daemon log for `default
   admin socket unavailable`; outside the systemd unit, set

@@ -180,7 +180,7 @@ its own connection cap (64) so idle connections cannot starve the ingress
 of file descriptors.
 
 - Requests whose target is not origin-form (absolute-form, CONNECT,
-  `OPTIONS *`): 400.
+  `OPTIONS *`) or contains `#`: 400.
 - `GET /.well-known/acme-challenge/<token>`: answered only when the token
   is pending in this process and the Host header (port stripped, compared
   case-insensitively) is a configured domain. The body is the key

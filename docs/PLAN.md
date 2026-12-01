@@ -141,7 +141,9 @@ The initial product MUST NOT contain:
 
 - a web dashboard;
 - an HTTP management API (the agent attach path, §104, is not one: it
-  carries inference traffic only and changes nothing);
+  carries inference traffic only and changes nothing; nor is the admin
+  socket's `POST /acme/retry`, §43.2, which is off the ingress and only
+  clears an ACME backoff schedule);
 - browser login/session handling;
 - OAuth/OIDC;
 - PostgreSQL;
@@ -436,7 +438,7 @@ Reasons:
 - easier MPTCP control;
 - easier protocol fuzzing.
 
-Optional ACME can later use Caddy's `certmagic` library without embedding the Caddy server.
+Native ACME (§68) uses the `acme` package of acmez (§88), not a server.
 
 ## 9.1 HTTP limits
 
@@ -592,6 +594,20 @@ merely because the backend happens to expose them.
 The daemon reading a server's `/metrics` (or Ollama's `/api/ps`) itself,
 for `mellomting top` (§43.2), is not forwarding: no client request reaches
 those paths, and nothing read there is returned to a client.
+
+Two exact paths answer on every ingress before admission, rate limiting and
+authentication, `GET`/`HEAD` only (other methods 405), and reveal nothing
+about backends or keys (§69):
+
+- `/robots.txt`: a fixed body that disallows everything.
+- `/`, only when `server.root` is set: a 302 to the configured URL, or the
+  configured text as `text/plain`. Both send `X-Content-Type-Options:
+  nosniff` and `Cache-Control: no-store`. Nothing from the request reaches
+  the answer, so it cannot become an open redirect. Unset, `/` is 404.
+
+They are independent of TLS and ACME. With `tls.acme`, the port-80 listener
+(§68) is a separate `http.Server` with its own handler, so no ingress route
+is reachable over plain HTTP.
 
 ## 11.4 Decision endpoint
 
@@ -1930,6 +1946,17 @@ length, and MUST NOT carry the text there: the text goes to the client that
 sent the request, about that request, and the default log stays free of
 prompts (§24). The text is on the debug line.
 
+A second carve-out covers ACME (§68). A failed issuance attempt logs the
+CA's problem `type` and `detail` at `warn`, or at `error` when the problem
+needs the operator or the renewal time has passed. Without a problem
+document, `detail` is the client library's error text, which can quote
+part of a CA response body. Either way it is capped at 512 bytes without
+cutting a URL in two (Let's Encrypt's unpause link is useless halved), and
+the attempt's challenge tokens and key authorizations are replaced before
+it is logged. What licenses this is that a CA's answer carries no client
+data. Private keys, the account key, the EAB MAC key, tokens and key
+authorizations are never logged.
+
 Map backend failures into sanitized error classes such as:
 
 ```text
@@ -1977,6 +2004,14 @@ server admission, cooldowns); and each server's own load report. `seq` is
 the newest complete second; a client passes it back to get only newer
 buckets, and a daemon restart (a new `started_ms`) means asking again with
 `since=0`.
+
+With `tls.acme` it also serves `GET /acme`, each domain's certificate state
+(valid until, renewal time, next attempt, last error), and `POST
+/acme/retry`, the one route on the socket that changes anything: it clears
+a domain's backoff schedule and nothing else, so the order ceilings and the
+CA's `Retry-After` still hold (§68). `top --once`, and `top` writing to
+anything but a terminal, print the certificate state; the interactive view
+does not show it in v1.
 
 A request a limit turns away is a refusal, counted apart from errors and
 from completed requests, with the limit that refused it: it never enters the
@@ -2425,6 +2460,26 @@ Strict sequence:
 
 No client request may be processed before step 18 succeeds.
 
+With `tls.acme` (§68) the sequence gains four steps:
+
+```text
+ 4a. on Linux, refuse a cgo build before any socket is bound
+ 9a. read ca_root_file and the EAB MAC key, create the storage
+     directories, load the account, stored certificates and attempt records
+13a. bind :80 (MPTCP off), after the ingress
+13b. on Linux, clear the permitted, effective, inheritable and ambient
+     capability sets on every thread
+```
+
+Step 13b exists because `CAP_NET_BIND_SERVICE` is needed only for the two
+binds, and Landlock cannot be relied on to forbid later binds: `best-effort`
+mode and ABIs below 4 have no network rules, and Landlock never covers UDP.
+It goes through `syscall.AllThreadsSyscall`, which the Go runtime refuses
+when cgo is linked; hence 4a. Without `tls.acme` neither runs. At step 19
+the port-80 server starts first, then the ingress, then the issuance
+goroutine, whose first order needs port 80 answering. Issuance never blocks
+startup.
+
 ---
 
 # 58. Landlock filesystem policy
@@ -2453,10 +2508,24 @@ READ:
                                      matching. A denied read silently falls
                                      back to 127.0.0.1:53. Seatbelt grants the
                                      mDNSResponder socket instead, which is
-                                     how Go resolves on macOS.
+                                     how Go resolves on macOS. The ACME
+                                     directory URL naming a host also
+                                     grants it.
 
 WRITE:
     accounting destination only if opened/reopened by pathname
+
+READ, WRITE, CREATE, REMOVE regular files:
+    ACME storage_dir                 only with tls.acme. Landlock: ReadFile,
+                                     WriteFile, MakeReg, RemoveFile. No
+                                     MakeDir (directories exist from startup),
+                                     no Refer (renames stay in one directory,
+                                     and ABI 1 cannot express Refer), no
+                                     Truncate (temporaries are created fresh),
+                                     no ReadDir. Seatbelt: file-read* (which
+                                     also lists the directory),
+                                     file-write-data, and create and unlink
+                                     limited to regular files.
 
 EXECUTE:
     nowhere
@@ -2531,6 +2600,12 @@ Allowing TCP destination port 8001 does not mean only `127.0.0.1:8001`.
 
 External address restrictions are therefore still required.
 
+With `tls.acme` the policy also allows the ACME directory URL's port (443
+for Let's Encrypt). That opens the port to every destination; the control
+is the CA client, which refuses any request not addressed to the directory
+URL's scheme, host and port (§68). The port-80 listener is in the policy's
+listeners, so Seatbelt keeps accepting on it; neither backend grants a bind.
+
 ---
 
 # 61. Multipath TCP
@@ -2591,6 +2666,7 @@ The standard Mellomting deployment should therefore avoid requiring UDP at all:
 If future go-landlock versions expose UDP restrictions, evaluate and add them.
 
 Remote DNS/provider mode necessarily has a wider sandbox and should be documented as such.
+Native ACME (§68.9) is such a mode: the CA is named by host.
 
 ---
 
@@ -2639,6 +2715,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadOnlyPaths=/etc/mellomting
 ReadWritePaths=/var/log/mellomting /var/lib/mellomting
 ```
+
+With `tls.acme` a drop-in adds `CAP_NET_BIND_SERVICE` to the bounding and
+ambient sets for the two binds, and serve drops it before the sandbox
+(§68.2).
 
 Test each directive on supported distributions.
 
@@ -2696,8 +2776,6 @@ Mellomting should not promise to sandbox vLLM itself.
 
 # 67. Native TLS
 
-Support static TLS earlier than ACME.
-
 Static TLS is enabled by the presence of its two file fields; there is no
 `mode` field:
 
@@ -2712,52 +2790,250 @@ server:
 ```
 
 Both fields are required together; one without the other is invalid. An empty
-TLS block enables nothing. `mode` and ACME-shaped source fields are rejected
-as unknown. TLS remains invalid on a Unix socket.
+TLS block enables nothing. `mode` is rejected as unknown. TLS remains invalid
+on a Unix socket.
 
 Load cert/key before Landlock.
 
 Certificate reload can require process restart in v1.
 
+`tls.acme` (§68) is the sibling that obtains certificates instead of
+loading them. It is refused together with `cert_file`/`key_file`.
+
 ---
 
-# 68. Optional ACME
+# 68. Native ACME
 
-> **Status: shelved for the first release.** The v1 source schema has no
-> `tls.mode` key (static TLS is `cert_file`/`key_file` alone), so an
-> `acme` configuration is refused by the strict decoder as an unknown
-> field at `config check` time. That rejection is the whole mechanism:
-> there is no ACME code and no separate runtime refusal. This design is
-> retained for a later release, which re-adds the schema and the runtime
-> together.
+Native ACME lets Mellomting face the internet without a reverse proxy: it
+obtains and renews its own certificates over HTTP-01 and owns ports 80 and
+443. It is opt-in (`server.tls.acme`) and a convenience, not the
+recommended hardened deployment: it widens the sandbox (below), and an
+external Caddy or nginx terminating TLS in front of a Unix socket or
+loopback listener remains the strongest profile.
 
-Native ACME is a convenience feature, not the recommended hardened deployment.
+The design record, with the rejected alternatives, is
+`docs/superpowers/specs/2026-12-01-acme-http01-design.md`. The code is
+`internal/acme`; the policy constants are in `internal/acme/policy.go`.
 
-If implemented, use Caddy's `certmagic` library rather than embedding the complete Caddy server.
+Not supported: DNS-01, TLS-ALPN-01, wildcard and IP-address certificates,
+ACME profiles, a configurable challenge port, several instances sharing a
+storage directory, issuance at handshake time, OCSP stapling, and any
+automatic fallback to another CA.
 
-Example:
+## 68.1 Configuration
 
 ```yaml
 server:
+  listen:
+    network: tcp
+    address: ":443"
   tls:
-    mode: acme
-    hostname: llm.example.net
-    email: admin@example.net
+    acme:
+      domains: [llm.example.net, api.example.net]
+      email: ops@example.net                 # optional
+      directory_url: https://acme-v02.api.letsencrypt.org/directory  # default
+      storage_dir: /var/lib/mellomting/acme  # default for a system install
+      eab:                                   # optional, both fields together
+        key_id: kid-123
+        mac_key_file: /etc/mellomting/acme-eab.key
+      ca_root_file: /etc/mellomting/ca.pem   # optional, replaces system roots for the CA
 ```
 
-ACME complicates confinement because renewal requires:
+`domains` is the only required field. Validation fails closed:
 
-- persistent writable state;
-- outbound CA connectivity;
-- possibly ports 80/443.
+- `acme` needs a TCP listener whose port is not 80, and is refused together
+  with `cert_file`/`key_file`.
+- `domains`: 1 to 10 lower-case LDH names; no IP literal, `*`, trailing dot
+  or duplicate. Upper case is refused rather than folded, so the configured
+  name is the name in the certificate and the storage path.
+- `directory_url`: `https`, without userinfo, query or fragment. One
+  containing `staging` logs a startup warning that its certificates are not
+  trusted.
+- `storage_dir`, `ca_root_file`, `eab.mac_key_file`: absolute. The MAC key
+  file follows the secret-file rules (§26, §28) and holds the base64url key.
+- `storage_dir` defaults to `/var/lib/mellomting/acme` when the
+  configuration is the system one, else `$XDG_STATE_HOME/mellomting/acme`.
+  `config check` warns when a system install names one outside
+  `/var/lib/mellomting`, which the unit's `ProtectSystem=strict` leaves
+  read-only, and fails on a Linux cgo build (§57 step 4a).
 
-In particular, permitting arbitrary TCP port 443 in Landlock is not a useful destination restriction by itself.
+## 68.2 Ports and capabilities
 
-Therefore:
+The unit keeps `CapabilityBoundingSet=` empty. The drop-in
+`deploy/mellomting-acme.conf`, installed as
+`/etc/systemd/system/mellomting.service.d/acme.conf`, adds
+`CAP_NET_BIND_SERVICE` to the bounding and ambient sets. `install
+--systemd` writes it when the configuration has `tls.acme`, and removes it
+when `tls.acme` is gone and the file is still the shipped one; a changed
+file is left with a warning. The Debian package does not install it.
 
-- make ACME optional;
-- document the wider sandbox;
-- recommend external Caddy/nginx for the strongest profile.
+serve binds the ingress and `:80` (all addresses, both families, MPTCP
+off), then clears every capability set on every thread (§57 step 13b), so
+the confined process holds none whatever the sandbox mode or ABI. A
+permission error on either bind names the drop-in, or for a per-user
+install the sysctl `net.ipv4.ip_unprivileged_port_start`. macOS lets an
+unprivileged process bind low ports; Seatbelt refuses binds after startup.
+
+## 68.3 The port-80 listener
+
+Its own `http.Server`, not the ingress mux, with fixed short timeouts, a
+small header limit, no request body and its own connection cap, so idle
+connections there cannot use up the descriptors the ingress needs. In
+order:
+
+- A target that is not origin-form (absolute-form, `CONNECT`, `OPTIONS *`),
+  or that contains `#`: 400. A conforming client never sends `#`; a hostile
+  one would otherwise put a fragment into `Location`.
+- `/.well-known/acme-challenge/<token>`: `GET` only (405 otherwise). The key
+  authorization, as `text/plain`, only when the token is base64url, pending
+  in this process, and the Host header (port and one trailing dot stripped,
+  compared case-insensitively) is a configured domain. Anything else: 404.
+- `GET`/`HEAD /robots.txt`: the ingress's fixed body.
+- Any path that is under `/v1/` after path cleaning, any method: 403 with a
+  fixed text saying to use HTTPS. A client sending its key over plain HTTP
+  is told, not carried into working by a redirect. Cleaning catches `//v1/`
+  and `/./v1/`, which the API would answer once on HTTPS.
+- Other `GET`/`HEAD`: 308 to `https://<host>[:port]<path>[?query]`, built
+  from the escaped path and raw query, never from `RequestURI`. `<host>` is
+  the Host header only when it names a configured domain, else the first
+  configured domain, so `Location` never carries a host an attacker chose;
+  the ingress port is added when it is not 443.
+- Anything else: 405.
+
+## 68.4 Certificates
+
+One certificate per domain, each with its own ECDSA P-256 key, renewal time
+and attempt record, so one broken name never blocks another. Each CSR has
+one DNS SAN and no CN. A new certificate is used only if it parses, its key
+matches and its only name is its domain; one whose validity starts in the
+future is stored and served from its start time, and a CA `Date` more than
+a minute from the local clock logs a clock-skew error.
+
+`GetCertificate` looks the SNI name up in an atomically swapped table; no
+SNI, or an unknown name, gets the first configured domain that has a
+certificate. TLS 1.2 is the minimum. Until a domain has a certificate its
+handshakes fail; handshake errors are logged at most once a minute, since
+a public `:443` sees scanners all day. An expired certificate keeps being
+served while renewal retries. When `directory_url` changes, still-valid
+certificates stored under the previous issuer are served until the new
+issuer's arrive.
+
+## 68.5 Renewal
+
+Each domain has one stored renewal time, recomputed only when its inputs
+change:
+
+- With ARI (RFC 9773): a random time inside the CA's window, stored with
+  the window in `certificate.json`, redrawn only when the window changes.
+- Without: when one third of the lifetime remains, or one half for
+  certificates valid under 10 days.
+- Never later than when one tenth remains, whatever ARI says.
+
+A 10-minute tick compares wall-clock time with each renewal time, so a
+suspend or clock correction is caught. ARI is re-read every 6 hours plus up
+to 30 minutes of jitter, or at its `Retry-After` clamped to 1-24 hours. A
+renewal order carries `replaces`; on `alreadyReplaced`, or a refusal of the
+replacement, it is retried once without.
+
+## 68.6 Not flooding the CA
+
+Whatever goes wrong (DNS elsewhere, port 80 blocked, a full disk, a restart
+loop, a misbehaving CA or library), Mellomting stays far inside Let's
+Encrypt's limits:
+
+- **Request rate below the library.** The CA client's transport admits one
+  request a second, burst 5, across all domains. No loop in acmez or
+  Mellomting can exceed it; net/http may still resend a request once on a
+  stale keep-alive connection. Polls are 2 s apart for at most 2 minutes,
+  and an attempt has 5 minutes.
+- **One order at a time.** A single goroutine owns all issuance and the
+  store, taking due domains in configuration order.
+- **Attempts persist.** `attempts.json` (consecutive failures, next attempt,
+  order times of the last day, the CA's `Retry-After`) is written when a
+  domain's directory is created and before every order; if that write
+  fails, no order is placed. A missing or unreadable record therefore means
+  a lost write and counts as a failure just now, and a restart never resets
+  the backoff.
+- **Schedule.** After a failure: 10 minutes, 1 hour, 6 hours, then daily.
+- **Ceilings.** Per domain at most 3 orders in any rolling hour and 10 in
+  any rolling day; across all domains at most 10 an hour. Reaching one logs
+  an error and waits.
+- **The CA's word wins.** A `Retry-After` on a failed request (rate
+  limiting, 429, 503) delays the next attempt at least that long, capped at
+  seven days. It is persisted apart from the backoff, and `acme retry` never
+  clears it.
+- **Operator-class errors** (`unauthorized`, `rejectedIdentifier`, `caa`,
+  `badCSR`, `externalAccountRequired`, `accountDeactivated`) go straight to
+  the daily retry.
+- **Account.** The key is written before registering, and registration
+  counts as an attempt. `accountDoesNotExist` (a reset private CA)
+  re-registers once, inside the ceilings.
+- **Interrupted orders.** The order URL and the new certificate key are
+  stored in `order.json` before finalizing, and the next attempt resumes
+  that order instead of placing another. A stored order is cleared only on
+  a definite answer from the CA; one refused with rate limiting is kept,
+  not replaced by a new order. One that fails to resume 3 times, or is older
+  than 7 days, is given up.
+- **No duplicates.** An order is placed only when a domain has no usable
+  certificate or its renewal time has come. A certificate that cannot be
+  written is served from memory and not reordered before its renewal time;
+  a restart during a disk failure can still cost one duplicate.
+- **Retry after a fix.** `mellomting acme retry [domain]` asks the daemon,
+  over the admin socket (§43.2), to clear the backoff schedule. The ceilings
+  and the CA's `Retry-After` still apply.
+
+## 68.7 The CA client
+
+acmez (§88) gets Mellomting's `http.Client`: the system roots loaded before
+the sandbox, or `ca_root_file` instead of them; MPTCP off; redirects
+refused; every response body bounded at 1 MiB, failing rather than
+truncating. Every request (directory, account, order, authorization,
+challenge, certificate, ARI) is pinned to the directory URL's scheme, host
+and port; any other URL fails without a connection. No address class is
+refused, since the operator named the host and a private CA on a private
+address must work. `security.backend_network` governs backends only.
+
+## 68.8 Storage
+
+```text
+<storage_dir>/
+  <issuer>/              directory URL host (with a port other than 443) and path, "/" as "-"
+    account.key          PEM
+    account.json         account URL
+    <domain>/
+      certificate.pem    chain
+      certificate.key    PEM
+      certificate.json   not-after, ARI window, chosen renewal time
+      order.json         in-flight order URL and its new key, while one exists
+      attempts.json
+```
+
+Directories are 0700 and created at startup only, since the sandbox denies
+mkdir; files are 0600. Each file is written to a fresh `O_EXCL` temporary,
+fsynced and renamed into place; the directory is not fsynced, so a power
+cut can lose the last write, which the attempts rule above treats as a
+failure. A certificate is saved chain, then key, then metadata. A crash
+between the first two leaves the new chain beside the old key; loading then
+tries the key still in `order.json`, which is cleared only after the save
+succeeds. Metadata whose expiry is not the chain's is ignored. A domain is a
+directory name only after validation. Removing a domain from the
+configuration stops serving and renewing it; its directory stays.
+
+## 68.9 Sandbox
+
+With `tls.acme` the policy gains `storage_dir` (§58), TCP connect to the
+directory URL's port (§60), name resolution when the directory URL names a
+host (§58; on Linux, read access to the resolver configuration's
+directories, usually all of `/etc`), and the port-80 listener. Without it
+the policy, unit, capabilities and listeners are unchanged.
+
+## 68.10 Logging and status
+
+Info: certificate obtained (domain, issuer host, not-after, next renewal),
+account registered. Warn: a failed attempt, with the CA's problem (§43).
+Error: a failure after the renewal time or needing the operator, a ceiling
+reached, clock skew, expiry. Certificate state is on the admin socket
+(§43.2), not `/readyz`.
 
 ---
 
@@ -2801,6 +3077,9 @@ Do not return:
 - verbose failure stacks.
 
 Detailed backend status belongs in logs, not a public endpoint.
+
+`/robots.txt` and, when configured, `/` (§11.3) are the only other
+unauthenticated ingress paths, and follow the same rule.
 
 ---
 
@@ -3262,8 +3541,7 @@ server, least-inflight when several), and `policy` (optional). `backends:` and
 
 Static TLS uses the presence of its two file fields with no `mode` field; both
 `cert_file` and `key_file` are required together, an empty TLS block enables
-nothing, and `mode`/`acme` source fields are rejected. Native ACME remains
-shelved.
+nothing, and `mode` is rejected. `acme` is the sibling for native ACME (§68).
 
 ## 77a.6 Deterministic normalization (D12)
 
@@ -3407,6 +3685,13 @@ internal/
     client.go
     conn.go
 
+  acme/           # §68: issuance, renewal, storage, port-80 handler
+    manager.go
+    policy.go
+    storage.go
+    transport.go
+    http.go
+
   discovery/
     discovery.go
 
@@ -3504,6 +3789,9 @@ Responses response-ID extraction
 qualifier structured verdict parser
 OpenAI-style error rewriting
 backend error diagnostic extraction
+ACME port-80 redirect host (FuzzRedirectHost)
+ACME attempts.json (FuzzLoadAttempts)
+ACME certificate.json (FuzzLoadCertMeta)
 ```
 
 Fuzz with arbitrary bytes.
@@ -3960,8 +4248,7 @@ Do not implement streaming output block in this phase.
 
 # 97. Phase 6 — TLS convenience
 
-This phase ships static TLS only (PLAN §67). ACME is shelved for the first
-release (PLAN §68).
+This phase ships static TLS (PLAN §67) and, later, native ACME (PLAN §68).
 
 Implement:
 
@@ -3969,12 +4256,8 @@ Implement:
 - TLS tests;
 - secure TLS defaults.
 
-Shelved with ACME beyond the first release, to evaluate later:
-
-- CertMagic ACME;
-- persistent certificate storage;
-- renewal under Landlock;
-- additional egress required.
+ACME brought persistent certificate storage, renewal under the sandbox and
+egress to the CA; §68 records how each is bounded.
 
 Reverse-proxy TLS remains the recommended hardened deployment.
 

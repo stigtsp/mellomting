@@ -35,9 +35,19 @@ This summarizes the threats and limits defined in [the design](docs/PLAN.md).
 5. Local users are untrusted unless they are root or the service account.
    The admin socket that `mellomting top` reads is on by default; it is
    `0600` and off the ingress, because it shows every caller's address,
-   user agent and token use (PLAN §43). Without `--config`, root reads only
+   user agent and token use (PLAN §43). Its one write, `POST /acme/retry`,
+   only clears an ACME backoff schedule. Without `--config`, root reads only
    `/etc/mellomting`, and a per-user configuration that someone else owns
    or can write is refused (PLAN §77a.1).
+
+6. With `tls.acme` (PLAN §68) the proxy faces the internet on ports 80 and
+   443. The unauthenticated surface is the health endpoints, `/robots.txt`
+   and an optional `/` on the ingress, and on port 80 challenge answers,
+   `robots.txt`, a 403 for `/v1/` and redirects to HTTPS. None of them reads
+   a backend or key, and no redirect target comes from the request. The CA
+   is trusted to issue for the configured names; the proxy trusts nothing
+   else in its answers and caps its own request rate and order count so a
+   fault cannot turn into a flood.
 
 ## What the sandbox does not solve
 
@@ -47,8 +57,13 @@ accounting file descriptor, configured backend ports, backend credentials
 already in memory, anything the configured destination policy allows, and,
 when a backend is named by hostname, the resolver: on Linux, read access to
 the directories holding the resolver configuration, usually all of `/etc`.
-Keep backend credentials in protected files referenced by configuration,
-rather than in the YAML itself.
+With `tls.acme`, add the certificate and account keys in `storage_dir`
+(read, write, create and remove), TCP connect to the CA's port on any host
+(the TCP rule names a port; only the CA client's host check narrows it),
+and the resolver access above. The capability used to bind ports 80 and 443
+is dropped before the sandbox, so it is not among them. Keep backend
+credentials in protected files referenced by configuration, rather than in
+the YAML itself.
 
 ## Out of scope
 

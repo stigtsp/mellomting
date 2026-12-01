@@ -183,6 +183,60 @@ server:
 Both files are required. TLS requires version 1.2 or newer. Restart after
 replacing a certificate. TLS cannot be configured on a Unix listener.
 
+To have Mellomting obtain and renew certificates itself over ACME HTTP-01
+instead, from Let's Encrypt unless another CA is named:
+
+```yaml
+server:
+  listen:
+    network: tcp
+    address: ":443"
+  tls:
+    acme:
+      domains: [llm.example.net]           # required
+      email: ops@example.net                # optional
+      directory_url: https://acme-staging-v02.api.letsencrypt.org/directory
+      storage_dir: /var/lib/mellomting/acme
+      # eab:                                # only for a CA that requires account binding
+      #   key_id: kid-123
+      #   mac_key_file: /etc/mellomting/acme-eab.key
+      # ca_root_file: /etc/mellomting/ca.pem  # only for a private CA
+```
+
+- `domains`: 1 to 10 lower-case DNS names, each getting its own certificate.
+  No IP addresses, wildcards, trailing dots or duplicates.
+- `directory_url`: an `https` URL without userinfo, query or fragment.
+  Defaults to Let's Encrypt production. A URL containing `staging` logs a
+  warning at startup, since clients will not trust its certificates.
+- `storage_dir`: absolute. Defaults to `/var/lib/mellomting/acme` for the
+  system configuration, else `acme` under the per-user state directory
+  (`~/.local/state/mellomting`). `config check` warns when a system install
+  names a directory outside `/var/lib/mellomting`, which the unit leaves
+  read-only.
+- `eab`: `key_id` and `mac_key_file` together. The file holds the
+  base64url MAC key and follows the same permission rules as the pepper.
+- `ca_root_file`: a PEM bundle that replaces the system roots when
+  verifying the CA's own TLS certificate.
+
+`acme` cannot be combined with `cert_file`/`key_file`, needs a TCP listener,
+and the listener cannot use port 80, which Mellomting takes for challenges.
+On Linux it needs a build without cgo; release builds are, but `go build`
+on a host with a C compiler is not unless `CGO_ENABLED=0` is set, and
+`config check` reports it. See [Operations](OPERATIONS.md#acme-certificates)
+before enabling it.
+
+Any ingress answers `GET /robots.txt` with a fixed body that disallows all
+crawling. `/` is a 404 unless `server.root` sets exactly one of:
+
+```yaml
+server:
+  root:
+    redirect: https://example.net/     # absolute https URL, no userinfo; answered with 302
+    # text: "Mellomting inference endpoint."   # plain text, at most 64 KiB
+```
+
+Neither depends on TLS or ACME, and neither needs an API key.
+
 `mellomting top` reads the admin socket, `/run/mellomting/admin.sock` unless
 configured otherwise:
 

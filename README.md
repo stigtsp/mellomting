@@ -110,6 +110,10 @@ models:
 This is a fragment of the generated file. See [Configuration](docs/CONFIGURATION.md)
 for multiple servers, aliases, TLS, accounting, and limits.
 
+To serve HTTPS on the internet without a reverse proxy, Mellomting can get
+its own certificates from Let's Encrypt; see
+[ACME certificates](docs/OPERATIONS.md#acme-certificates).
+
 To validate your local file or inspect its defaults:
 
 ```sh
