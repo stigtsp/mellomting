@@ -3822,6 +3822,10 @@ backend error diagnostic extraction
 ACME port-80 redirect host (FuzzRedirectHost)
 ACME attempts.json (FuzzLoadAttempts)
 ACME certificate.json (FuzzLoadCertMeta)
+ACME Retry-After (FuzzRetryAfter)
+ACME problem detail redaction (FuzzDescribe)
+ACME key and chain PEM (FuzzParseKey, FuzzLoadPair)
+ACME order.json and account.json (FuzzLoadOrder, FuzzLoadAccountURL)
 ```
 
 Fuzz with arbitrary bytes.
