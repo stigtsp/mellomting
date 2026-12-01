@@ -1338,3 +1338,22 @@ func TestDescribeDropsRawBodies(t *testing.T) {
 		t.Errorf("no response: %q", detail)
 	}
 }
+
+// The record standing in for a corrupt one is saved, so restarts within the
+// hour do not restart the hour.
+func TestLostRecordSaved(t *testing.T) {
+	e := newEnv(t)
+	s := e.store("api.example.net")
+	p := filepath.Join(s.domainDir("api.example.net"), fileAttempts)
+	if err := os.WriteFile(p, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := e.clock.Now()
+	e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.clock.Advance(30 * time.Minute)
+	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
+	e.clock.Advance(31 * time.Minute)
+	if at := statusOf(t, m, "api.example.net").NextAttempt; at.After(e.clock.Now()) {
+		t.Fatalf("next attempt %v, want an order allowed now, an hour after %v: the restart restarted the hour", at, start)
+	}
+}

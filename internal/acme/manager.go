@@ -191,13 +191,17 @@ func NewManager(cfg Config) (*Manager, error) {
 		st := &domainState{}
 		m.state[d] = st
 		a, err := cfg.Store.LoadAttempts(d, now)
+		save := err != nil
 		if err != nil {
 			m.log.Warn("acme attempt record unreadable; treating the last attempt as failed now and the hourly ceiling as reached", "domain", d, "error", err)
 		}
 		if b, changed := a.Bounded(now); changed {
 			m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)
-			a = b
-			// Saved now, or a domain that is not due warns at every start.
+			a, save = b, true
+		}
+		// Saved now: an unreadable record rebuilt at every start would
+		// restart its hour each time, and a bounded one would warn again.
+		if save {
 			if err := cfg.Store.SaveAttempts(d, a); err != nil {
 				m.log.Warn("acme attempt record not saved", "domain", d, "error", err)
 			}
