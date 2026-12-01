@@ -42,7 +42,7 @@ func acmeCmd(args []string) int {
 	}
 	fs := commandFlags("acme retry", "Ask the running daemon to clear the failure backoff of DOMAIN, or of every\nconfigured domain, and try issuance again now. The order ceilings and the\nCA's Retry-After still apply. Arguments: [DOMAIN]")
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, rest); err != nil {
 		return flagExitCode(err)
 	}

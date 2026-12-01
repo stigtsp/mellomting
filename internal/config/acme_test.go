@@ -29,7 +29,7 @@ const acmeListen = "  listen:\n    network: tcp\n    address: \":443\"\n"
 func TestACMEMinimalConfig(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := Parse(acmeYAML(acmeListen + "  tls:\n    acme:\n      domains: [llm.example.net]\n"))
+	cfg, err := Parse(acmeYAML(acmeListen + "  tls:\n    acme: true\n  hosts: [llm.example.net]\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestACMEMinimalConfig(t *testing.T) {
 func TestACMEValidation(t *testing.T) {
 	t.Parallel()
 
-	many := make([]string, MaxACMEDomains+1)
+	many := make([]string, MaxHosts+1)
 	for i := range many {
 		many[i] = "h" + string(rune('a'+i)) + ".example.net"
 	}
@@ -62,29 +62,29 @@ func TestACMEValidation(t *testing.T) {
 		tls     string // body under tls:
 		wantErr string
 	}{
-		{"empty domains", "", "    acme:\n      domains: []\n", "tls.acme.domains"},
-		{"too many domains", "", "    acme:\n      domains: [" + strings.Join(many, ", ") + "]\n", "tls.acme.domains"},
-		{"wildcard", "", "    acme:\n      domains: ['*.example.net']\n", "tls.acme.domains"},
-		{"ip literal", "", "    acme:\n      domains: [192.0.2.1]\n", "tls.acme.domains"},
-		{"upper case", "", "    acme:\n      domains: [Example.net]\n", "tls.acme.domains"},
-		{"trailing dot", "", "    acme:\n      domains: [example.net.]\n", "tls.acme.domains"},
-		{"duplicate", "", "    acme:\n      domains: [a.example.net, a.example.net]\n", "tls.acme.domains"},
-		{"http directory", "", "    acme:\n      domains: [a.example.net]\n      directory_url: http://ca.example.net/dir\n", "tls.acme.directory_url"},
-		{"directory userinfo", "", "    acme:\n      domains: [a.example.net]\n      directory_url: https://u:p@ca.example.net/dir\n", "tls.acme.directory_url"},
-		{"directory query", "", "    acme:\n      domains: [a.example.net]\n      directory_url: https://ca.example.net/dir?x=1\n", "tls.acme.directory_url"},
-		{"directory fragment", "", "    acme:\n      domains: [a.example.net]\n      directory_url: https://ca.example.net/dir#x\n", "tls.acme.directory_url"},
-		{"key_id without file", "", "    acme:\n      domains: [a.example.net]\n      eab:\n        key_id: kid\n", "tls.acme.eab"},
-		{"file without key_id", "", "    acme:\n      domains: [a.example.net]\n      eab:\n        mac_key_file: /etc/mellomting/eab.key\n", "tls.acme.eab"},
-		{"relative mac_key_file", "", "    acme:\n      domains: [a.example.net]\n      eab:\n        key_id: kid\n        mac_key_file: eab.key\n", "tls.acme.eab.mac_key_file"},
-		{"relative storage_dir", "", "    acme:\n      domains: [a.example.net]\n      storage_dir: acme\n", "tls.acme.storage_dir"},
-		{"relative ca_root_file", "", "    acme:\n      domains: [a.example.net]\n      ca_root_file: ca.pem\n", "tls.acme.ca_root_file"},
-		{"with cert_file", "", "    cert_file: /etc/c.pem\n    key_file: /etc/k.pem\n    acme:\n      domains: [a.example.net]\n", "tls.acme"},
-		{"unix listener", "  listen:\n    network: unix\n    address: /run/mellomting/m.sock\n    mode: '0660'\n", "    acme:\n      domains: [a.example.net]\n", "tls"},
-		{"port 80", "  listen:\n    network: tcp\n    address: \":80\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
-		{"port 0080", "  listen:\n    network: tcp\n    address: \":0080\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
-		{"port http", "  listen:\n    network: tcp\n    address: \":http\"\n", "    acme:\n      domains: [a.example.net]\n", "port 80"},
-		{"email display name", "", "    acme:\n      domains: [a.example.net]\n      email: 'Ops <ops@example.net>'\n", "tls.acme.email"},
-		{"email not an address", "", "    acme:\n      domains: [a.example.net]\n      email: ops\n", "tls.acme.email"},
+		{"empty domains", "", "    acme: true\n  hosts: []\n", "server.hosts"},
+		{"too many domains", "", "    acme: true\n  hosts: [" + strings.Join(many, ", ") + "]\n", "server.hosts"},
+		{"wildcard", "", "    acme: true\n  hosts: ['*.example.net']\n", "server.hosts"},
+		{"ip literal", "", "    acme: true\n  hosts: [192.0.2.1]\n", "server.hosts"},
+		{"upper case", "", "    acme: true\n  hosts: [Example.net]\n", "server.hosts"},
+		{"trailing dot", "", "    acme: true\n  hosts: [example.net.]\n", "server.hosts"},
+		{"duplicate", "", "    acme: true\n  hosts: [a.example.net, a.example.net]\n", "server.hosts"},
+		{"http directory", "", "    acme:\n      directory_url: http://ca.example.net/dir\n  hosts: [a.example.net]\n", "tls.acme.directory_url"},
+		{"directory userinfo", "", "    acme:\n      directory_url: https://u:p@ca.example.net/dir\n  hosts: [a.example.net]\n", "tls.acme.directory_url"},
+		{"directory query", "", "    acme:\n      directory_url: https://ca.example.net/dir?x=1\n  hosts: [a.example.net]\n", "tls.acme.directory_url"},
+		{"directory fragment", "", "    acme:\n      directory_url: https://ca.example.net/dir#x\n  hosts: [a.example.net]\n", "tls.acme.directory_url"},
+		{"key_id without file", "", "    acme:\n      eab:\n        key_id: kid\n  hosts: [a.example.net]\n", "tls.acme.eab"},
+		{"file without key_id", "", "    acme:\n      eab:\n        mac_key_file: /etc/mellomting/eab.key\n  hosts: [a.example.net]\n", "tls.acme.eab"},
+		{"relative mac_key_file", "", "    acme:\n      eab:\n        key_id: kid\n        mac_key_file: eab.key\n  hosts: [a.example.net]\n", "tls.acme.eab.mac_key_file"},
+		{"relative storage_dir", "", "    acme:\n      storage_dir: acme\n  hosts: [a.example.net]\n", "tls.acme.storage_dir"},
+		{"relative ca_root_file", "", "    acme:\n      ca_root_file: ca.pem\n  hosts: [a.example.net]\n", "tls.acme.ca_root_file"},
+		{"with cert_file", "", "    cert_file: /etc/c.pem\n    key_file: /etc/k.pem\n    acme: true\n  hosts: [a.example.net]\n", "tls.acme"},
+		{"unix listener", "  listen:\n    network: unix\n    address: /run/mellomting/m.sock\n    mode: '0660'\n", "    acme: true\n  hosts: [a.example.net]\n", "tls"},
+		{"port 80", "  listen:\n    network: tcp\n    address: \":80\"\n", "    acme: true\n  hosts: [a.example.net]\n", "port 80"},
+		{"port 0080", "  listen:\n    network: tcp\n    address: \":0080\"\n", "    acme: true\n  hosts: [a.example.net]\n", "port 80"},
+		{"port http", "  listen:\n    network: tcp\n    address: \":http\"\n", "    acme: true\n  hosts: [a.example.net]\n", "port 80"},
+		{"email display name", "", "    acme:\n      email: 'Ops <ops@example.net>'\n  hosts: [a.example.net]\n", "tls.acme.email"},
+		{"email not an address", "", "    acme:\n      email: ops\n  hosts: [a.example.net]\n", "tls.acme.email"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,9 +109,9 @@ func TestACMEAcceptsFullConfigAndSatisfiesNonLoopbackTLS(t *testing.T) {
 
 	// Non-loopback tcp without allow_plaintext_non_loopback: ACME counts
 	// as TLS for that check.
-	cfg, err := Parse(acmeYAML(acmeListen + `  tls:
+	cfg, err := Parse(acmeYAML(acmeListen + `  hosts: [a.example.net, b.example.net]
+  tls:
     acme:
-      domains: [a.example.net, b.example.net]
       email: ops@example.net
       directory_url: https://ca.example.net/directory
       storage_dir: /var/lib/mellomting/acme
@@ -188,7 +188,7 @@ func TestACMEStorageOverlap(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := string(acmeYAML(acmeListen+"  tls:\n    acme:\n      domains: [a.example.net]\n      storage_dir: "+tt.storage+"\n"+eab)) + auth + accounting
+			cfg := string(acmeYAML(acmeListen+"  hosts: [a.example.net]\n  tls:\n    acme:\n      storage_dir: "+tt.storage+"\n"+eab)) + auth + accounting
 			_, err := Parse([]byte(cfg))
 			if tt.wantErr == "" {
 				if err != nil {
@@ -328,7 +328,7 @@ func TestACMEStorageOverlapsFileSystem(t *testing.T) {
 func TestACMEUnknownKeyRefused(t *testing.T) {
 	t.Parallel()
 
-	_, err := Parse(acmeYAML(acmeListen + "  tls:\n    acme:\n      domains: [a.example.net]\n      profile: x\n"))
+	_, err := Parse(acmeYAML(acmeListen + "  tls:\n    acme:\n      profile: x\n  hosts: [a.example.net]\n"))
 	if err == nil || !strings.Contains(err.Error(), "profile") {
 		t.Fatalf("unknown key not refused: %v", err)
 	}

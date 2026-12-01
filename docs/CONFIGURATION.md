@@ -1,17 +1,17 @@
 # Configuration
 
-Start with `mellomting init --server http://127.0.0.1:8000 --config ./config.yaml`.
+Start with `mellomting init --server http://127.0.0.1:8000 --config-dir .`.
 It discovers models once; changes at the inference server do not automatically
 change the proxy's public models. Edit the generated file to update them.
 Use `--dry-run` to print the configuration without creating files. Creating
-files with `init` requires Linux or macOS. Without `--config`, `init` run as
+files with `init` requires Linux or macOS. Without `--config-dir`, `init` run as
 root writes `/etc/mellomting`, and run as anyone else writes
-`~/.config/mellomting`; other commands find either without `--config`
+`~/.config/mellomting`; other commands find either without `--config-dir`
 ([Operations](OPERATIONS.md#without-root)).
 
 Examples here assume an installed binary. For a local build, use
 `bin/mellomting`. YAML examples are additions or edits to the generated file.
-Run `mellomting config check --config ./config.yaml` after editing, then restart
+Run `mellomting config check --config-dir .` after editing, then restart
 the proxy to apply configuration changes. Unknown fields, duplicate keys,
 YAML anchors, and multiple YAML documents are rejected.
 
@@ -21,7 +21,7 @@ Server names are local labels. Model names are the names clients use.
 To discover several servers during setup, repeat `--server`:
 
 ```sh
-mellomting init --config ./config.yaml \
+mellomting init --config-dir . \
   --server a=http://127.0.0.1:8000 \
   --server b=http://127.0.0.1:8001
 ```
@@ -39,7 +39,9 @@ models:
     servers: [a, b]
 ```
 
-With several servers, the default strategy is `least-inflight`.
+With several servers, the default strategy is `least-inflight`; `strategy`
+also takes `round-robin`. Servers carry no weight, so the weighted
+strategies are refused.
 To expose a different public name, set `upstream_model`:
 
 ```yaml
@@ -171,6 +173,16 @@ to select another IP address and port, or an absolute Unix socket path.
 Choosing a non-loopback TCP address explicitly enables plaintext access on
 that address; configure TLS before exposing it to an untrusted network.
 
+`server.listen` is one line: a value starting with `/` is a Unix socket,
+anything else a TCP `host:port`. Quote IPv6 (`"[::1]:8080"`), which YAML
+would otherwise read as a list. For a socket mode other than `0660`, use
+the mapping:
+
+```yaml
+server:
+  listen: {network: unix, address: /run/mellomting/mellomting.sock, mode: "0600"}
+```
+
 To enable TLS on a TCP listener:
 
 ```yaml
@@ -182,18 +194,26 @@ server:
 
 Both files are required. TLS requires version 1.2 or newer. Restart after
 replacing a certificate. TLS cannot be configured on a Unix listener.
+With `server.hosts` set, startup refuses a certificate that does not cover
+every name listed.
 
 To have Mellomting obtain and renew certificates itself over ACME HTTP-01
 instead, from Let's Encrypt unless another CA is named:
 
 ```yaml
 server:
-  listen:
-    network: tcp
-    address: ":443"
+  listen: ":443"
+  hosts: [llm.example.net]
+  tls:
+    acme: true
+```
+
+`acme: true` takes every default. To set any of them, give a mapping instead:
+
+```yaml
+server:
   tls:
     acme:
-      domains: [llm.example.net]           # required
       email: ops@example.net                # optional; a plain address
       directory_url: https://acme-staging-v02.api.letsencrypt.org/directory
       storage_dir: /var/lib/mellomting/acme
@@ -203,8 +223,10 @@ server:
       # ca_root_file: /etc/mellomting/ca.pem  # only for a private CA
 ```
 
-- `domains`: 1 to 10 lower-case DNS names, each getting its own certificate.
-  No IP addresses, wildcards, trailing dots or duplicates.
+- `server.hosts` (required): 1 to 10 lower-case DNS names, each getting its
+  own certificate. No IP addresses, wildcards, trailing dots or
+  duplicates. It names certificates only; requests for other names are
+  served. A listener without TLS refuses it.
 - `directory_url`: an `https` URL without userinfo, query or fragment.
   Defaults to Let's Encrypt production. A URL containing `staging` logs a
   warning at startup, since clients will not trust its certificates.
@@ -223,6 +245,7 @@ server:
 - `ca_root_file`: a PEM bundle that replaces the system roots when
   verifying the CA's own TLS certificate.
 
+Omit `acme` to disable it; `acme: false` is refused.
 `acme` cannot be combined with `cert_file`/`key_file`, needs a TCP listener,
 and the listener cannot use port 80, which Mellomting takes for challenges.
 On Linux it needs a build without cgo; release builds are, but `go build`
@@ -307,7 +330,7 @@ queue slot on a busy backend waits there rather than moving to an idle one.
 Per-key limits are set when creating a key:
 
 ```sh
-mellomting key create ci --config ./config.yaml --models my-model \
+mellomting key create ci --config-dir . --models my-model \
   --requests-per-second 10 --burst 20 --concurrent-requests 4
 ```
 
@@ -377,13 +400,15 @@ Run as anyone but root, `init --edge` writes these files under
 
 Backend connections default to loopback addresses. Remote servers need an
 explicit network policy; `init` derives a restricted policy for supplied
-remote IP addresses. Keep credentials in protected files, and keep the
-generated absolute `auth.users_file` and `auth.pepper_file` paths.
+remote IP addresses. Keep credentials in protected files. The users file and
+pepper are `users.yaml` and `auth.pepper` beside `config.yaml`; set
+`auth.users_file` and `auth.pepper_file` (absolute paths) to keep them
+elsewhere.
 
 The sandbox uses Landlock on Linux and Seatbelt on macOS. It defaults to
 `best-effort`: apply when available and warn otherwise. `required` refuses
 startup without it; `disabled` skips it. Run
-`mellomting sandbox check --config ./config.yaml` to inspect capability and
+`mellomting sandbox check --config-dir .` to inspect capability and
 configured policy. A backend URL with a hostname instead of an IP literal
 adds name resolution to the sandbox policy; the `sandbox enforced` log line
 lists it. See [Hardening](../HARDENING.md).
@@ -422,6 +447,6 @@ slots until it is admitted or its client hangs up, so the queue wait is also
 how long one stalled server can hold them — size `max_inflight_requests`
 against that.
 
-Use `mellomting config show-effective --config ./config.yaml` to inspect all
+Use `mellomting config show-effective --config-dir .` to inspect all
 effective settings. The [design reference](PLAN.md) describes the complete
 schema and policy semantics.

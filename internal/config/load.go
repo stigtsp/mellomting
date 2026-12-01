@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,11 +20,30 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, withPath(path, err)
 	}
-	cfg, err := Parse(data)
+	cfg, _, err := parse(data, dirOf(path))
 	if err != nil {
 		return nil, withPath(path, err)
 	}
 	return cfg, nil
+}
+
+// ParseAt is Parse for a configuration that will live at path, so paths
+// that default to the configuration directory resolve as Load would.
+func ParseAt(data []byte, path string) (*Config, error) {
+	cfg, _, err := parse(data, dirOf(path))
+	return cfg, err
+}
+
+// dirOf is the configuration directory of the file at path: where the
+// users file and pepper are looked for when the configuration does not
+// name them. A path that cannot be made absolute keeps the system
+// directory, which is what Parse uses.
+func dirOf(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Dir(DefaultConfigPath)
+	}
+	return filepath.Dir(abs)
 }
 
 // withPath names the file an error is about, unless the error already
@@ -70,7 +90,7 @@ func readBounded(path string) ([]byte, error) {
 // and deterministically normalized (D12) into the runtime Config before
 // defaults and strict internal validation are applied.
 func Parse(data []byte) (*Config, error) {
-	cfg, _, err := parse(data)
+	cfg, _, err := parse(data, filepath.Dir(DefaultConfigPath))
 	return cfg, err
 }
 
@@ -80,7 +100,11 @@ func Parse(data []byte) (*Config, error) {
 // `config show-effective`; it never exposes synthetic internal backend
 // names.
 func ParseEffective(data []byte) (*Config, []byte, error) {
-	cfg, doc, err := parse(data)
+	return parseEffective(data, filepath.Dir(DefaultConfigPath))
+}
+
+func parseEffective(data []byte, dir string) (*Config, []byte, error) {
+	cfg, doc, err := parse(data, dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,14 +122,14 @@ func LoadEffective(path string) (*Config, []byte, error) {
 	if err != nil {
 		return nil, nil, withPath(path, err)
 	}
-	cfg, out, err := ParseEffective(data)
+	cfg, out, err := parseEffective(data, dirOf(path))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, out, nil
 }
 
-func parse(data []byte) (*Config, effectiveDoc, error) {
+func parse(data []byte, dir string) (*Config, effectiveDoc, error) {
 	if err := checkShape(data); err != nil {
 		return nil, effectiveDoc{}, wrapYAML(err)
 	}
@@ -125,9 +149,15 @@ func parse(data []byte) (*Config, effectiveDoc, error) {
 		return nil, effectiveDoc{}, err
 	}
 
-	applyDefaults(cfg)
+	applyDefaults(cfg, dir)
 	if err := validate(cfg); err != nil {
 		return nil, effectiveDoc{}, err
+	}
+	// Defaults are left out: show-effective prints them, and its output
+	// must load back without a warning.
+	if r := cfg.Retry; r.MaxAttempts <= 1 && (r.InitialBackoff.Duration() != defaultRetryInitialBackoff ||
+		r.MaxBackoff.Duration() != defaultRetryMaxBackoff || (r.Jitter != nil && !*r.Jitter)) {
+		cfg.warnings = append(cfg.warnings, "retry: backoff settings have no effect while retry.max_attempts is 1")
 	}
 	return cfg, effectiveSource(doc, cfg), nil
 }

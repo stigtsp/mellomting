@@ -34,7 +34,7 @@ func agentCheckCmd(args []string) int {
 	fs := commandFlags("agent check", "Check the attach section's agent key with the edge (without attaching)\n"+
 		"and probe its local servers. Exit status 0 when the edge accepts the key.")
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
 	}

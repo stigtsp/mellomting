@@ -45,7 +45,7 @@ func topCmd(args []string) int {
 	var interval time.Duration
 	var once, redact, simulate bool
 	var rows int
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	fs.DurationVar(&interval, "interval", time.Second, "refresh `INTERVAL`")
 	fs.BoolVar(&once, "once", false, "print one snapshot as plain text and exit")
 	fs.IntVar(&rows, "rows", 0, "most requests --once prints (default all)")

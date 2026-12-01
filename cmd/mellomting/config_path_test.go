@@ -1,6 +1,8 @@
 package main
 
 import (
+	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -471,5 +473,34 @@ func TestResolveConfigPathUnreadableHome(t *testing.T) {
 	got, _, err := resolveConfigPath("", os.Getuid(), os.Geteuid(), getenv)
 	if err != nil || got != sysPath {
 		t.Fatalf("got %q, %v; want %q", got, err, sysPath)
+	}
+}
+
+func TestConfigDirFlag(t *testing.T) {
+	parse := func(args ...string) (string, error) {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		var path string
+		addConfigFlags(fs, &path, configDirFlagHelp, configFlagHelp)
+		return path, fs.Parse(args)
+	}
+	if p, err := parse("--config-dir", "/srv/mt"); err != nil || p != "/srv/mt/config.yaml" {
+		t.Fatalf("--config-dir = %q, %v", p, err)
+	}
+	// What an installed unit or LaunchAgent passes keeps working.
+	if p, err := parse("--config", "/etc/mellomting/config.yaml"); err != nil || p != "/etc/mellomting/config.yaml" {
+		t.Fatalf("--config = %q, %v", p, err)
+	}
+	if _, err := parse("--config-dir", "/a", "--config", "/b/config.yaml"); err == nil {
+		t.Fatal("both flags must be refused")
+	}
+	if _, err := parse("--config-dir", ""); err == nil {
+		t.Fatal("an empty directory must be refused")
+	}
+	if got := configFlagFor("/srv/mt/config.yaml"); got != " --config-dir /srv/mt" {
+		t.Fatalf("configFlagFor = %q", got)
+	}
+	if got := configFlagFor("/srv/mt/edge.yaml"); got != " --config /srv/mt/edge.yaml" {
+		t.Fatalf("configFlagFor = %q", got)
 	}
 }

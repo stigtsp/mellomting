@@ -126,9 +126,12 @@ const (
 // applyDefaults fills zero-valued fields with the PLAN defaults. Zero
 // values that an operator would want explicitly (e.g. queue_size 0) are
 // not distinguishable from omitted fields in YAML and take the default.
-func applyDefaults(c *Config) {
-	c.Auth.UsersFile = cmp.Or(c.Auth.UsersFile, DefaultUsersFile)
-	c.Auth.PepperFile = cmp.Or(c.Auth.PepperFile, DefaultPepperFile)
+func applyDefaults(c *Config, dir string) {
+	// The users file and pepper sit beside the configuration unless it
+	// names them: /etc/mellomting for a system install, the XDG config
+	// directory for a user's.
+	c.Auth.UsersFile = cmp.Or(c.Auth.UsersFile, filepath.Join(dir, "users.yaml"))
+	c.Auth.PepperFile = cmp.Or(c.Auth.PepperFile, filepath.Join(dir, "auth.pepper"))
 
 	s := &c.Server
 	s.MaxHeaderBytes = cmp.Or(s.MaxHeaderBytes, defaultMaxHeaderBytes)
@@ -399,9 +402,37 @@ func validateServer(s *Server) []string {
 		errs = append(errs, "server.tls: cert_file and key_file are required together")
 	}
 
+	errs = append(errs, validateHosts(s)...)
 	errs = append(errs, validateACME(s)...)
 	errs = append(errs, validateRoot(s.Root)...)
 
+	return errs
+}
+
+// validateHosts checks server.hosts. A name is only used for a
+// certificate, so a listener without TLS refuses them rather than accept
+// a setting that does nothing.
+func validateHosts(s *Server) []string {
+	if len(s.Hosts) == 0 {
+		return nil
+	}
+	var errs []string
+	if !TLSConfigured(s.TLS) && !ACMEConfigured(s.TLS) {
+		errs = append(errs, "server.hosts: only used with server.tls (acme or cert_file), which this listener does not have")
+	}
+	if len(s.Hosts) > MaxHosts {
+		errs = append(errs, fmt.Sprintf("server.hosts: at most %d names, have %d", MaxHosts, len(s.Hosts)))
+	}
+	seen := make(map[string]bool, len(s.Hosts))
+	for _, h := range s.Hosts {
+		if !validHostName(h) {
+			errs = append(errs, fmt.Sprintf("server.hosts: %q must be a lower-case DNS name without wildcard, trailing dot or IP literal", h))
+		}
+		if seen[h] {
+			errs = append(errs, fmt.Sprintf("server.hosts: %q is listed twice", h))
+		}
+		seen[h] = true
+	}
 	return errs
 }
 
@@ -433,18 +464,8 @@ func validateACME(s *Server) []string {
 		}
 	}
 
-	if n := len(a.Domains); n == 0 || n > MaxACMEDomains {
-		errs = append(errs, fmt.Sprintf("server.tls.acme.domains: need 1 to %d names, have %d", MaxACMEDomains, n))
-	}
-	seen := make(map[string]bool, len(a.Domains))
-	for _, d := range a.Domains {
-		if !validACMEDomain(d) {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.domains: %q must be a lower-case DNS name without wildcard, trailing dot or IP literal", d))
-		}
-		if seen[d] {
-			errs = append(errs, fmt.Sprintf("server.tls.acme.domains: %q is listed twice", d))
-		}
-		seen[d] = true
+	if len(s.Hosts) == 0 {
+		errs = append(errs, "server.hosts: required with server.tls.acme, the names to obtain certificates for")
 	}
 
 	if a.Email != "" {
@@ -636,7 +657,7 @@ func within(base, p string) bool {
 // validACMEDomain accepts a lower-case LDH hostname. Upper case is refused
 // rather than folded so the configured name is the name in the certificate
 // and in the storage path.
-func validACMEDomain(d string) bool {
+func validHostName(d string) bool {
 	if d == "" || len(d) > 253 || net.ParseIP(d) != nil {
 		return false
 	}

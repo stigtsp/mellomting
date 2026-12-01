@@ -58,7 +58,7 @@ func ResolveConfigPath(explicit string) (path, origin string, err error) {
 func resolveConfigPath(explicit string, uid, euid int, getenv func(string) string) (string, string, error) {
 	if explicit != "" {
 		if strings.HasPrefix(explicit, "~") {
-			return "", "", fmt.Errorf("--config %s: the shell did not expand ~; use $HOME or the full path", explicit)
+			return "", "", fmt.Errorf("%s: the shell did not expand ~; use $HOME or the full path", explicit)
 		}
 		return explicit, originFlag, nil
 	}
@@ -83,7 +83,7 @@ func resolveConfigPath(explicit string, uid, euid int, getenv func(string) strin
 	_, ownErr := os.Lstat(user)
 	switch sys, own := present(system), ownErr == nil; {
 	case sys && own:
-		return "", "", fmt.Errorf("two configurations, %s and %s; pass --config, or remove the one you do not use", system, user)
+		return "", "", fmt.Errorf("two configurations, %s and %s; pass --config-dir, or remove the one you do not use", system, user)
 	case own:
 		if err := checkUserConfig(user); err != nil {
 			return "", "", err
@@ -94,6 +94,15 @@ func resolveConfigPath(explicit string, uid, euid int, getenv func(string) strin
 	default:
 		return "", "", fmt.Errorf("%w at %s or %s; create one with mellomting init", errNoConfig, user, system)
 	}
+}
+
+// configFlagFor is the flag a printed command needs to reach path: the
+// directory for a config.yaml, else the file.
+func configFlagFor(path string) string {
+	if filepath.Base(path) == "config.yaml" {
+		return " --config-dir " + filepath.Dir(path)
+	}
+	return " --config " + path
 }
 
 // present reports whether anything is at path. Only "does not exist"

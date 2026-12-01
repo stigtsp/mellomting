@@ -3,7 +3,7 @@
 #
 # Creates the service account and directories as `mellomting install
 # --systemd` does (PLAN §64). It writes nothing into /etc/mellomting:
-# the next step, `mellomting init --config /etc/mellomting/config.yaml`,
+# the next step, `mellomting init --config-dir /etc/mellomting`,
 # creates the configuration and auth files there and refuses to
 # overwrite existing ones. The service is neither enabled nor started.
 set -e

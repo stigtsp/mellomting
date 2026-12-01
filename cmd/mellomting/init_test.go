@@ -520,26 +520,20 @@ func TestRenderInitArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		wantConfig := fmt.Sprintf(`auth:
-    pepper_file: %s
-    users_file: %s
-models:
+		wantConfig := `models:
     alpha:
         servers:
             - local
-        type: generation
 security:
     backend_network:
         mode: loopback-only
 server:
-    listen:
-        address: 127.0.0.1:8080
-        network: tcp
+    listen: 127.0.0.1:8080
 servers:
     local:
         url: http://127.0.0.1:8000
 version: 1
-`, args.PepperPath, args.UsersPath)
+`
 		if string(got.Config) != wantConfig {
 			t.Fatalf("config =\n%s\nwant\n%s", got.Config, wantConfig)
 		}
@@ -636,7 +630,7 @@ version: 1
 		if got.Normalized.Server.Listen.Network != "unix" || got.Normalized.Server.Listen.Mode != config.DefaultUnixSocketMode {
 			t.Fatalf("listen = %+v", got.Normalized.Server.Listen)
 		}
-		if !strings.Contains(string(got.Config), "mode: \"0660\"") {
+		if !strings.Contains(string(got.Config), "listen: "+sock+"\n") {
 			t.Fatalf("config =\n%s", got.Config)
 		}
 		if strings.Contains(string(got.Config), "allow_plaintext_non_loopback") {

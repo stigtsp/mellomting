@@ -212,7 +212,7 @@ func privilegedBindError(err error, system bool, goos string) error {
 // newACMEManager reads what ACME needs from disk and builds the manager.
 // It runs before the sandbox: the CA roots, the EAB key and the store's
 // directories are out of reach afterwards. It contacts no CA.
-func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger) (*acme.Manager, error) {
+func newACMEManager(a *config.ACME, hosts []string, systemRoots *x509.CertPool, log *slog.Logger) (*acme.Manager, error) {
 	roots, err := acmeRoots(a, systemRoots)
 	if err != nil {
 		return nil, err
@@ -225,7 +225,7 @@ func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger
 			return nil, err
 		}
 	}
-	store, err := acme.OpenStore(a.StorageDir, a.DirectoryURL, a.Domains)
+	store, err := acme.OpenStore(a.StorageDir, a.DirectoryURL, hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger
 		return nil, err
 	}
 	m, err := acme.NewManager(acme.Config{
-		Domains:      a.Domains,
+		Domains:      hosts,
 		Email:        a.Email,
 		DirectoryURL: a.DirectoryURL,
 		EABKeyID:     kid,
@@ -247,7 +247,7 @@ func newACMEManager(a *config.ACME, systemRoots *x509.CertPool, log *slog.Logger
 		return nil, err
 	}
 	log.Info("acme configured",
-		"domains", len(a.Domains),
+		"domains", len(hosts),
 		"directory_url", a.DirectoryURL,
 		"storage_dir", a.StorageDir,
 		"eab", a.EAB != nil,

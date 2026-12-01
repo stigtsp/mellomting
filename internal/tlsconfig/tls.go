@@ -45,3 +45,22 @@ func Files(certFile, keyFile string) (*tls.Config, error) {
 		Certificates: []tls.Certificate{pair},
 	}, nil
 }
+
+// CoversHosts checks that the configured certificate is valid for every
+// one of hosts, so a listed name the certificate does not carry is found
+// at startup rather than by a client's failed handshake.
+func CoversHosts(cfg *tls.Config, hosts []string) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	if len(cfg.Certificates) == 0 || cfg.Certificates[0].Leaf == nil {
+		return fmt.Errorf("tls certificate has no parsed leaf to check server.hosts against")
+	}
+	leaf := cfg.Certificates[0].Leaf
+	for _, h := range hosts {
+		if err := leaf.VerifyHostname(h); err != nil {
+			return fmt.Errorf("tls certificate does not cover server.hosts entry %q", h)
+		}
+	}
+	return nil
+}

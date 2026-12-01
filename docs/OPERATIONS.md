@@ -1,7 +1,7 @@
 # Operations
 
 Examples use an installed `mellomting` binary and `/etc/mellomting/config.yaml`.
-For a local build, use `bin/mellomting` and append `--config ./config.yaml` to
+For a local build, use `bin/mellomting` and append `--config-dir .` to
 commands that read configuration. The configuration flag follows the command
 or subcommand; there is no automatic lookup in the working directory.
 
@@ -333,16 +333,18 @@ mellomting key create me
 mellomting serve
 ```
 
-Without `--config`, every command picks the configuration the same way.
+Without `--config-dir`, every command picks the configuration the same way.
 Root reads only `/etc/mellomting/config.yaml` and never looks at `HOME`.
 Anyone else gets whichever of that and their own exists; with both, a
 command refuses and names them, rather than guess which key store you
 meant, and `init` will not create the second. On a host with a system
-install, use `sudo` for it or `--config` for a separate one. A per-user
+install, use `sudo` for it or `--config-dir` for a separate one. A per-user
 configuration that is a symlink, or that someone else owns or can write,
 is refused. `serve` logs the path it loaded; the systemd unit and the
-LaunchAgent always pass `--config`, so what a managed daemon loads never
-depends on its environment.
+LaunchAgent always pass `--config` with the file, so what a managed daemon
+loads never depends on its environment. `--config FILE` names a
+configuration outside a configuration directory; it and `--config-dir`
+exclude each other.
 
 If you enable accounting, set `accounting.path` under the state directory
 too: its default under `/var/log` needs root. On macOS, `install
@@ -371,7 +373,7 @@ place, create a key, then start the service:
 
 ```sh
 sudo apt install ./mellomting_<version>_<arch>.deb
-sudo mellomting init --server http://127.0.0.1:8000 --config /etc/mellomting/config.yaml
+sudo mellomting init --server http://127.0.0.1:8000 --config-dir /etc/mellomting
 sudo mellomting key create production
 sudo systemctl enable --now mellomting
 ```

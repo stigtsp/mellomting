@@ -210,7 +210,7 @@ func attachNextSteps(configPath string, unitInstalled, user, root bool, goos str
 	if unitInstalled && configPath == config.DefaultConfigPath {
 		return fmt.Sprintf("initialized %s\nnext:\n  sudo systemctl enable --now %s\n", configPath, systemd.UnitName)
 	}
-	configFlag := " --config " + configPath
+	configFlag := configFlagFor(configPath)
 	if user || configPath == config.DefaultConfigPath {
 		configFlag = ""
 	}

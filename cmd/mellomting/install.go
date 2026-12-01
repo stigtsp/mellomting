@@ -42,12 +42,15 @@ var errAlreadyInstalled = errors.New("already installed")
 // failure, 2 usage error.
 func installCmd(args []string) int {
 	flags := commandFlags("install", "Install this binary. With --systemd, also prepare the service and configuration.\n"+
-		"With --launchd, also install a LaunchAgent that runs serve --config PATH at login.\n"+
+		"With --launchd, also install a LaunchAgent that runs serve at login.\n"+
 		"Existing configuration and auth files are preserved; the service is not started.")
 	prefix := flags.String("prefix", "", "install the binary in `DIR`/bin (default "+defaultInstallPrefix+" as root, otherwise ~/.local)")
 	systemdInstall := flags.Bool("systemd", false, "install as a systemd service (Linux, root)")
 	launchdInstall := flags.Bool("launchd", false, "install as a LaunchAgent of the current user (macOS, not root)")
-	configPath := flags.String("config", "", "with --launchd: the configuration `PATH` to serve (default: the one other commands find)")
+	var configPath string
+	addConfigFlags(flags, &configPath,
+		"with --launchd: the configuration `DIR` to serve (default: the one other commands find)",
+		"with --launchd: the configuration file `PATH` to serve")
 	if err := parseCommandFlags(flags, args); err != nil {
 		return flagExitCode(err)
 	}
@@ -61,8 +64,8 @@ func installCmd(args []string) int {
 	case *launchdInstall && *systemdInstall:
 		fmt.Fprintln(os.Stderr, "mellomting: install: --launchd and --systemd exclude each other")
 		return 2
-	case !*launchdInstall && set["config"]:
-		fmt.Fprintln(os.Stderr, "mellomting: install: --config needs --launchd")
+	case !*launchdInstall && (set["config"] || set["config-dir"]):
+		fmt.Fprintln(os.Stderr, "mellomting: install: --config-dir and --config need --launchd")
 		return 2
 	}
 	if !set["prefix"] {
@@ -81,7 +84,7 @@ func installCmd(args []string) int {
 		return 2
 	}
 	if *launchdInstall {
-		return installLaunchd(*prefix, *configPath)
+		return installLaunchd(*prefix, configPath)
 	}
 	src, err := currentExecutable()
 	if err != nil {
@@ -138,7 +141,7 @@ func installLaunchd(prefix, configPath string) int {
 	// depends on launchd's environment.
 	abs, err := filepath.Abs(resolved)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: --config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 2
 	}
 	// launchd would restart a daemon that cannot start every ten seconds;

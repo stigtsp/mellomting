@@ -94,7 +94,7 @@ type daemon struct {
 func serveCmd(args []string) int {
 	fs := commandFlags("serve", "Run the proxy until interrupted. Configuration changes need a restart;\nkey changes apply automatically; SIGHUP (systemctl reload) checks at once.")
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
 	}
@@ -270,7 +270,7 @@ func serveCmd(args []string) int {
 		if a, ok := ln.Addr().(*net.TCPAddr); ok {
 			port = a.Port
 		}
-		httpSrv = newHTTP01Server(acme.HTTPHandler(cfg.Server.TLS.ACME.Domains, port, d.certs), d.log)
+		httpSrv = newHTTP01Server(acme.HTTPHandler(cfg.Server.Hosts, port, d.certs), d.log)
 		go func() { httpErr <- httpSrv.Serve(httpLn) }()
 		defer func() { _ = httpSrv.Close() }()
 	}
@@ -336,7 +336,7 @@ func serveCmd(args []string) int {
 		"models", len(cfg.Models),
 	}
 	if d.certs != nil {
-		ready = append(ready, "acme", true, "acme_domains", len(cfg.Server.TLS.ACME.Domains))
+		ready = append(ready, "acme", true, "acme_domains", len(cfg.Server.Hosts))
 	}
 	log.Info("mellomting ready", ready...)
 
@@ -1217,6 +1217,9 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := tlsconfig.CoversHosts(tlsCfg, cfg.Server.Hosts); err != nil {
+			return nil, err
+		}
 		tlsConfig = tlsCfg
 		log.Info("static tls configured",
 			"cert_file", cfg.Server.TLS.CertFile,
@@ -1228,7 +1231,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	// listening.
 	var certs *acme.Manager
 	if a := cfg.Server.TLS.ACME; a != nil {
-		if certs, err = newACMEManager(a, roots, log); err != nil {
+		if certs, err = newACMEManager(a, cfg.Server.Hosts, roots, log); err != nil {
 			return nil, err
 		}
 		tlsConfig = acmeTLSConfig(certs)

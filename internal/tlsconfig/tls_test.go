@@ -140,3 +140,21 @@ func TestFilesPublicCertStillSymlinkRefused(t *testing.T) {
 		t.Fatal("symlink final component accepted for a public cert (PLAN §28)")
 	}
 }
+
+func TestCoversHosts(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath := testsupport.WriteSelfSignedCert(t, dir, testsupport.CertOptions{CommonName: "a.example.net", DNSNames: []string{"a.example.net", "*.b.example.net"}})
+	cfg, err := Files(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CoversHosts(cfg, []string{"a.example.net", "x.b.example.net"}); err != nil {
+		t.Fatalf("covered names refused: %v", err)
+	}
+	if err := CoversHosts(cfg, []string{"a.example.net", "c.example.net"}); err == nil {
+		t.Fatal("a name the certificate does not carry must be refused")
+	}
+	if err := CoversHosts(cfg, nil); err != nil {
+		t.Fatalf("no hosts: %v", err)
+	}
+}

@@ -189,8 +189,9 @@ auth, `/v1/models`, health endpoints, no catch-all), and the `serve`
 command (Unix/TCP listeners, signals, graceful shutdown).
 
 Phase 2 adds multi-backend routing and resilience (PLAN §93): per-model
-strategies (single, round-robin, weighted round-robin, least-inflight,
-weighted least-inflight) with live admission load; passive backend health
+strategies (single, round-robin, least-inflight; the router's weighted
+variants are not reachable from configuration, which carries no weights)
+with live admission load; passive backend health
 with exponential cooldowns; a bounded pre-stream retry/fallback budget
 (`retry.max_attempts`, jittered exponential backoff, immediate fallback
 to untried replicas, no retry after any byte reaches the client); and
@@ -264,15 +265,15 @@ by `init --edge`) and nothing else to serve: it relays the edge's
 allow-listed routes to its local servers and recovers from backend,
 edge and network failures by itself. Neither side needs root: run as a
 user, `init` writes to the XDG config and state directories, every command
-finds that configuration without `--config` (PLAN §77a.1), and on macOS
+finds that configuration without `--config-dir` (PLAN §77a.1), and on macOS
 `install --launchd` (`internal/launchd`) runs `serve` as a LaunchAgent.
 Attached backends are marked
 untrusted: the proxy bounds their usage claims and response headers. `mellomting
 top` lists attachments from the admin socket.
 
-ACME (PLAN §68): `internal/acme` obtains and renews one certificate per
-domain over HTTP-01 with acmez's `acme` package, behind a host-pinned,
-rate-limited CA client, one order at a time, under persisted backoff and
+ACME (PLAN §68): `internal/acme` obtains and renews one certificate for
+each of `server.hosts` (up to 10) over HTTP-01 with acmez's `acme`
+package, behind a host-pinned, rate-limited CA client, one order at a time, under persisted backoff and
 order ceilings that a restart never resets. `serve` binds `:80` for a
 handler that has no API route, then drops `CAP_NET_BIND_SERVICE` (granted
 by `deploy/mellomting-acme.conf`, which `install --systemd` writes only

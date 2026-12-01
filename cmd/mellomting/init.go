@@ -120,13 +120,15 @@ func initCmd(args []string) int {
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
 		"$XDG_CONFIG_HOME/mellomting (default ~/.config/mellomting), for a daemon\n"+
 		"run as yourself; on macOS that is the only choice. Other commands find\n"+
-		"either without --config.\n\n"+
+		"either without --config-dir.\n\n"+
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
 	var dryRun, insecureEdge, user bool
 	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
-	fs.StringVar(&configPath, "config", "", "destination `PATH` (default: "+config.DefaultConfigPath+" as root, otherwise ~/.config/mellomting/config.yaml)")
+	addConfigFlags(fs, &configPath,
+		"destination `DIR` (default: /etc/mellomting as root, otherwise ~/.config/mellomting)",
+		"destination file `PATH`, for a configuration outside a configuration directory")
 	fs.BoolVar(&user, "user", false, "insist on the per-user directories, the default when not root")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
@@ -144,6 +146,10 @@ func initCmd(args []string) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// Either flag names a destination; init treats them alike.
+	if set["config-dir"] {
+		set["config"] = true
+	}
 	sandboxSet := set["sandbox"]
 	target, err := initTarget(user, set["config"], actsAsRoot(os.Getuid(), os.Geteuid()), dryRun, runtime.GOOS, present(systemConfigPath))
 	if err != nil {
@@ -208,7 +214,7 @@ func initCmd(args []string) int {
 
 // overwriteError is init's refusal to replace files that exist.
 func overwriteError(existing []string) error {
-	return fmt.Errorf("refusing to overwrite existing %s; remove them to start over, or write elsewhere with --config", strings.Join(existing, ", "))
+	return fmt.Errorf("refusing to overwrite existing %s; remove them to start over, or write elsewhere with --config-dir", strings.Join(existing, ", "))
 }
 
 // initTarget decides where init writes: originFlag for an explicit
@@ -222,17 +228,17 @@ func initTarget(user, configSet, root, dryRun bool, goos string, systemExists bo
 	sysDir := filepath.Dir(config.DefaultConfigPath)
 	switch {
 	case user && configSet:
-		return "", errors.New("--user and --config exclude each other")
+		return "", errors.New("--user and --config-dir exclude each other")
 	case configSet:
 		return originFlag, nil
 	case root && user:
 		return "", errors.New("--user writes your own configuration; run it without sudo")
 	case root && goos == "darwin" && !dryRun:
-		return "", errors.New("on macOS mellomting runs as you: run init without sudo, or pass --config")
+		return "", errors.New("on macOS mellomting runs as you: run init without sudo, or pass --config-dir")
 	case root:
 		return originSystem, nil
 	case systemExists && !dryRun:
-		return "", fmt.Errorf("this host has a system configuration in %s; use sudo to change it, or --config PATH for a separate one", sysDir)
+		return "", fmt.Errorf("this host has a system configuration in %s; use sudo to change it, or --config-dir DIR for a separate one", sysDir)
 	default:
 		return originUser, nil
 	}
@@ -347,7 +353,7 @@ func printInitSummary(w io.Writer, aggregate discovery.Result) error {
 // path alone, so only then is the second step systemctl rather than
 // `serve`.
 func printInitCompletion(w io.Writer, args initArguments) error {
-	configFlag := " --config " + args.ConfigPath
+	configFlag := configFlagFor(args.ConfigPath)
 	if args.User || args.ConfigPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
@@ -678,7 +684,7 @@ func renderInitArtifacts(args initArguments, discovered discovery.Result) (initA
 	if err != nil {
 		return initArtifacts{}, err
 	}
-	cfg, err := config.Parse(configBytes)
+	cfg, err := config.ParseAt(configBytes, args.ConfigPath)
 	if err != nil {
 		return initArtifacts{}, fmt.Errorf("rendered configuration failed validation: %w", err)
 	}
@@ -692,15 +698,11 @@ func renderInitArtifacts(args initArguments, discovered discovery.Result) (initA
 }
 
 func renderInitConfig(args initArguments, discovered discovery.Result, policy config.BackendNetwork) ([]byte, error) {
-	listen := map[string]any{
-		"network": args.Listener.Network,
-		"address": args.Listener.Address,
-	}
-	if args.Listener.Network == "unix" {
-		listen["mode"] = config.DefaultUnixSocketMode
-	}
+	// The one-line listen: a unix socket gets the default mode, and the
+	// users file and pepper are written beside the configuration, where
+	// it looks for them when it does not name them.
 	server := map[string]any{
-		"listen": listen,
+		"listen": args.Listener.Address,
 	}
 	if args.AdminSocket != "" {
 		server["admin_socket"] = args.AdminSocket
@@ -735,19 +737,12 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 	models := make(map[string]any, len(discovered.Models))
 	for _, name := range discovered.SortedModels() {
 		replicas := append([]string(nil), discovered.Models[name]...)
-		models[name] = map[string]any{
-			"type":    "generation",
-			"servers": replicas,
-		}
+		models[name] = map[string]any{"servers": replicas}
 	}
 
 	doc := map[string]any{
-		"version": 1,
-		"server":  server,
-		"auth": map[string]any{
-			"pepper_file": args.PepperPath,
-			"users_file":  args.UsersPath,
-		},
+		"version":  1,
+		"server":   server,
 		"security": security,
 		"servers":  servers,
 		"models":   models,

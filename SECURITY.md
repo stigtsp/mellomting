@@ -46,8 +46,8 @@ Mellomting has:
 
 ## Verifying your deployment
 
-- `mellomting config check --config <path>` — validates the configuration.
-- `mellomting sandbox check --config <path>` — reports sandbox support
+- `mellomting config check --config-dir <dir>` — validates the configuration.
+- `mellomting sandbox check --config-dir <dir>` — reports sandbox support
   and the configured startup behavior.
-- `mellomting config show-effective --config <path>` — shows the effective
+- `mellomting config show-effective --config-dir <dir>` — shows the effective
   configuration with defaults applied.

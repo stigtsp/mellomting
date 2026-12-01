@@ -25,7 +25,7 @@ func usageCmd(args []string) int {
 
 	fs := commandFlags("usage "+sub, "Report token and request totals by key. Requires accounting.enabled: true.")
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, rest); err != nil {
 		return flagExitCode(err)
 	}

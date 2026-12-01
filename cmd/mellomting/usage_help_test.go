@@ -91,7 +91,7 @@ func TestInitNextSteps(t *testing.T) {
 	if err := printInitCompletion(&out, initArguments{ConfigPath: "/tmp/config.yaml"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "key create local --config /tmp/config.yaml") {
+	if !strings.Contains(out.String(), "key create local --config-dir /tmp") {
 		t.Fatalf("next command must create a key with a valid username: %s", out.String())
 	}
 }
@@ -124,7 +124,12 @@ func TestInitNextStepsSystemConfig(t *testing.T) {
 		{
 			"custom path with a unit",
 			initArguments{ConfigPath: "/srv/mt/config.yaml", UnitInstalled: true},
-			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config /srv/mt/config.yaml\n  mellomting serve --config /srv/mt/config.yaml\n",
+			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config-dir /srv/mt\n  mellomting serve --config-dir /srv/mt\n",
+		},
+		{
+			"file not named config.yaml",
+			initArguments{ConfigPath: "/srv/mt/edge.yaml"},
+			"initialized /srv/mt/edge.yaml\nnext:\n  mellomting key create local --config /srv/mt/edge.yaml\n  mellomting serve --config /srv/mt/edge.yaml\n",
 		},
 	}
 	for _, tc := range cases {

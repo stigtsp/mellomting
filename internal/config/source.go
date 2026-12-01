@@ -236,6 +236,11 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 			errs = append(errs, fmt.Sprintf("models.%s.servers: at least one server is required", publicName))
 			continue
 		}
+		// A model lists its servers by name only, so every weight is 1 and
+		// a weighted strategy would quietly behave as its unweighted twin.
+		if strings.HasPrefix(sm.Strategy, "weighted-") {
+			errs = append(errs, fmt.Sprintf("models.%s.strategy: %q is not available, since servers carry no weight; use %q", publicName, sm.Strategy, strings.TrimPrefix(sm.Strategy, "weighted-")))
+		}
 		upstream := sm.UpstreamModel
 		if upstream == "" {
 			upstream = publicName

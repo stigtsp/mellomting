@@ -2,6 +2,7 @@ package systemd
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -329,7 +330,11 @@ func referencedAuthPaths(path string) (usersFile, pepperFile string, err error) 
 	if err := decodeConfigSource(path, &doc); err != nil {
 		return "", "", err
 	}
-	return doc.Auth.UsersFile, doc.Auth.PepperFile, nil
+	// Unnamed, they sit beside the configuration, as config.Load reads
+	// them.
+	dir := filepath.Dir(path)
+	return cmp.Or(doc.Auth.UsersFile, filepath.Join(dir, "users.yaml")),
+		cmp.Or(doc.Auth.PepperFile, filepath.Join(dir, "auth.pepper")), nil
 }
 
 // decodeConfigSource decodes the YAML source of an existing config into

@@ -608,19 +608,23 @@ func TestEnsureAuthArtifactsRetryPartialFresh(t *testing.T) {
 
 // TestEnsureAuthArtifactsCopiedScaffold: a copied or older scaffold that
 // names the exact default auth paths follows the same path-based rule. The
-// shipped scaffold names the real /etc defaults (asserted here), and a
-// scaffold-like config naming the provisioning default paths creates the
-// missing artifacts.
+// shipped scaffold names none, so they resolve beside it (asserted here),
+// and a scaffold-like config naming the provisioning default paths creates
+// the missing artifacts.
 func TestEnsureAuthArtifactsCopiedScaffold(t *testing.T) {
-	// The shipped scaffold explicitly names the real fixed default paths,
-	// so an operator who copies it before running install follows the
-	// path-based rule and gets the missing artifacts.
-	u, pep, err := referencedAuthPaths(filepath.Join("..", "..", "deploy", "mellomting-config.yaml.example"))
+	// The shipped scaffold names no auth files, so they are the ones
+	// beside wherever it is copied: /etc/mellomting for the system path,
+	// and an operator who copies it before running install gets them.
+	copied := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(copied, ConfigTemplate(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, pep, err := referencedAuthPaths(copied)
 	if err != nil {
 		t.Fatalf("parse shipped scaffold: %v", err)
 	}
-	if u != "/etc/mellomting/users.yaml" || pep != "/etc/mellomting/auth.pepper" {
-		t.Fatalf("shipped scaffold references %q, %q (want the fixed defaults)", u, pep)
+	if u != filepath.Join(filepath.Dir(copied), "users.yaml") || pep != filepath.Join(filepath.Dir(copied), "auth.pepper") {
+		t.Fatalf("shipped scaffold references %q, %q (want the files beside it)", u, pep)
 	}
 
 	uid, gid := os.Getuid(), os.Getgid()
@@ -646,7 +650,6 @@ func TestEnsureAuthArtifactsCopiedScaffold(t *testing.T) {
 func TestEnsureAuthArtifactsCustomConfigCreatesNothing(t *testing.T) {
 	cases := []string{
 		"version: 1\nauth:\n  users_file: /custom/users.yaml\n  pepper_file: /custom/auth.pepper\n",
-		"version: 1\nserver:\n  listen:\n    network: unix\n    address: /run/mellomting/mellomting.sock\n",
 	}
 	uid, gid := os.Getuid(), os.Getgid()
 	for _, body := range cases {
@@ -728,8 +731,11 @@ func TestReferencedAuthPaths(t *testing.T) {
 			t.Fatalf("referenced paths = %q, %q", u, pep)
 		}
 	})
+	// Unnamed, they are the files beside the configuration, as
+	// config.Load reads them.
 	t.Run("no auth section", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "config.yaml")
+		dir := t.TempDir()
+		p := filepath.Join(dir, "config.yaml")
 		if err := os.WriteFile(p, []byte("version: 1\nserver: {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -737,8 +743,8 @@ func TestReferencedAuthPaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if u != "" || pep != "" {
-			t.Fatalf("referenced paths = %q, %q (want empty)", u, pep)
+		if u != filepath.Join(dir, "users.yaml") || pep != filepath.Join(dir, "auth.pepper") {
+			t.Fatalf("referenced paths = %q, %q (want beside the configuration)", u, pep)
 		}
 	})
 	t.Run("unparseable", func(t *testing.T) {
@@ -843,7 +849,8 @@ func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
 		name, cfg string
 		want      bool
 	}{
-		{"acme", "server:\n  tls:\n    acme:\n      domains: [a.example.com]\n", true},
+		{"acme", "server:\n  hosts: [a.example.com]\n  tls:\n    acme: true\n", true},
+		{"acme mapping", "server:\n  tls:\n    acme:\n      email: ops@example.com\n", true},
 		{"static tls", "server:\n  tls:\n    cert_file: /c\n    key_file: /k\n", false},
 		{"no tls", "server:\n  listen:\n    network: unix\n", false},
 		{"unparseable", "server: [\n", false},
@@ -882,4 +889,17 @@ func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
 			t.Fatalf("wrote=%v err=%v, want nothing", wrote, err)
 		}
 	})
+}
+
+// A config that names no auth files reads them beside itself, so install
+// provisions them there.
+func TestEnsureAuthArtifactsUnnamedCreatesBesideConfig(t *testing.T) {
+	cfg, users, pepper := authFixture(t, "version: 1\nserver:\n  listen: /run/mellomting/mellomting.sock\n")
+	pc, uc, err := ensureAuthArtifacts(false, cfg, users, pepper, os.Getuid(), os.Getgid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pc || !uc {
+		t.Fatalf("created pepper:%v users:%v, want both", pc, uc)
+	}
 }

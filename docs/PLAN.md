@@ -384,20 +384,20 @@ Default to a Unix socket when a path is configured by the package/service instal
 
 ```yaml
 server:
-  listen:
-    network: unix
-    address: /run/mellomting/mellomting.sock
-    mode: "0660"
+  listen: /run/mellomting/mellomting.sock
 ```
 
 For standalone/manual use:
 
 ```yaml
 server:
-  listen:
-    network: tcp
-    address: 127.0.0.1:8080
+  listen: 127.0.0.1:8080
 ```
+
+`listen` is one line or the mapping `{network, address, mode}`: a value
+starting with `/` is a Unix socket at the default mode, anything else a TCP
+`host:port`. IPv6 is quoted, since an unquoted `[::1]:8080` is a YAML
+sequence. The mapping stays for a socket mode other than the default.
 
 ## 8.2 Unsafe TCP exposure protection
 
@@ -1019,6 +1019,10 @@ weighted-round-robin
 least-inflight
 weighted-least-inflight
 ```
+
+The source schema lists a model's servers by name and carries no weight, so
+it refuses the two weighted strategies: with every weight 1 they would
+behave as their unweighted counterparts.
 
 Recommended default for equivalent local model replicas:
 
@@ -2876,12 +2880,10 @@ automatic fallback to another CA.
 
 ```yaml
 server:
-  listen:
-    network: tcp
-    address: ":443"
+  listen: ":443"
+  hosts: [llm.example.net, api.example.net]
   tls:
-    acme:
-      domains: [llm.example.net, api.example.net]
+    acme:                                    # or `acme: true` for every default
       email: ops@example.net                 # optional
       directory_url: https://acme-v02.api.letsencrypt.org/directory  # default
       storage_dir: /var/lib/mellomting/acme  # default for a system install
@@ -2891,13 +2893,18 @@ server:
       ca_root_file: /etc/mellomting/ca.pem   # optional, replaces system roots for the CA
 ```
 
-`domains` is the only required field. Validation fails closed:
+`server.hosts` names the certificates; every `acme` field is optional, and
+`acme: true` takes all the defaults (`false` is refused: omit the key to
+disable ACME). Validation fails closed:
 
-- `acme` needs a TCP listener whose port is not 80, and is refused together
-  with `cert_file`/`key_file`.
-- `domains`: 1 to 10 lower-case LDH names; no IP literal, `*`, trailing dot
+- `acme` needs a TCP listener whose port is not 80 and at least one host,
+  and is refused together with `cert_file`/`key_file`.
+- `hosts`: 1 to 10 lower-case LDH names; no IP literal, `*`, trailing dot
   or duplicate. Upper case is refused rather than folded, so the configured
-  name is the name in the certificate and the storage path.
+  name is the name in the certificate and the storage path. `hosts` is not
+  a Host-header filter (a client is identified by its key), and a listener
+  without TLS refuses it rather than ignore it. With a static keypair,
+  startup checks that the certificate covers every host.
 - `directory_url`: `https`, without userinfo, query or fragment. One
   containing `staging` logs a startup warning that its certificates are not
   trusted.
@@ -3311,10 +3318,7 @@ A representative hardened local setup:
 version: 1
 
 server:
-  listen:
-    network: unix
-    address: /run/mellomting/mellomting.sock
-    mode: "0660"
+  listen: /run/mellomting/mellomting.sock
 
   max_header_bytes: 32768
   max_body_bytes: 16777216
@@ -3327,10 +3331,6 @@ server:
   idle_timeout: 120s
   stream_idle_timeout: 120s
   stream_write_timeout: 30s
-
-auth:
-  users_file: /etc/mellomting/users.yaml
-  pepper_file: /etc/mellomting/auth.pepper
 
 security:
   backend_network:
@@ -3447,7 +3447,9 @@ authoritative.
 
 Every config-dependent CLI command MUST use one resolver:
 
-1. an explicit `--config PATH`, when supplied, never falling back;
+1. an explicit `--config-dir DIR` (reading `DIR/config.yaml`) or
+   `--config PATH`, when supplied, never falling back; the two exclude each
+   other;
 2. for root, and for a setuid binary (real and effective user differ),
    `/etc/mellomting/config.yaml`; neither MUST consult `HOME` or `XDG_*`,
    which under `sudo` may be the invoking user's;
@@ -3458,28 +3460,35 @@ Every config-dependent CLI command MUST use one resolver:
    else, or is group- or world-writable MUST be refused.
 
 Only "does not exist" counts as absent: an unreadable system configuration is
-never a reason to use another. A service manager MUST pass `--config` (the
-systemd unit, the LaunchAgent), so what a managed daemon loads never depends
-on its environment; `serve` logs the path it loaded and where it came from.
+never a reason to use another. A service manager MUST pass `--config-dir`
+or `--config` (the systemd unit and the LaunchAgent pass `--config`, which
+units already installed rely on), so what a managed daemon loads never
+depends on its environment; `serve` logs the path it loaded and where it
+came from.
 
 The working directory MUST NOT be consulted. These commands are routinely run
 as root, and an implicit `./config.yaml` would let anyone who can write to a
 directory root happens to run from supply the configuration — and with it
 `auth.users_file`, `auth.pepper_file`, the backends, and the sandbox mode. A
-local file is used by naming it: `--config ./config.yaml`.
+local directory is used by naming it: `--config-dir .`.
 
 `auth.users_file` and `auth.pepper_file` MUST be absolute paths, so the auth
 files a privileged `key` command reads and rewrites never depend on the
-working directory.
+working directory. Left out, they are `users.yaml` and `auth.pepper` in the
+configuration's directory, made absolute when it is loaded:
+`/etc/mellomting` for the system configuration, the XDG directory for a
+user's.
 
-`mellomting init` differs because it creates a file. Without `--config`, root
+`mellomting init` differs because it creates a file. Without `--config-dir`, root
 writes `/etc/mellomting` (on macOS, where nothing runs a root-owned
 configuration, it refuses) and anyone else writes the per-user directory.
 It refuses where that would leave both configurations.
 
-The generated config MUST contain absolute users-file and pepper-file paths.
-There is no root-level global flag: `mellomting --config X serve` is invalid.
-The accepted shape is `mellomting <command> [subcommand] --config PATH`.
+`init` writes the users file and pepper beside the configuration and
+leaves them out of it.
+There is no root-level global flag: `mellomting --config-dir X serve` is
+invalid. The accepted shape is `mellomting <command> [subcommand]
+--config-dir DIR`.
 
 ## 77a.2 Initialization transaction (D3, D4, D5)
 
@@ -3587,13 +3596,7 @@ parallel. Configuration keeps `version: 1`.
 version: 1
 
 server:
-  listen:
-    network: tcp
-    address: 127.0.0.1:8080
-
-auth:
-  users_file: /absolute/path/users.yaml
-  pepper_file: /absolute/path/auth.pepper
+  listen: 127.0.0.1:8080
 
 servers:
   local-a:
@@ -3686,8 +3689,7 @@ with `net.SplitHostPort`; the host is empty or a literal IP address; the port
 is decimal in 1..65535. Empty TCP hosts are accepted as a wildcard bind subject
 to the same TLS-or-explicit-plaintext policy as `0.0.0.0` and `[::]`. Relative
 paths, hostnames, URL schemes, bare ports, zone-scoped IPv6, and unbracketed
-IPv6 are rejected. For Unix, generate `network: unix`, the path, and the
-default socket mode; for TCP generate `network: tcp` and the address. If the
+IPv6 are rejected. Generate the value as the one-line `listen`. If the
 TCP host is empty, unspecified, or non-loopback and static TLS is absent, also
 generate `allow_plaintext_nonloopback: true`.
 

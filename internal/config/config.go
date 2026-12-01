@@ -8,6 +8,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -16,9 +18,11 @@ import (
 const (
 	// DefaultConfigPath is the default main configuration path.
 	DefaultConfigPath = "/etc/mellomting/config.yaml"
-	// DefaultUsersFile is the default API-key store path (PLAN §26).
+	// DefaultUsersFile is the API-key store (PLAN §26) of the system
+	// configuration; others default to users.yaml beside themselves.
 	DefaultUsersFile = "/etc/mellomting/users.yaml"
-	// DefaultPepperFile is the default HMAC pepper path (PLAN §27).
+	// DefaultPepperFile is the HMAC pepper (PLAN §27) of the system
+	// configuration; others default to auth.pepper beside themselves.
 	DefaultPepperFile = "/etc/mellomting/auth.pepper"
 	// DefaultAccountingPath is the default usage JSONL path (PLAN §76).
 	DefaultAccountingPath = "/var/log/mellomting/usage.jsonl"
@@ -60,7 +64,13 @@ type Config struct {
 	Attach     *Attach            `yaml:"attach,omitempty"`
 	Backends   map[string]Backend `yaml:"backends"`
 	Models     map[string]Model   `yaml:"models"`
+
+	warnings []string
 }
+
+// Warnings are settings that are valid but have no effect, for config
+// check to report.
+func (c *Config) Warnings() []string { return c.warnings }
 
 // Responses bounds the in-memory Responses API affinity table (PLAN §21).
 // The mapping is cleared on restart; it is not persisted in v1.
@@ -154,13 +164,17 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 
 // Server is the listen and HTTP limit configuration (PLAN §8, §9).
 type Server struct {
-	Listen                  Listen `yaml:"listen"`
-	TLS                     TLS    `yaml:"tls,omitempty"`
-	MaxHeaderBytes          int    `yaml:"max_header_bytes"`
-	MaxBodyBytes            int    `yaml:"max_body_bytes"`
-	MaxResponseBytes        int    `yaml:"max_response_bytes"`
-	MaxInflightRequests     int    `yaml:"max_inflight_requests"`
-	MaxBufferedRequestBytes int    `yaml:"max_buffered_request_bytes"`
+	Listen Listen `yaml:"listen"`
+	// Hosts are the DNS names the ingress is served under: the names ACME
+	// obtains certificates for, and the names a static certificate must
+	// cover. Not a Host-header filter: a client is identified by its key.
+	Hosts                   []string `yaml:"hosts,omitempty"`
+	TLS                     TLS      `yaml:"tls,omitempty"`
+	MaxHeaderBytes          int      `yaml:"max_header_bytes"`
+	MaxBodyBytes            int      `yaml:"max_body_bytes"`
+	MaxResponseBytes        int      `yaml:"max_response_bytes"`
+	MaxInflightRequests     int      `yaml:"max_inflight_requests"`
+	MaxBufferedRequestBytes int      `yaml:"max_buffered_request_bytes"`
 	// MaxConnections caps concurrently accepted connections at the
 	// listener so a flood of idle sockets cannot exhaust fds (T-L15,
 	// PLAN §9.1). Excess connections are closed immediately.
@@ -232,6 +246,28 @@ type Listen struct {
 	Mode string `yaml:"mode,omitempty"`
 }
 
+// UnmarshalYAML takes the mapping or a one-line form: an absolute path is
+// a unix socket, anything else a TCP host:port.
+func (l *Listen) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		type plain Listen
+		return decodeStrict(node, "server.listen", (*plain)(l))
+	}
+	var addr string
+	if err := node.Decode(&addr); err != nil {
+		return fmt.Errorf("server.listen: must be host:port, an absolute socket path, or a mapping")
+	}
+	if strings.HasPrefix(addr, "/") {
+		*l = Listen{Network: "unix", Address: addr}
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return fmt.Errorf("server.listen: %q must be host:port or an absolute socket path", addr)
+	}
+	*l = Listen{Network: "tcp", Address: addr}
+	return nil
+}
+
 // TLS is native listener TLS (PLAN §67). Either a static keypair
 // (cert_file and key_file, together) or ACME, not both. A keypair is loaded
 // before the sandbox is applied (PLAN §57 step 9) and reloaded only by a
@@ -242,11 +278,11 @@ type TLS struct {
 	ACME     *ACME  `yaml:"acme,omitempty"`
 }
 
-// ACME configures native certificate issuance (PLAN §68) over HTTP-01.
+// ACME configures native certificate issuance (PLAN §68) over HTTP-01,
+// one certificate for each of server.hosts.
 type ACME struct {
-	Domains      []string `yaml:"domains"`
-	Email        string   `yaml:"email,omitempty"`
-	DirectoryURL string   `yaml:"directory_url,omitempty"`
+	Email        string `yaml:"email,omitempty"`
+	DirectoryURL string `yaml:"directory_url,omitempty"`
 	// StorageDir stays empty after parsing: the default depends on where
 	// the configuration was found, which serve knows and Parse does not.
 	StorageDir string `yaml:"storage_dir,omitempty"`
@@ -254,6 +290,22 @@ type ACME struct {
 	// CARootFile is a PEM bundle the directory's TLS certificate is
 	// verified against instead of the system roots (private CAs).
 	CARootFile string `yaml:"ca_root_file,omitempty"`
+}
+
+// UnmarshalYAML takes true for every default, or the mapping. false is
+// refused rather than read as off: the decoder has already allocated the
+// ACME it would leave behind, and a non-nil ACME means on.
+func (a *ACME) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		type plain ACME
+		return decodeStrict(node, "server.tls.acme", (*plain)(a))
+	}
+	var on bool
+	if node.Tag != "!!bool" || node.Decode(&on) != nil || !on {
+		return fmt.Errorf("server.tls.acme: must be true or a mapping; omit it to disable ACME")
+	}
+	*a = ACME{}
+	return nil
 }
 
 // EAB is external account binding for CAs that require a pre-registered
@@ -266,9 +318,10 @@ type EAB struct {
 // DefaultACMEDirectory is Let's Encrypt production.
 const DefaultACMEDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 
-// MaxACMEDomains bounds the names, and so the certificates and
-// issuance traffic, one instance manages. docs/CONFIGURATION.md states it.
-const MaxACMEDomains = 10
+// MaxHosts bounds server.hosts, and so the certificates and issuance
+// traffic one instance manages under ACME. docs/CONFIGURATION.md states
+// it.
+const MaxHosts = 10
 
 // Auth selects the key store and pepper files (PLAN §26, §27).
 type Auth struct {
@@ -408,31 +461,9 @@ type ModelPolicy struct {
 	ContextLength int `yaml:"context_length,omitempty"`
 }
 
-// BackendRef names a backend plus an optional routing weight. It accepts
-// either a plain scalar ("qwen-a") or a mapping ({name, weight}).
+// BackendRef names a backend and its routing weight, 1 for every
+// backend a configuration lists.
 type BackendRef struct {
 	Name   string `yaml:"name"`
 	Weight int    `yaml:"weight"`
-}
-
-// UnmarshalYAML accepts a scalar or mapping for a backend reference.
-func (r *BackendRef) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind == yaml.ScalarNode {
-		var s string
-		if err := node.Decode(&s); err != nil {
-			return fmt.Errorf("malformed backend reference: %w", err)
-		}
-		r.Name = s
-		return nil
-	}
-	var m struct {
-		Name   string `yaml:"name"`
-		Weight int    `yaml:"weight"`
-	}
-	if err := node.Decode(&m); err != nil {
-		return fmt.Errorf("malformed backend reference: %w", err)
-	}
-	r.Name = m.Name
-	r.Weight = m.Weight
-	return nil
 }

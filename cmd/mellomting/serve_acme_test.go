@@ -32,9 +32,9 @@ server:
   listen:
     network: tcp
     address: ":443"
+  hosts: [llm.example.net]
   tls:
-    acme:
-      domains: [llm.example.net]
+    acme: true
 servers:
   qa:
     url: http://127.0.0.1:8001
@@ -52,8 +52,7 @@ func TestSandboxPolicyACME(t *testing.T) {
 	cfg := &config.Config{
 		Auth:     config.Auth{UsersFile: "/etc/mellomting/users.yaml"},
 		Backends: map[string]config.Backend{"b1": {BaseURL: "http://192.0.2.10:8001"}},
-		Server: config.Server{TLS: config.TLS{ACME: &config.ACME{
-			Domains:      []string{"llm.example.net"},
+		Server: config.Server{Hosts: []string{"llm.example.net"}, TLS: config.TLS{ACME: &config.ACME{
 			DirectoryURL: config.DefaultACMEDirectory,
 			StorageDir:   "/var/lib/mellomting/acme",
 		}}},
@@ -129,7 +128,8 @@ func TestDefaultACMEStorage(t *testing.T) {
 func TestPrepareACMEDefaultOverlap(t *testing.T) {
 	getenv := func(k string) string { return map[string]string{"HOME": "/home/op"}[k] }
 	cfg := &config.Config{}
-	cfg.Server.TLS.ACME = &config.ACME{Domains: []string{"llm.example.net"}}
+	cfg.Server.Hosts = []string{"llm.example.net"}
+	cfg.Server.TLS.ACME = &config.ACME{}
 	cfg.Auth.UsersFile = "/home/op/.local/state/mellomting/acme/users.yaml"
 	if err := prepareACME(cfg, false, getenv); err == nil || !strings.Contains(err.Error(), "auth.users_file") {
 		t.Fatalf("prepareACME = %v, want the overlap with the users file", err)
@@ -260,9 +260,9 @@ server:
   listen:
     network: tcp
     address: ":443"
+  hosts: [llm.example.net]
   tls:
     acme:
-      domains: [llm.example.net]
       directory_url: https://ca.invalid/directory
       storage_dir: %s
       eab:

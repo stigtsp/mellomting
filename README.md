@@ -25,7 +25,7 @@ bin/mellomting init --server http://127.0.0.1:8000
 `~/.config/mellomting` (`$XDG_CONFIG_HOME/mellomting`): `config.yaml`;
 `users.yaml`, which holds the API keys' hashes; and `auth.pepper`, the secret
 they are hashed with. It prints the configuration's path and refuses to
-overwrite existing files. Every command below finds that directory without `--config`.
+overwrite existing files. Every command below finds that directory without `--config-dir`.
 
 Create a key and save it securely; it is shown only once:
 
@@ -54,9 +54,9 @@ For the opencode, pi and maki coding agents, `contrib/` lists the edge's
 models in the agent, with their limits and capabilities, and keeps the list
 current; see [Coding agent integrations](contrib/README.md).
 
-To keep the files somewhere else, pass `--config DIR/config.yaml` to `init`
-and to every later command; `users.yaml` and `auth.pepper` are written beside
-it. Run as root, `init` writes `/etc/mellomting` instead, which the service
+To keep the files somewhere else, pass `--config-dir DIR` to `init` and to
+every later command; `config.yaml`, `users.yaml` and `auth.pepper` are
+written there. Run as root, `init` writes `/etc/mellomting` instead, which the service
 install below uses.
 
 ## Install as a service
@@ -85,7 +85,7 @@ and auth files in place:
 
 ```sh
 sudo apt install ./dist/mellomting_<version>_<arch>.deb
-sudo mellomting init --server http://127.0.0.1:8000 --config /etc/mellomting/config.yaml
+sudo mellomting init --server http://127.0.0.1:8000 --config-dir /etc/mellomting
 sudo mellomting key create production
 sudo systemctl enable --now mellomting
 ```
@@ -117,8 +117,8 @@ its own certificates from Let's Encrypt; see
 To validate your local file or inspect its defaults:
 
 ```sh
-bin/mellomting config check --config ./config.yaml
-bin/mellomting config show-effective --config ./config.yaml
+bin/mellomting config check --config-dir .
+bin/mellomting config show-effective --config-dir .
 ```
 
 ## Remote inference servers

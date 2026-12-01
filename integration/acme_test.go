@@ -563,8 +563,8 @@ func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 		t.Fatalf("init wrote no server section:\n%s", raw)
 	}
 	server["admin_socket"] = filepath.Join(d.dir, "admin.sock")
+	server["hosts"] = domains
 	server["tls"] = map[string]any{"acme": map[string]any{
-		"domains":       domains,
 		"directory_url": p.directoryURL(),
 		"storage_dir":   storage,
 		"ca_root_file":  caFile,

@@ -171,3 +171,9 @@ Every answer given before a key authenticates (`/healthz`, `/readyz`,
 `/robots.txt`, `server.root` and authentication refusals) carries
 `Connection: close`. A health checker that keeps the connection alive
 opens a new one per probe.
+
+## Routing strategies
+
+`weighted-round-robin` and `weighted-least-inflight` are refused. A model
+lists its servers by name with no weight, so both behaved exactly like
+`round-robin` and `least-inflight`; use those.

@@ -507,7 +507,7 @@ func TestConfigCheckWarnsStorageOutsideStateDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := strings.Replace(string(data), "    network: unix\n    address: /run/mellomting/mellomting.sock\n    mode: \"0660\"\n",
-		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      domains: [llm.example.net]\n      storage_dir: /srv/acme\n", 1)
+		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      storage_dir: /srv/acme\n  hosts: [llm.example.net]\n", 1)
 	cfgPath := filepath.Join(filepath.Dir(base), "acme.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -581,7 +581,7 @@ func TestConfigCheckCgoMatchesServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := strings.Replace(string(data), "    network: unix\n    address: /run/mellomting/mellomting.sock\n    mode: \"0660\"\n",
-		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      domains: [llm.example.net]\n      storage_dir: /var/lib/mellomting/acme\n", 1)
+		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      storage_dir: /var/lib/mellomting/acme\n  hosts: [llm.example.net]\n", 1)
 	cfgPath := filepath.Join(filepath.Dir(base), "acme.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)

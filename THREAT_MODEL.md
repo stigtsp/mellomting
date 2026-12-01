@@ -36,7 +36,7 @@ This summarizes the threats and limits defined in [the design](docs/PLAN.md).
    The admin socket that `mellomting top` reads is on by default; it is
    `0600` and off the ingress, because it shows every caller's address,
    user agent and token use (PLAN §43). Its one write, `POST /acme/retry`,
-   only clears an ACME backoff schedule. Without `--config`, root reads only
+   only clears an ACME backoff schedule. Without `--config-dir`, root reads only
    `/etc/mellomting`, and a per-user configuration that someone else owns
    or can write is refused (PLAN §77a.1).
 

@@ -96,7 +96,7 @@ func configCmd(args []string) int {
 	}
 	fs := commandFlags("config "+sub, summary)
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, rest); err != nil {
 		return flagExitCode(err)
 	}
@@ -118,6 +118,7 @@ func configCmd(args []string) int {
 		}
 		system := isSystemConfig(origin, resolved)
 		warns, errs := acmeFindings(cfg, resolved, system, acmeRefusedForCgo, os.Getenv)
+		warns = append(cfg.Warnings(), warns...)
 		for _, w := range warns {
 			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)
 		}
@@ -157,7 +158,7 @@ func sandboxCmd(args []string) int {
 
 	fs := commandFlags("sandbox check", "Report the sandbox this host would enforce, and whether it is available.\nWithout a readable configuration, report the capability only.")
 	var configPath string
-	fs.StringVar(&configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, rest); err != nil {
 		return flagExitCode(err)
 	}
@@ -324,7 +325,7 @@ func keyParseFlags(sub string, rest []string) (*keyFlags, int) {
 	operand := keyOperand[sub]
 	fs := commandFlags(strings.TrimSpace("key "+sub+" "+operand), summary)
 	c := &keyFlags{}
-	fs.StringVar(&c.configPath, "config", "", configFlagHelp)
+	addConfigFlags(fs, &c.configPath, configDirFlagHelp, configFlagHelp)
 	var expires string
 	var register string
 	if sub == "create" {

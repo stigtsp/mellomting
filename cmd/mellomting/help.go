@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // plural renders a count with its noun, so output reads "1 model" and
@@ -17,7 +18,41 @@ func plural(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-const configFlagHelp = "configuration `PATH` (default: /etc/mellomting/config.yaml as root;\notherwise that or ~/.config/mellomting/config.yaml, whichever exists)"
+const (
+	configDirFlagHelp = "configuration `DIR`, holding config.yaml and the key files (default: /etc/mellomting as root;\notherwise that or ~/.config/mellomting, whichever has a config.yaml)"
+	configFlagHelp    = "configuration file `PATH`, for one outside a configuration directory"
+)
+
+// addConfigFlags registers --config-dir and --config, which both set
+// *path to the configuration file: config.yaml in the directory, or the
+// file named. One command may be given only one of them.
+func addConfigFlags(fs *flag.FlagSet, path *string, dirHelp, fileHelp string) {
+	var given string
+	once := func(name string) error {
+		if given != "" && given != name {
+			return fmt.Errorf("--config-dir and --config exclude each other")
+		}
+		given = name
+		return nil
+	}
+	fs.Func("config-dir", dirHelp, func(v string) error {
+		if err := once("config-dir"); err != nil {
+			return err
+		}
+		if v == "" {
+			return fmt.Errorf("empty directory")
+		}
+		*path = filepath.Join(v, "config.yaml")
+		return nil
+	})
+	fs.Func("config", fileHelp, func(v string) error {
+		if err := once("config"); err != nil {
+			return err
+		}
+		*path = v
+		return nil
+	})
+}
 
 // commandFlags keeps command help consistent with the documented long flags.
 func commandFlags(name, summary string) *flag.FlagSet {
