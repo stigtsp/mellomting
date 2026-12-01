@@ -198,6 +198,10 @@ func NewManager(cfg Config) (*Manager, error) {
 		if b, changed := a.Bounded(now); changed {
 			m.log.Warn("acme attempt record held times from a clock running ahead; bounded them", "domain", d)
 			a = b
+			// Saved now, or a domain that is not due warns at every start.
+			if err := cfg.Store.SaveAttempts(d, a); err != nil {
+				m.log.Warn("acme attempt record not saved", "domain", d, "error", err)
+			}
 		}
 		st.attempts = a
 		cert, meta, recovered, err := loadCertFrom(cfg.Store.domainDir(d), d)

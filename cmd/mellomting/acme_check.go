@@ -18,14 +18,23 @@ const acmeCgoRefusal = "server.tls.acme needs a build without cgo (CGO_ENABLED=0
 // refuses, so serve would refuse to start. A storage_dir outside the state
 // directory of a system install is a warning, not an error: the unit's
 // ReadWritePaths is the only writable state it grants, and only the unit
-// (not this process) makes other paths read-only.
-func acmeFindings(cfg *config.Config, system, cgo bool) (warns, errs []string) {
+// (not this process) makes other paths read-only. The default storage_dir,
+// which serve fills in, is checked for overlap as serve checks it.
+func acmeFindings(cfg *config.Config, system, cgo bool, getenv func(string) string) (warns, errs []string) {
 	a := cfg.Server.TLS.ACME
 	if !config.ACMEConfigured(cfg.Server.TLS) {
 		return nil, nil
 	}
 	if cgo {
 		errs = append(errs, acmeCgoRefusal)
+	}
+	if a.StorageDir == "" {
+		if dir, err := defaultACMEStorage(system, getenv); err == nil {
+			withDefault, ac := *cfg, *a
+			ac.StorageDir = dir
+			withDefault.Server.TLS.ACME = &ac
+			errs = append(errs, config.ACMEStorageConflicts(&withDefault)...)
+		}
 	}
 	if system && a.StorageDir != "" {
 		rel, err := filepath.Rel(systemd.StateDir, filepath.Clean(a.StorageDir))
