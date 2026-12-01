@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"math"
 	"os"
@@ -477,6 +478,38 @@ func TestWriterEnqueueAfterCloseCountsDropped(t *testing.T) {
 	}
 	if w.Dropped() != 3 {
 		t.Fatalf("records after Close() must count as dropped, got %d", w.Dropped())
+	}
+}
+
+// Every record raced against Close is either written or counted
+// dropped: none is queued after the drain and lost.
+func TestWriterCloseRaceLosesNothing(t *testing.T) {
+	for range 50 {
+		path := filepath.Join(t.TempDir(), "usage.jsonl")
+		w, err := NewWriter(WriterConfig{Path: path, QueueSize: 1024, FSync: "never"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		const senders, each = 8, 50
+		var wg sync.WaitGroup
+		for range senders {
+			wg.Go(func() {
+				for range each {
+					w.Enqueue(Record{KeyID: "k", TotalTokens: 1, Time: time.Now()})
+				}
+			})
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := int64(bytes.Count(data, []byte("\n"))) + w.Dropped(); got != senders*each {
+			t.Fatalf("written + dropped = %d, want %d", got, senders*each)
+		}
 	}
 }
 

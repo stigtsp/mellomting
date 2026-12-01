@@ -39,8 +39,24 @@ func read(path string, maxBytes int64, rejectWorldAccessible bool) ([]byte, erro
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxSize
 	}
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	// O_NONBLOCK: a FIFO at path would otherwise block the open until
+	// a writer appears, before the regular-file check below can refuse
+	// it, and the users-file reload calls this from the signal loop.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		unix.Close(fd)
+		return nil, fmt.Errorf("not a regular file")
+	}
+	if err := unix.SetNonblock(fd, false); err != nil {
+		unix.Close(fd)
 		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), path)
@@ -49,9 +65,6 @@ func read(path string, maxBytes int64, rejectWorldAccessible bool) ([]byte, erro
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file")
 	}
 	if rejectWorldAccessible && WorldAccessible(info.Mode()) {
 		return nil, fmt.Errorf("mode %04o is too permissive: file must not be readable by others (use 0600 or 0640)", info.Mode().Perm())

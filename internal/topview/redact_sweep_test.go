@@ -58,6 +58,10 @@ func screens(t *testing.T, m *Model, base UIState) []string {
 				d := ui
 				d.Sel[v], d.Detail, d.LogFollow = r.id, true, false
 				out = append(out, Frame(m, d, 140, 50).String())
+				// The same detail once a filter hides its row: the
+				// "no longer listed" line names the row by its id.
+				d.Filter = "\x00no-row-matches"
+				out = append(out, Frame(m, d, 140, 50).String())
 			}
 		}
 	}

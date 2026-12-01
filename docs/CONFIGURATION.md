@@ -292,7 +292,9 @@ restricted policy for supplied remote IP addresses.
 
 Keep credentials in protected files. The users file and pepper are
 `users.yaml` and `auth.pepper` beside `config.yaml`; set `auth.users_file`
-and `auth.pepper_file` (absolute paths) to keep them elsewhere.
+and `auth.pepper_file` (absolute paths) to keep them elsewhere. The sandbox
+grants read access to the users file's whole directory, so give it a
+directory of its own: `/` is refused, and shared ones such as `/etc` warn.
 
 The sandbox (Landlock on Linux, Seatbelt on macOS) defaults to
 `best-effort`: apply when available and warn otherwise. `required` refuses

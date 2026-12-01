@@ -703,6 +703,11 @@ func validateAuth(a *Auth) []string {
 		errs = append(errs, "auth.users_file: required")
 	case !filepath.IsAbs(a.UsersFile):
 		errs = append(errs, "auth.users_file: must be an absolute path")
+	case filepath.Dir(filepath.Clean(a.UsersFile)) == "/":
+		// The sandbox grants read access to the users file's directory
+		// (the reload must follow a renamed file), here the whole
+		// filesystem.
+		errs = append(errs, "auth.users_file: must not be in the root directory, which the sandbox would have to grant read access to in full")
 	}
 	switch {
 	case a.PepperFile == "":

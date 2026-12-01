@@ -510,7 +510,7 @@ func (f *frame) table(top int) {
 		if f.ui.View == Requests {
 			what = "finished"
 		}
-		f.put(2, f.h-dh+1, f.w-4, fmt.Sprintf("%s %s; esc closes, ↑↓ picks another", id, what), dim, false)
+		f.put(2, f.h-dh+1, f.w-4, fmt.Sprintf("%s %s; esc closes, ↑↓ picks another", f.m.scanT(id), what), dim, false)
 	case dh > 0:
 		f.detail(rows[sel], 0, f.h-dh, f.w, dh)
 	}

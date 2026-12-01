@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestReadRegularFile(t *testing.T) {
@@ -37,6 +40,26 @@ func TestReadRefusesSymlink(t *testing.T) {
 	}
 	if _, err := Read(link, 0); err == nil {
 		t.Fatal("symlink read succeeded")
+	}
+}
+
+// A FIFO with no writer must be refused, not block the open.
+func TestReadRefusesFIFO(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "users.yaml")
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Read(path, 0); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("FIFO read succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Read blocked on a FIFO")
 	}
 }
 

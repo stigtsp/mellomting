@@ -159,7 +159,22 @@ func parse(data []byte, dir string) (*Config, effectiveDoc, error) {
 		r.MaxBackoff.Duration() != defaultRetryMaxBackoff || (r.Jitter != nil && !*r.Jitter)) {
 		cfg.warnings = append(cfg.warnings, "retry: backoff settings have no effect while retry.max_attempts is 1")
 	}
+	if d := filepath.Dir(cfg.Auth.UsersFile); sharedDir(d) {
+		cfg.warnings = append(cfg.warnings, fmt.Sprintf("auth.users_file: the sandbox grants read access to all of %s, its directory; give the users file a directory of its own", d))
+	}
 	return cfg, effectiveSource(doc, cfg), nil
+}
+
+// sharedDir reports whether dir is a directory many unrelated files
+// live in: a users file there widens the sandbox's read grant to them.
+func sharedDir(dir string) bool {
+	switch dir {
+	case "/etc", "/var", "/var/lib", "/usr", "/usr/local", "/usr/local/etc", "/opt", "/home", "/Users", "/tmp", "/root",
+		"/private/etc", "/private/var", "/private/tmp":
+		return true
+	}
+	home, err := os.UserHomeDir()
+	return err == nil && dir == filepath.Clean(home)
 }
 
 // checkShape ensures the document is a single mapping with a single copy

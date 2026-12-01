@@ -236,6 +236,9 @@ func serveCmd(args []string) int {
 	if cfg.Security.BackendNetwork.Mode == "any" {
 		log.Warn("backend_network.mode is \"any\": backend addresses are unrestricted")
 	}
+	for _, w := range cfg.Warnings() {
+		log.Warn("configuration: " + w)
+	}
 
 	// Sandbox confinement (PLAN §53-63, §95). This is the last step
 	// before the listener accepts (PLAN §57 step 19): the policy is
@@ -779,7 +782,14 @@ func safeUnixListen(l config.Listen) (net.Listener, error) {
 	}
 	var lc net.ListenConfig
 	lc.SetMultipathTCP(false)
+	// bind creates the socket with the umask's mode and it accepts at
+	// once, so a client could connect before the chmod below narrows it.
+	// The umask closes that window; it is process-wide, but startup
+	// creates nothing else concurrently, and anything that did would
+	// only come out narrower.
+	old := syscall.Umask(0o777 &^ int(mode))
 	ln, err := lc.Listen(context.Background(), "unix", l.Address)
+	syscall.Umask(old)
 	if err != nil {
 		return nil, err
 	}

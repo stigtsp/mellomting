@@ -135,6 +135,25 @@ func TestWeightedStrategiesRefused(t *testing.T) {
 	}
 }
 
+// The sandbox grants the users file's directory: at the root that is
+// everything, so it is refused; in a shared directory it warns.
+func TestUsersFileDirectory(t *testing.T) {
+	doc := func(users string) []byte {
+		return []byte("version: 1\nserver:\n  listen: /run/m.sock\nauth:\n  users_file: " + users + "\n" + simpleModels)
+	}
+	if _, err := Parse(doc("/users.yaml")); err == nil || !strings.Contains(err.Error(), "root directory") {
+		t.Fatalf("users file at /: err = %v", err)
+	}
+	cfg, err := Parse(doc("/etc/users.yaml"))
+	if err != nil || len(cfg.Warnings()) != 1 || !strings.Contains(cfg.Warnings()[0], "all of /etc") {
+		t.Fatalf("users file in /etc: warnings %q, %v", cfg.Warnings(), err)
+	}
+	cfg, err = Parse(doc("/etc/mellomting/users.yaml"))
+	if err != nil || len(cfg.Warnings()) != 0 {
+		t.Fatalf("default directory: warnings %q, %v", cfg.Warnings(), err)
+	}
+}
+
 func TestRetryBackoffWithoutRetriesWarns(t *testing.T) {
 	cfg, err := parseServer(t, "  listen: /run/m.sock\n")
 	if err != nil || len(cfg.Warnings()) != 0 {

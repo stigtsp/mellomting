@@ -149,8 +149,9 @@ func (r *Ring) Since(seq uint64, maxBytes int) (out []Entry, first uint64) {
 	// changed once added, so sharing its Attrs is safe.
 	r.mu.Lock()
 	if len(r.entries) == 0 {
+		next := r.next
 		r.mu.Unlock()
-		return nil, r.next
+		return nil, next
 	}
 	first = r.entries[0].Seq
 	i := 0

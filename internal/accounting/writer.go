@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,7 +23,12 @@ type Writer struct {
 	log      *slog.Logger
 
 	dropped atomic.Int64
-	closed  atomic.Bool
+	// closing is held for reading across Enqueue's check-and-send and
+	// for writing while Close sets closed, so no record is sent after
+	// Close has started draining: it is either queued before or counted
+	// dropped (T-M11).
+	closing sync.RWMutex
+	closed  bool
 
 	closeOnce sync.Once
 	stop      chan struct{}
@@ -33,6 +39,8 @@ type Writer struct {
 	// channel close makes the plain field safe (T-M11).
 	finalErr  error
 	lastAlert atomic.Int64
+	// lastSyncAlert is the consumer's own: only it syncs.
+	lastSyncAlert time.Time
 }
 
 // WriterConfig carries the accounting settings (PLAN §42).
@@ -88,15 +96,20 @@ func NewWriter(cfg WriterConfig) (*Writer, error) {
 // has begun are counted as dropped rather than silently vanishing
 // (T-M11).
 func (w *Writer) Enqueue(r Record) {
-	if w.closed.Load() {
-		w.dropped.Add(1)
-		return
+	w.closing.RLock()
+	queued := false
+	if !w.closed {
+		select {
+		case w.q <- r:
+			queued = true
+		default:
+		}
 	}
-	select {
-	case w.q <- r:
-	default:
+	closed := w.closed
+	w.closing.RUnlock()
+	if !queued {
 		w.dropped.Add(1)
-		if w.alertDue(time.Now().Unix()) {
+		if !closed && w.alertDue(time.Now().Unix()) {
 			w.log.Error("accounting queue overflow; records dropped",
 				"dropped", w.dropped.Load())
 		}
@@ -138,9 +151,9 @@ func (w *Writer) run() {
 				w.dropped.Add(1)
 			}
 			if w.fsync == "every" {
-				_ = w.fh.Sync()
+				w.sync()
 			} else if w.fsync == "interval" && time.Since(lastFsync) >= w.interval {
-				_ = w.fh.Sync()
+				w.sync()
 				lastFsync = time.Now()
 			}
 		case <-w.stop:
@@ -167,10 +180,28 @@ func (w *Writer) run() {
 			}
 		case <-ticker.C:
 			if w.fsync == "interval" && time.Since(lastFsync) >= w.interval {
-				_ = w.fh.Sync()
+				w.sync()
 				lastFsync = time.Now()
 			}
 		}
+	}
+}
+
+// sync flushes the log, and reports a failure (a full disk, an I/O
+// error) at most once per alertCadence: quota replay at the next start
+// reads this file, so a silent failure would lose quota state.
+func (w *Writer) sync() {
+	err := w.fh.Sync()
+	if err == nil {
+		return
+	}
+	if now := time.Now(); now.Sub(w.lastSyncAlert) >= alertCadence*time.Second {
+		w.lastSyncAlert = now
+		cause := err
+		if pe, ok := errors.AsType[*os.PathError](err); ok {
+			cause = pe.Err
+		}
+		w.log.Error("accounting fsync failed", "error_class", "accounting_sync", "cause", cause.Error())
 	}
 }
 
@@ -186,23 +217,17 @@ func (w *Writer) writeRecord(r Record) error {
 
 // Close stops the consumer, drains the queue, syncs, and closes the file.
 // It returns the final-sync or close error (T-M11), so an ENOSPC on the
-// last flush is visible to the caller. Records that raced in after the
-// drain are counted as dropped. Close is idempotent.
+// last flush is visible to the caller. Records enqueued once Close has
+// begun are counted as dropped. Close is idempotent.
 func (w *Writer) Close() error {
 	w.closeOnce.Do(func() {
-		w.closed.Store(true)
+		// Every record queued before closed is set is in w.q before stop
+		// closes, so the consumer's drain writes it.
+		w.closing.Lock()
+		w.closed = true
+		w.closing.Unlock()
 		close(w.stop)
 		<-w.done
-		// Records that arrived after the consumer finished can no longer
-		// be written; count them dropped (T-M11).
-		for {
-			select {
-			case <-w.q:
-				w.dropped.Add(1)
-			default:
-				return
-			}
-		}
 	})
 	return w.finalErr
 }
