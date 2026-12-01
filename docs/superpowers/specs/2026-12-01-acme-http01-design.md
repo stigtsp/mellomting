@@ -315,7 +315,7 @@ Let's Encrypt's limits.
 
 ```text
 <storage_dir>/
-  <issuer>/                  # directory URL host + path, "/" as "-"
+  <issuer>/                  # directory URL host, "-", hash of host, port and path
     account.key              # PEM
     account.json             # account URL
     <domain>/

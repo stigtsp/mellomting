@@ -112,7 +112,7 @@ func TestIssueOnFirstRun(t *testing.T) {
 	if n := e.ca.orderCount(); n != 1 {
 		t.Fatalf("orders = %d, want 1", n)
 	}
-	cert, meta, err := s.LoadCert("api.example.net")
+	cert, meta, _, err := s.LoadCert("api.example.net")
 	if err != nil {
 		t.Fatalf("stored certificate: %v\n%s", err, e.logs)
 	}
@@ -214,7 +214,7 @@ func TestResumeInterruptedOrder(t *testing.T) {
 	if n := e.ca.orderCount(); n != 1 {
 		t.Fatalf("orders = %d, want 1 (resumed, not reordered)", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("resumed certificate not stored: %v", err)
 	}
 	if _, ok := s.LoadOrder("api.example.net"); ok {
@@ -355,7 +355,7 @@ func TestFutureNotBefore(t *testing.T) {
 	if n := e.ca.orderCount(); n != 1 {
 		t.Fatalf("orders = %d, want 1", n)
 	}
-	stored, _, err := s.LoadCert("api.example.net")
+	stored, _, _, err := s.LoadCert("api.example.net")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestOneDomainFailing(t *testing.T) {
 	start := e.clock.Now()
 	m.cycle(context.Background())
 
-	if _, _, err := s.LoadCert("good.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("good.example.net"); err != nil {
 		t.Fatalf("good domain not issued: %v", err)
 	}
 	a, _ := s.LoadAttempts("bad.example.net", e.clock.Now())
@@ -474,7 +474,7 @@ func TestAccountReRegistered(t *testing.T) {
 	if !key1.(*ecdsa.PrivateKey).Equal(key2) {
 		t.Fatal("re-registration generated a new account key")
 	}
-	if _, _, err := s2.LoadCert("a.example.net"); err != nil {
+	if _, _, _, err := s2.LoadCert("a.example.net"); err != nil {
 		t.Fatalf("not issued after re-registering: %v", err)
 	}
 }
@@ -607,7 +607,7 @@ func TestSwapRace(t *testing.T) {
 	now := e.clock.Now()
 	e.storeCert(s, "api.example.net", now.Add(-time.Hour), now.Add(day90))
 	m := e.managerFrom(e.config(s, e.ca.client(), "api.example.net"))
-	cert, _, err := s.LoadCert("api.example.net")
+	cert, _, _, err := s.LoadCert("api.example.net")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +660,7 @@ func TestNoSecretsLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.cycle(context.Background())
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 
@@ -716,7 +716,7 @@ func TestThroughLimiter(t *testing.T) {
 	client := &http.Client{Transport: p}
 	m := e.managerFrom(e.config(s, client, "api.example.net"))
 	m.cycle(context.Background())
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued through the pinned transport: %v", err)
 	}
 	// acmez got the caller's client, and the pinned transport is still
@@ -773,7 +773,7 @@ func TestRecoveredKeyStored(t *testing.T) {
 	if err := s.SaveOrder("api.example.net", StoredOrder{URL: e.ca.base + "/order/2", Key: otherKey, Created: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("certificate unloadable after the next order: %v", err)
 	}
 }
@@ -874,7 +874,7 @@ func TestStaleOrderDoesNotBlockRenewal(t *testing.T) {
 	e := newEnv(t)
 	m, s := e.manager("api.example.net")
 	m.cycle(context.Background())
-	cur, meta, err := s.LoadCert("api.example.net")
+	cur, meta, _, err := s.LoadCert("api.example.net")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +935,7 @@ func TestResumePlain404IsDefinitive(t *testing.T) {
 	if n := e.ca.orderCount(); n != 2 {
 		t.Fatalf("orders = %d, want 2: a new order in the same attempt", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -951,7 +951,7 @@ func TestResumeMalformedAnswerIsDefinitive(t *testing.T) {
 	if n := e.ca.orderCount(); n != 2 {
 		t.Fatalf("orders = %d, want 2: a new order in the same attempt", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -978,7 +978,7 @@ func TestResumeOutageKeepsOrder(t *testing.T) {
 	if n := orderRequests(e.ca); n != 1 {
 		t.Fatalf("order requests = %d, want 1: the stored order resumed", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -1028,7 +1028,7 @@ func TestResumeBadCertificateCleared(t *testing.T) {
 	if n := e.ca.orderCount(); n != 2 {
 		t.Fatalf("orders = %d, want 2", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -1044,7 +1044,7 @@ func TestResumeReadyOrder(t *testing.T) {
 	if n := e.ca.orderCount(); n != 1 {
 		t.Fatalf("orders = %d, want 1 (the ready order finalized)", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -1059,7 +1059,7 @@ func TestResumeProcessingOrder(t *testing.T) {
 	if n := e.ca.orderCount(); n != 1 {
 		t.Fatalf("orders = %d, want 1 (the processing order polled)", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("not issued: %v", err)
 	}
 }
@@ -1237,7 +1237,7 @@ func TestRateLimitsDoNotAbandonStoredOrder(t *testing.T) {
 	if n := orderRequests(e.ca); n != 1 {
 		t.Fatalf("order requests = %d, want 1", n)
 	}
-	if _, _, err := s.LoadCert("api.example.net"); err != nil {
+	if _, _, _, err := s.LoadCert("api.example.net"); err != nil {
 		t.Fatalf("stored order not resumed: %v", err)
 	}
 }

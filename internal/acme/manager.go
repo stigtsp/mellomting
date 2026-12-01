@@ -204,7 +204,7 @@ func NewManager(cfg Config) (*Manager, error) {
 			}
 		}
 		st.attempts = a
-		cert, meta, recovered, err := loadCertFrom(cfg.Store.domainDir(d), d)
+		cert, meta, recovered, err := cfg.Store.LoadCert(d)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				m.log.Warn("acme stored certificate unusable", "domain", d, "error", err)

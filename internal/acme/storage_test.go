@@ -221,7 +221,7 @@ func TestCertRoundTrip(t *testing.T) {
 	if err := s.SaveCert("a.example", c.chain, c.key, meta); err != nil {
 		t.Fatal(err)
 	}
-	cert, got, err := s.LoadCert("a.example")
+	cert, got, _, err := s.LoadCert("a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestSaveMetaKeepsPair(t *testing.T) {
 	if err := s.SaveMeta("a.example", meta); err != nil {
 		t.Fatal(err)
 	}
-	cert, got, err := s.LoadCert("a.example")
+	cert, got, _, err := s.LoadCert("a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestSaveMetaKeepsPair(t *testing.T) {
 
 func TestLoadCertMissing(t *testing.T) {
 	s := openTestStore(t, t.TempDir(), "a.example")
-	if _, _, err := s.LoadCert("a.example"); !errors.Is(err, fs.ErrNotExist) {
+	if _, _, _, err := s.LoadCert("a.example"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("want ErrNotExist, got %v", err)
 	}
 }
@@ -266,14 +266,14 @@ func TestLoadCertNameMismatch(t *testing.T) {
 	if err := s.SaveCert("b.example", c.chain, c.key, CertMeta{NotAfter: c.notAfter}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.LoadCert("b.example"); err == nil {
+	if _, _, _, err := s.LoadCert("b.example"); err == nil {
 		t.Fatal("certificate for another name accepted")
 	}
 	two := makeCert(t, time.Now().Add(time.Hour), "b.example", "extra.example")
 	if err := s.SaveCert("b.example", two.chain, two.key, CertMeta{NotAfter: two.notAfter}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.LoadCert("b.example"); err == nil {
+	if _, _, _, err := s.LoadCert("b.example"); err == nil {
 		t.Fatal("certificate with an extra name accepted")
 	}
 }
@@ -287,7 +287,7 @@ func TestLoadCertRefusesOpenKey(t *testing.T) {
 	if err := os.Chmod(filepath.Join(s.root, "a.example", "certificate.key"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.LoadCert("a.example"); err == nil {
+	if _, _, _, err := s.LoadCert("a.example"); err == nil {
 		t.Fatal("world-readable key accepted")
 	}
 }
@@ -301,7 +301,7 @@ func TestLoadCertBadMetaFallsBack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.root, "a.example", "certificate.json"), []byte("{garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cert, meta, err := s.LoadCert("a.example")
+	cert, meta, _, err := s.LoadCert("a.example")
 	if err != nil || cert == nil {
 		t.Fatalf("usable certificate refused over bad metadata: %v", err)
 	}
@@ -543,7 +543,7 @@ func TestLoadCertIgnoresStaleMeta(t *testing.T) {
 	if err := os.WriteFile(p, saved, 0o600); err != nil { // crash before the metadata rename
 		t.Fatal(err)
 	}
-	cert, meta, err := s.LoadCert("a.example")
+	cert, meta, _, err := s.LoadCert("a.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +574,7 @@ func TestKeyFilesRefuseGroupBits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := s.LoadCert("a.example"); err == nil || !strings.Contains(err.Error(), "mode 0640") {
+	if _, _, _, err := s.LoadCert("a.example"); err == nil || !strings.Contains(err.Error(), "mode 0640") {
 		t.Errorf("0640 certificate.key: %v", err)
 	}
 	if _, _, err := s.LoadAccount(); err == nil || !strings.Contains(err.Error(), "mode 0640") {
@@ -599,7 +599,7 @@ func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
 	if err := writeFileAtomic(filepath.Join(s.root, "a.example"), "certificate.pem", next.chain); err != nil {
 		t.Fatal(err)
 	}
-	cert, _, err := s.LoadCert("a.example")
+	cert, _, _, err := s.LoadCert("a.example")
 	if err != nil {
 		t.Fatalf("order key not tried: %v", err)
 	}
@@ -609,7 +609,7 @@ func TestLoadCertRecoversKeyFromOrder(t *testing.T) {
 	if err := s.ClearOrder("a.example"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.LoadCert("a.example"); err == nil {
+	if _, _, _, err := s.LoadCert("a.example"); err == nil {
 		t.Error("mismatched pair accepted without the order key")
 	}
 }

@@ -345,10 +345,10 @@ func serveCmd(args []string) int {
 		select {
 		case <-usersPoll.C:
 			d.refreshUsers(false)
-		case <-errCh:
+		case err := <-errCh:
 			// Serve returns before the drain only on failure; the drain
 			// still runs, so buffered accounting is flushed.
-			log.Error("server stopped", "error_class", "server")
+			log.Error("server stopped", "error_class", "server", "error", err)
 			exitCode, stopping = 1, true
 		case err := <-httpErr:
 			log.Error("port 80 server stopped", "error_class", "server", "error", err)

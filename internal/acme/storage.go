@@ -257,14 +257,12 @@ func (s *Store) SaveMeta(domain string, meta CertMeta) error {
 // the metadata falls back to the leaf's expiry with no ARI window and no
 // renewal time, so the scheduler uses its default rule rather than a stale
 // renewal time. If the stored key does not match the chain, the key saved in
-// order.json is tried, which covers a crash between the chain and key writes.
-func (s *Store) LoadCert(domain string) (*tls.Certificate, CertMeta, error) {
-	cert, meta, _, err := loadCertFrom(s.domainDir(domain), domain)
-	return cert, meta, err
+// order.json is tried, which covers a crash between the chain and key writes;
+// recovered is then that key, nil when certificate.key matched.
+func (s *Store) LoadCert(domain string) (cert *tls.Certificate, meta CertMeta, recovered []byte, err error) {
+	return loadCertFrom(s.domainDir(domain), domain)
 }
 
-// loadCertFrom is LoadCert for any directory. recovered is the key taken
-// from order.json, nil when certificate.key matched.
 func loadCertFrom(dir, domain string) (cert *tls.Certificate, meta CertMeta, recovered []byte, err error) {
 	chain, err := securefile.ReadPublic(filepath.Join(dir, fileCert), maxFileSize)
 	if err != nil {
