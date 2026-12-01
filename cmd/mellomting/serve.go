@@ -170,7 +170,7 @@ func serveCmd(args []string) int {
 		closeAdmin()
 		log.Error("listener failed", "error_class", "listener", "network", cfg.Server.Listen.Network)
 		if d.certs != nil {
-			err = privilegedBindError(err, system)
+			err = privilegedBindError(err, system, runtime.GOOS)
 		}
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
@@ -192,7 +192,7 @@ func serveCmd(args []string) int {
 			closeAdmin()
 			_ = ln.Close()
 			log.Error("listener failed", "error_class", "listener", "network", "tcp", "address", http01Address)
-			fmt.Fprintf(os.Stderr, "mellomting: serve: port 80: %v\n", privilegedBindError(err, system))
+			fmt.Fprintf(os.Stderr, "mellomting: serve: port 80: %v\n", privilegedBindError(err, system, runtime.GOOS))
 			return 1
 		}
 		if err := dropCapabilities(); err != nil {
@@ -264,12 +264,17 @@ func serveCmd(args []string) int {
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 
+	// certsDone closes when the manager has returned, so the drain can
+	// wait for an attempt in progress to save its state.
 	stopCerts := func() {}
+	certsDone := make(chan struct{})
 	if d.certs != nil {
 		var cctx context.Context
 		cctx, stopCerts = context.WithCancel(context.Background())
 		defer stopCerts()
-		go d.certs.Run(cctx)
+		go func() { d.certs.Run(cctx); close(certsDone) }()
+	} else {
+		close(certsDone)
 	}
 
 	if adminLn != nil {
@@ -331,8 +336,10 @@ func serveCmd(args []string) int {
 	usersPoll := time.NewTicker(time.Second)
 	defer usersPoll.Stop()
 
-	var received os.Signal
-	for received == nil {
+	// exitCode is 1 when a failure, not a signal, started the drain; the
+	// drain is the same either way, so buffered accounting is flushed.
+	exitCode := 0
+	for stopping := false; !stopping; {
 		select {
 		case <-usersPoll.C:
 			d.refreshUsers(false)
@@ -344,13 +351,13 @@ func serveCmd(args []string) int {
 			return 0
 		case err := <-httpErr:
 			log.Error("port 80 server stopped", "error_class", "server", "error", err)
-			return 1
+			exitCode, stopping = 1, true
 		case sig := <-sigCh:
 			if sig == syscall.SIGHUP {
 				d.refreshUsers(true)
 				continue
 			}
-			received = sig
+			stopping = true
 		}
 	}
 
@@ -384,6 +391,16 @@ func serveCmd(args []string) int {
 		srv.Close()
 		<-shutdownDone
 	}
+	// The manager stops at its next check of the context, but an attempt
+	// in progress saves its order and attempt record first; give it what
+	// is left of the grace period rather than cut a write short.
+	select {
+	case <-certsDone:
+	case <-gctx.Done():
+		log.Warn("acme manager still running at the end of the grace period")
+	case sig := <-sigCh:
+		log.Warn("second signal during drain; forcing shutdown", "signal", sig.String())
+	}
 	// 7. close listener. Shutdown already closed it on the clean path,
 	// so "use of closed network connection" is expected, not a WARN
 	// (T-L12).
@@ -398,7 +415,7 @@ func serveCmd(args []string) int {
 		}
 	}
 	log.Info("shutdown complete")
-	return 0
+	return exitCode
 }
 
 // openAdminSocket binds the admin socket, or none when it is disabled.

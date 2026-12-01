@@ -83,8 +83,9 @@ func prepareACME(cfg *config.Config, system bool, getenv func(string) string) er
 }
 
 // privilegedBindError explains a permission error binding port 80 or 443.
-func privilegedBindError(err error, system bool) error {
-	if !errors.Is(err, syscall.EACCES) {
+// Both remedies are Linux ones; elsewhere the error stands as it is.
+func privilegedBindError(err error, system bool, goos string) error {
+	if !errors.Is(err, syscall.EACCES) || goos != "linux" {
 		return err
 	}
 	if system {

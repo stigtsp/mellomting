@@ -518,7 +518,7 @@ func TestConfigCheckWarnsStorageOutsideStateDir(t *testing.T) {
 	code, _, errOut := captureOutput(t, func() int {
 		return configCmd([]string{"check", "-config", cfgPath})
 	})
-	if cgoEnabled {
+	if acmeRefusedForCgo {
 		if code != 1 {
 			t.Fatalf("cgo build: exit = %d, want 1", code)
 		}
@@ -543,5 +543,33 @@ func TestConfigCheckReportsCgo(t *testing.T) {
 	}
 	if _, errs := acmeFindings(&config.Config{}, false, true); len(errs) != 0 {
 		t.Fatalf("cgo build without acme: errs = %v", errs)
+	}
+}
+
+// config check refuses tls.acme on cgo exactly where serve does: on Linux,
+// where the capability is dropped from every thread. A macOS cgo build
+// serves ACME, so check must not fail it.
+func TestConfigCheckCgoMatchesServe(t *testing.T) {
+	base := writeCLIConfig(t)
+	data, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.Replace(string(data), "    network: unix\n    address: /run/mellomting/mellomting.sock\n    mode: \"0660\"\n",
+		"    network: tcp\n    address: \":443\"\n  tls:\n    acme:\n      domains: [llm.example.net]\n      storage_dir: /var/lib/mellomting/acme\n", 1)
+	cfgPath := filepath.Join(filepath.Dir(base), "acme.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := acmeRefusedForCgo
+	t.Cleanup(func() { acmeRefusedForCgo = old })
+	for _, refused := range []bool{false, true} {
+		acmeRefusedForCgo = refused
+		code, _, errOut := captureOutput(t, func() int {
+			return configCmd([]string{"check", "-config", cfgPath})
+		})
+		if want := map[bool]int{false: 0, true: 1}[refused]; code != want {
+			t.Fatalf("refused=%v: exit = %d, want %d: %s", refused, code, want, errOut)
+		}
 	}
 }

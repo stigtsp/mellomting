@@ -33,7 +33,7 @@ type stubCerts struct{ retried []string }
 func (s *stubCerts) Status() []acme.DomainStatus {
 	return []acme.DomainStatus{
 		{Domain: "a.example.net", NotAfter: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC), RenewAt: time.Date(2027, 1, 30, 8, 0, 0, 0, time.UTC)},
-		{Domain: "b.example.net", LastError: "urn:ietf:params:acme:error:dns: no such host"},
+		{Domain: "b.example.net", LastError: "urn:ietf:params:acme:error:dns: no such host", NextAttempt: time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)},
 	}
 }
 
@@ -51,7 +51,7 @@ func TestACMERetryClient(t *testing.T) {
 	ctx := context.Background()
 
 	var out, errw bytes.Buffer
-	if code := acmeRetry(ctx, c, "", &out, &errw); code != 0 || !strings.Contains(out.String(), "b.example.net") || len(certs.retried) != 2 {
+	if code := acmeRetry(ctx, c, "", &out, &errw); code != 0 || !strings.Contains(out.String(), "b.example.net") || !strings.Contains(out.String(), "NEXT ATTEMPT") || len(certs.retried) != 2 {
 		t.Fatalf("all: code %d out %q err %q retried %v", code, out.String(), errw.String(), certs.retried)
 	}
 	out.Reset()
@@ -70,7 +70,7 @@ func TestTopACMELines(t *testing.T) {
 	var out bytes.Buffer
 	printACME(context.Background(), &out, c)
 	got := out.String()
-	for _, want := range []string{"a.example.net", "2027-03-01", "2027-01-30", "b.example.net", "no such host"} {
+	for _, want := range []string{"a.example.net", "2027-03-01", "2027-01-30", "b.example.net", "no such host", "NEXT ATTEMPT", "2026-12-02 09:30Z"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
 		}

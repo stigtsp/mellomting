@@ -117,7 +117,7 @@ func configCmd(args []string) int {
 			return 1
 		}
 		system := origin == originSystem || resolved == systemConfigPath
-		warns, errs := acmeFindings(cfg, system, cgoEnabled)
+		warns, errs := acmeFindings(cfg, system, acmeRefusedForCgo)
 		for _, w := range warns {
 			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)
 		}

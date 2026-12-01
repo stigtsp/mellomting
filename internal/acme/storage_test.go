@@ -290,14 +290,36 @@ func TestLoadCertBadMetaFallsBack(t *testing.T) {
 
 func TestAttemptsNewVsExisting(t *testing.T) {
 	root := t.TempDir()
+	p := filepath.Join(root, IssuerDir(testDirectory), "a.example", "attempts.json")
 	s := openTestStore(t, root, "a.example")
+	// A new directory gets a zero record at once, so a start that fails
+	// after OpenStore (a bind, the sandbox) leaves no directory that the
+	// next start would read as a failed attempt.
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("new dir has no record on disk: %v", err)
+	}
+	if a, err := parseAttempts(b, t0); err != nil || a.Failures != 0 || !a.NextAttempt.IsZero() || len(a.Orders) != 0 {
+		t.Fatalf("new dir record: %+v %v", a, err)
+	}
 	a, err := s.LoadAttempts("a.example", t0)
 	if err != nil || a.Failures != 0 || !a.NextAttempt.IsZero() {
 		t.Fatalf("new dir: %+v %v", a, err)
 	}
-	want := Attempts{}.Failed(t0, 0, false)
 
 	s = openTestStore(t, root, "a.example") // directory now pre-exists
+	a, err = s.LoadAttempts("a.example", t0)
+	if err != nil || a.Failures != 0 || !a.NextAttempt.IsZero() {
+		t.Fatalf("reopened after a start that never ordered: %+v %v", a, err)
+	}
+
+	// A record missing from an existing directory is a lost write: the
+	// last attempt failed just now.
+	want := Attempts{}.Failed(t0, 0, false)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, root, "a.example")
 	a, err = s.LoadAttempts("a.example", t0)
 	if err == nil {
 		t.Error("missing file should report an error for logging")
@@ -305,8 +327,10 @@ func TestAttemptsNewVsExisting(t *testing.T) {
 	if a.Failures != want.Failures || !a.NextAttempt.Equal(want.NextAttempt) {
 		t.Errorf("missing file: %+v, want %+v", a, want)
 	}
+	if _, err := os.Stat(p); err == nil {
+		t.Error("reopening an existing directory recreated its record")
+	}
 
-	p := filepath.Join(root, IssuerDir(testDirectory), "a.example", "attempts.json")
 	if err := os.WriteFile(p, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +496,8 @@ func TestSaveCertLeavesOnlyFinalFiles(t *testing.T) {
 			t.Errorf("temp file %s", e.Name())
 		}
 	}
-	if len(ents) != 3 {
+	// The chain, key and metadata, beside the attempt record OpenStore wrote.
+	if len(ents) != 4 {
 		t.Errorf("%d files", len(ents))
 	}
 }

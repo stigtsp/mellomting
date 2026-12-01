@@ -97,6 +97,9 @@ func acmeRetry(ctx context.Context, client *http.Client, domain string, out, err
 	switch resp.StatusCode {
 	case http.StatusOK:
 		fmt.Fprint(out, sanitizeLines(string(body)))
+		// The manager applies the retry when it next wakes, which the
+		// request triggers, so this usually shows the cleared schedule.
+		printACME(ctx, out, client)
 		return 0
 	case http.StatusNotFound:
 		fmt.Fprintln(errw, "mellomting: acme retry: the daemon does not manage ACME certificates (it runs without server.tls.acme, or predates it)")
@@ -134,9 +137,9 @@ func printACME(ctx context.Context, w io.Writer, client *http.Client) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CERTIFICATE\tVALID UNTIL\tRENEWS\tLAST ERROR")
+	fmt.Fprintln(tw, "CERTIFICATE\tVALID UNTIL\tRENEWS\tNEXT ATTEMPT\tLAST ERROR")
 	for _, s := range sts {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", term.Sanitize(s.Domain), stamp(s.NotAfter), stamp(s.RenewAt), orDash(term.Sanitize(s.LastError)))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", term.Sanitize(s.Domain), stamp(s.NotAfter), stamp(s.RenewAt), stamp(s.NextAttempt), orDash(term.Sanitize(s.LastError)))
 	}
 	_ = tw.Flush()
 }

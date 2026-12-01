@@ -141,17 +141,24 @@ func TestServeRefusesACMEWithCgo(t *testing.T) {
 // per-user one. Any other error passes through.
 func TestPrivilegedBindError(t *testing.T) {
 	eacces := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EACCES)}
-	if err := privilegedBindError(eacces, true); !strings.Contains(err.Error(), "deploy/mellomting-acme.conf") {
+	if err := privilegedBindError(eacces, true, "linux"); !strings.Contains(err.Error(), "deploy/mellomting-acme.conf") {
 		t.Errorf("system: %v", err)
 	}
-	if err := privilegedBindError(eacces, false); !strings.Contains(err.Error(), "net.ipv4.ip_unprivileged_port_start") {
+	if err := privilegedBindError(eacces, false, "linux"); !strings.Contains(err.Error(), "net.ipv4.ip_unprivileged_port_start") {
 		t.Errorf("user: %v", err)
 	}
-	if err := privilegedBindError(eacces, true); !errors.Is(err, syscall.EACCES) {
+	if err := privilegedBindError(eacces, true, "linux"); !errors.Is(err, syscall.EACCES) {
 		t.Errorf("the cause is lost: %v", err)
 	}
+	// Neither remedy exists off Linux: no systemd, no such sysctl.
+	for _, system := range []bool{true, false} {
+		if err := privilegedBindError(eacces, system, "darwin"); strings.Contains(err.Error(), "mellomting-acme.conf") ||
+			strings.Contains(err.Error(), "ip_unprivileged_port_start") || !errors.Is(err, syscall.EACCES) {
+			t.Errorf("darwin system=%v: %v", system, err)
+		}
+	}
 	other := errors.New("address already in use")
-	if err := privilegedBindError(other, true); err != other {
+	if err := privilegedBindError(other, true, "linux"); err != other {
 		t.Errorf("other error rewritten: %v", err)
 	}
 }

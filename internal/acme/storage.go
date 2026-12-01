@@ -109,6 +109,12 @@ func OpenStore(storageDir, directoryURL string, domains []string) (*Store, error
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("acme storage: %w", err)
 			}
+			// The zero record goes down with the directory: startup can
+			// still fail after this (a bind, the sandbox), and the next
+			// start must not read the empty directory as a failed attempt.
+			if err := s.SaveAttempts(d, Attempts{}); err != nil {
+				return nil, fmt.Errorf("acme storage: %w", err)
+			}
 			s.fresh[d] = true
 		case err != nil:
 			return nil, fmt.Errorf("acme storage: %w", err)
@@ -315,16 +321,14 @@ func parseAttempts(b []byte, now time.Time) (Attempts, error) {
 	return a, nil
 }
 
-// LoadAttempts returns the domain's record. A directory created in this run
-// means never attempted. In an older directory a missing or unreadable record
-// means the last attempt failed just now, so a restart never resets the
-// backoff; the error is for logging and the value is always safe to use.
+// LoadAttempts returns the domain's record. OpenStore writes a zero record
+// with every directory it creates, so a missing or unreadable record means a
+// lost write, which is treated as the last attempt failing just now: a
+// restart never resets the backoff. The error is for logging and the value
+// is always safe to use.
 func (s *Store) LoadAttempts(domain string, now time.Time) (Attempts, error) {
 	b, err := securefile.ReadPublic(filepath.Join(s.domainDir(domain), fileAttempts), maxFileSize)
 	if err != nil {
-		if s.fresh[domain] && errors.Is(err, fs.ErrNotExist) {
-			return Attempts{}, nil
-		}
 		return Attempts{}.Failed(now, 0, false), err
 	}
 	return parseAttempts(b, now)

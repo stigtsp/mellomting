@@ -12,9 +12,9 @@ import (
 const acmeStateDir = "/var/lib/mellomting"
 
 // acmeFindings reports what `config check` should say about tls.acme
-// beyond validity. A cgo build cannot run it: serve drops CAP_NET_BIND_SERVICE
-// with syscall.AllThreadsSyscall, which cgo refuses, so serve would refuse
-// to start. A storage_dir outside the state directory of a system install
+// beyond validity. cgo is acmeRefusedForCgo, as in serve: on Linux serve
+// drops CAP_NET_BIND_SERVICE with syscall.AllThreadsSyscall, which cgo
+// refuses, so serve would refuse to start. A storage_dir outside the state directory of a system install
 // is a warning, not an error, because only the unit (not this process)
 // makes that path read-only.
 func acmeFindings(cfg *config.Config, system, cgo bool) (warns, errs []string) {
