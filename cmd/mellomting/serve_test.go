@@ -798,7 +798,8 @@ models:
 
 // TestServeTLSHandshakeErrorsStructured proves that net/http's own error
 // output (here a failed TLS handshake) is routed through the structured
-// slog pipeline as a JSON ERROR record, never to raw stderr (T-L10).
+// slog pipeline as a JSON record, never to raw stderr (T-L10). A client's
+// failed handshake is info, not an error.
 func TestServeTLSHandshakeErrorsStructured(t *testing.T) {
 	bin := buildCLI(t)
 	dir := shortTempDir(t)
@@ -940,12 +941,12 @@ models:
 		if !json.Valid([]byte(ln)) {
 			t.Fatalf("non-JSON log line escaped the pipeline (T-L10): %q", ln)
 		}
-		if strings.Contains(ln, "TLS handshake") && strings.Contains(ln, `"level":"ERROR"`) {
+		if strings.Contains(ln, "TLS handshake") && strings.Contains(ln, `"level":"INFO"`) {
 			matched = true
 		}
 	}
 	if !matched {
-		t.Fatalf("no structured TLS handshake ERROR record found:\n%s", logData)
+		t.Fatalf("no structured TLS handshake INFO record found:\n%s", logData)
 	}
 }
 

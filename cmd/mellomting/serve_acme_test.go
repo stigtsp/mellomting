@@ -218,6 +218,13 @@ func TestHandshakeLogLimit(t *testing.T) {
 	if !strings.Contains(out, fmt.Sprintf("suppressed=%d", 4)) {
 		t.Fatalf("the second line should count the 4 held back:\n%s", out)
 	}
+	// Neither a client's failed handshake nor a certificate not yet
+	// issued is a server error.
+	for _, want := range []string{"level=INFO msg=\"http: TLS handshake error from 192.0.2.1:1234: acme: no certificate", "level=INFO msg=\"http: TLS handshake error from 192.0.2.1:1234: EOF", "level=ERROR msg=\"http: panic serving"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
 }
 
 // A static-TLS ingress throttles handshake errors as an ACME one does.

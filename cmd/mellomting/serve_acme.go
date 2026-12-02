@@ -334,7 +334,10 @@ func newHTTP01Server(h http.Handler, log *slog.Logger) *http.Server {
 // all day, each failed handshake one line otherwise, and with ACME every
 // handshake for a name without a certificate fails too, so handshake
 // errors are logged once per handshakeLogEvery, with a count of those
-// held back. Every other server error passes straight through.
+// held back, at info: a client failing its handshake is not a server
+// fault, and a certificate not yet issued is normal at first start (a
+// failed issuance is logged by the ACME manager). Every other server error
+// passes straight through.
 func newHandshakeLog(log *slog.Logger, now func() time.Time) *stdlog.Logger {
 	return stdlog.New(&handshakeWriter{log: log, now: now}, "", 0)
 }
@@ -364,9 +367,9 @@ func (h *handshakeWriter) Write(p []byte) (int, error) {
 	h.last, h.suppressed = now, 0
 	h.mu.Unlock()
 	if held > 0 {
-		h.log.Error(msg, "suppressed", held)
+		h.log.Info(msg, "suppressed", held)
 	} else {
-		h.log.Error(msg)
+		h.log.Info(msg)
 	}
 	return len(p), nil
 }
