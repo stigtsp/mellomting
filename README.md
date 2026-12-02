@@ -1,17 +1,34 @@
 # Mellomting
 
-Mellomting is a small OpenAI-compatible proxy for inference servers such as
-vLLM. It manages API keys, routes requests, and applies limits. Inference
-servers it cannot reach, such as cloud GPU instances without inbound access,
-can attach themselves: the same daemon, configured as an agent. It runs as
-one binary, without a database or telemetry.
+Mellomting is an OpenAI-compatible proxy for inference servers such as vLLM.
+It checks API keys, applies per-key limits, and routes inference requests
+by model.
 
-> **Early version.** Under active development; expect some breaking changes.
+```mermaid
+flowchart TD
+    accTitle: How Mellomting routes requests
+    accDescr: Apps and coding agents call Mellomting using the OpenAI-compatible API. Mellomting routes each inference request directly to a server or through an agent to a private server.
+
+    client("Apps and coding agents") -->|OpenAI-compatible API| proxy("Mellomting")
+    proxy -->|Direct| server("Inference server")
+    proxy -->|Via agent| private("Private inference server")
+
+    classDef endpoint fill:transparent,stroke:#748697,stroke-width:1.5px
+    classDef router fill:#174F63,stroke:#5093A6,stroke-width:2px,color:#FFFFFF,font-weight:700
+    class client,server,private endpoint
+    class proxy router
+```
+
+For a server behind NAT, the same binary runs as an agent and opens an
+outbound connection to the proxy. Mellomting needs no database and sends
+no telemetry.
+
+> **Early version.** Breaking changes are possible.
 
 ## Quick start
 
-You need Linux or macOS, Go, and a running inference server, here at
-`127.0.0.1:8000`.
+From a checkout on Linux or macOS, run these commands as your regular user.
+You need Make, Go, and an inference server listening at `127.0.0.1:8000`.
 
 ```sh
 make build
@@ -21,8 +38,8 @@ bin/mellomting serve
 ```
 
 `init` discovers the server's models and writes the configuration and key
-files to `~/.config/mellomting`, or to `/etc/mellomting` when run as root.
-Later commands find that directory by themselves. In another terminal:
+files to `$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`).
+In another terminal, replace `YOUR_API_KEY` with the key printed above.
 
 ```sh
 curl http://127.0.0.1:8080/v1/models \
