@@ -117,7 +117,7 @@ jobs:
       # The test needs a process that starts holding a capability:
       # setpriv drops to the runner user keeping CAP_NET_BIND_SERVICE in
       # the inheritable and ambient sets, which is what the systemd
-      # drop-in grants. sudo resets the environment, so the variable is
+      # unit grants. sudo resets the environment, so the variable is
       # set by env after setpriv.
       - name: Capability drop from a process holding CAP_NET_BIND_SERVICE
         run: |
@@ -130,16 +130,16 @@ jobs:
 
       # The drop's capset and prctl must also get past the shipped
       # syscall filter: a filtered call kills the daemon at startup. Runs
-      # the tests as the unit with the ACME drop-in would: the filter read
-      # out of deploy/ like the landlock job's, the capability directives
-      # out of deploy/mellomting-acme.conf.
+      # the tests as the shipped unit would: the filter and the capability
+      # directives read out of deploy/mellomting.service, like the
+      # landlock job's.
       - name: Capability drop under the shipped syscall filter
         run: |
           set -euo pipefail
           filter=$(sed -n 's/^SystemCallFilter=//p' deploy/mellomting.service)
           arches=$(sed -n 's/^SystemCallArchitectures=//p' deploy/mellomting.service)
-          bounding=$(sed -n 's/^CapabilityBoundingSet=//p' deploy/mellomting-acme.conf)
-          ambient=$(sed -n 's/^AmbientCapabilities=//p' deploy/mellomting-acme.conf)
+          bounding=$(sed -n 's/^CapabilityBoundingSet=//p' deploy/mellomting.service)
+          ambient=$(sed -n 's/^AmbientCapabilities=//p' deploy/mellomting.service)
           test -n "$filter" && test -n "$arches" && test -n "$bounding" && test -n "$ambient"
           echo "unit filter: $filter / $arches; caps: $bounding / $ambient"
           CGO_ENABLED=0 go test -c -o /tmp/mellomting.test ./cmd/mellomting/

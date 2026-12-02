@@ -124,14 +124,15 @@ func acmeStorageOverlaps(cfg *config.Config, configPath string) []error {
 }
 
 // dropLeftoverCapabilities clears capabilities a non-root serve still holds
-// once every bind is done, before the sandbox, ACME or not: a setcap'd
-// binary, an attach-only daemon or a drop-in that outlived tls.acme would
-// otherwise carry them under the sandbox. ACME has already dropped by now,
-// so this finds nothing there. Root is left alone: running serve as root is
-// outside the supported deployments, and dropping its DAC capabilities
-// could break reloading files it reads by capability. A cgo build cannot
-// change every thread, so it warns instead.
-func dropLeftoverCapabilities(cfg *config.Config, log *slog.Logger) error {
+// once every bind is done, before the sandbox, ACME or not. The shipped
+// unit grants CAP_NET_BIND_SERVICE to every serve, so holding that alone
+// is expected and dropped quietly; any other capability (from setcap, or
+// a unit of the operator's own) is warned about. ACME has already dropped by
+// now, so this finds nothing there. Root is left alone: running serve as
+// root is outside the supported deployments, and dropping its DAC
+// capabilities could break reloading files it reads by capability. A cgo
+// build cannot change every thread, so it warns instead.
+func dropLeftoverCapabilities(log *slog.Logger) error {
 	if !capsPlatform {
 		return nil
 	}
@@ -139,20 +140,18 @@ func dropLeftoverCapabilities(cfg *config.Config, log *slog.Logger) error {
 	if !capabilitiesToDrop(status, os.Geteuid()) {
 		return nil
 	}
-	var hint []any
-	if cfg.Server.TLS.ACME == nil && ambientBindService(status) {
-		// The installer does not remove the drop-in, so this is the one
-		// place that notices it outliving the configuration.
-		hint = []any{"cause", "a leftover systemd drop-in granting CAP_NET_BIND_SERVICE, which only server.tls.acme uses", "drop_in", systemd.ACMEDropInPath}
-	}
 	if cgoEnabled {
-		log.Warn("process holds capabilities, and a cgo build cannot drop them from every thread; they stay with it under the sandbox", hint...)
+		log.Warn("process holds capabilities, and a cgo build cannot drop them from every thread; they stay with it under the sandbox")
 		return nil
 	}
 	if err := dropCapabilities(); err != nil {
 		return err
 	}
-	log.Warn("process held capabilities it does not use; dropped them before the sandbox", hint...)
+	if onlyBindService(status) {
+		log.Debug("dropped CAP_NET_BIND_SERVICE before the sandbox")
+	} else {
+		log.Warn("process held capabilities it does not use; dropped them before the sandbox")
+	}
 	return nil
 }
 
@@ -188,13 +187,18 @@ func capField(status, name string) (uint64, bool) {
 // capNetBindService is CAP_NET_BIND_SERVICE's bit (linux/capability.h).
 const capNetBindService = 10
 
-// ambientBindService reports whether a /proc/<pid>/status text shows
-// CAP_NET_BIND_SERVICE in the ambient set: what the drop-in grants, and
-// what root without it does not have, so root alone is not warned about.
-// Anything unreadable counts as absent: the answer only decides a warning.
-func ambientBindService(status string) bool {
-	v, ok := capField(status, "CapAmb")
-	return ok && v&(1<<capNetBindService) != 0
+// onlyBindService reports whether a /proc/<pid>/status text shows no
+// permitted or ambient capability but CAP_NET_BIND_SERVICE, what the unit
+// grants. Anything unreadable counts as more: the answer only decides
+// between a warning and a debug line.
+func onlyBindService(status string) bool {
+	for _, name := range []string{"CapPrm", "CapAmb"} {
+		v, ok := capField(status, name)
+		if !ok || v&^(1<<capNetBindService) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // privilegedBindError explains a permission error binding port 80 or 443.
@@ -204,7 +208,7 @@ func privilegedBindError(err error, system bool, goos string) error {
 		return err
 	}
 	if system {
-		return fmt.Errorf("%w; binding a port below 1024 needs CAP_NET_BIND_SERVICE: install deploy/mellomting-acme.conf as mellomting.service.d/acme.conf (mellomting install --systemd does) and restart", err)
+		return fmt.Errorf("%w; binding a port below 1024 needs CAP_NET_BIND_SERVICE: the shipped unit grants it; a unit from before it did, or one of your own, needs CapabilityBoundingSet= and AmbientCapabilities=CAP_NET_BIND_SERVICE", err)
 	}
 	return fmt.Errorf("%w; binding a port below 1024 as a user needs the sysctl net.ipv4.ip_unprivileged_port_start lowered to the lowest port configured", err)
 }

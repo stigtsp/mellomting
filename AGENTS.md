@@ -274,9 +274,9 @@ ACME (PLAN §68): `internal/acme` obtains and renews one certificate for
 each of `server.hosts` (up to 10) over HTTP-01 with acmez's `acme`
 package, behind a host-pinned, rate-limited CA client, one order at a time, under persisted backoff and
 order ceilings that a restart never resets. `serve` binds `:80` for a
-handler that has no API route, then drops `CAP_NET_BIND_SERVICE` (granted
-by `deploy/mellomting-acme.conf`, which `install --systemd` writes only
-for `tls.acme`) from every thread before the sandbox, which gains
+handler that has no API route, then drops `CAP_NET_BIND_SERVICE` (which
+the unit grants every serve; without ACME it is dropped the same way
+once the ingress is bound) from every thread before the sandbox, which gains
 `storage_dir` and the CA's port. A cgo build refuses `tls.acme` on Linux.
 `mellomting acme retry` clears a backoff over the admin socket; `top
 --once` shows certificate state. `/robots.txt` and the optional

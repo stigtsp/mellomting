@@ -52,10 +52,13 @@ LogsDirectoryMode=0750
 
 UMask=0077
 
-# No privilege escalation, no capabilities at all.
+# No privilege escalation. CAP_NET_BIND_SERVICE is the only capability,
+# for a listener below port 1024 (tls.acme takes :80 and :443): serve
+# drops it from every thread once its listeners are bound, before the
+# sandbox and before accepting a connection, whatever the configuration.
 NoNewPrivileges=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 # Filesystem.
 ProtectSystem=strict

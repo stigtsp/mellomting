@@ -61,10 +61,11 @@ is a convenience, not the hardened profile. With it:
   trusted proxies exempt), counting in-flight requests and streams, and at
   either cap displaces the longest-idle keep-alive connection (at a
   source's cap, that source's own) before refusing.
-- **Capabilities:** `CAP_NET_BIND_SERVICE` comes from a unit drop-in written
-  only for `tls.acme`. serve binds ports 80 and 443, then clears every
-  capability set on every thread, so the confined process holds none. On
-  Linux this needs a build without cgo; a cgo build refuses `tls.acme`.
+- **Capabilities:** the unit grants `CAP_NET_BIND_SERVICE` and nothing
+  else. serve binds its listeners (ports 80 and 443 for ACME), then clears
+  every capability set on every thread, so the confined process holds none.
+  On Linux this needs a build without cgo: a cgo build refuses `tls.acme`,
+  and without ACME keeps the capability with a warning.
 - **The CA client** connects only to the directory URL's host and port,
   refuses redirects, bounds every response and paces itself to a fixed low
   request rate (PLAN §68.6), so no failure can flood the CA.

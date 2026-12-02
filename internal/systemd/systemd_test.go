@@ -829,66 +829,26 @@ func TestIsScaffold(t *testing.T) {
 	}
 }
 
-func TestEmbeddedACMEDropInMatchesDeploy(t *testing.T) {
-	want, err := os.ReadFile(filepath.Join("..", "..", "deploy", "mellomting-acme.conf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(ACMEDropIn(), want) {
-		t.Error("embedded ACME drop-in differs from deploy/mellomting-acme.conf")
-	}
-	for _, line := range []string{"CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", "AmbientCapabilities=CAP_NET_BIND_SERVICE\n"} {
-		if !strings.Contains(string(want), line) {
-			t.Errorf("drop-in lacks %q", line)
+// The unit grants CAP_NET_BIND_SERVICE for tls.acme's :80 and :443 and
+// nothing more; serve drops it after binding.
+func TestUnitGrantsOnlyBindService(t *testing.T) {
+	unit := RenderService("/usr/local/bin/mellomting")
+	for _, key := range []string{"CapabilityBoundingSet", "AmbientCapabilities"} {
+		lines := 0
+		for line := range strings.SplitSeq(unit, "\n") {
+			v, ok := strings.CutPrefix(line, key+"=")
+			if !ok {
+				continue
+			}
+			lines++
+			if v != "CAP_NET_BIND_SERVICE" {
+				t.Errorf("%s=%s, want CAP_NET_BIND_SERVICE only", key, v)
+			}
+		}
+		if lines != 1 {
+			t.Errorf("%s appears %d times, want once", key, lines)
 		}
 	}
-}
-
-func TestInstallWritesDropInOnlyWithACME(t *testing.T) {
-	cases := []struct {
-		name, cfg string
-		want      bool
-	}{
-		{"acme", "server:\n  hosts: [a.example.com]\n  tls:\n    acme: true\n", true},
-		{"acme mapping", "server:\n  tls:\n    acme:\n      email: ops@example.com\n", true},
-		{"static tls", "server:\n  tls:\n    cert_file: /c\n    key_file: /k\n", false},
-		{"no tls", "server:\n  listen:\n    network: unix\n", false},
-		{"unparseable", "server: [\n", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			cfg := filepath.Join(dir, "config.yaml")
-			if err := os.WriteFile(cfg, []byte(c.cfg), 0o640); err != nil {
-				t.Fatal(err)
-			}
-			dropIn := filepath.Join(dir, "mellomting.service.d", "acme.conf")
-			wrote, err := writeACMEDropIn(cfg, dropIn)
-			if err != nil {
-				t.Fatal(err)
-			}
-			st, statErr := os.Stat(dropIn)
-			if wrote != c.want || (statErr == nil) != c.want {
-				t.Fatalf("wrote=%v exists=%v, want %v", wrote, statErr == nil, c.want)
-			}
-			if c.want {
-				if st.Mode().Perm() != 0o644 {
-					t.Errorf("mode = %v, want 0644", st.Mode().Perm())
-				}
-				got, _ := os.ReadFile(dropIn)
-				if !bytes.Equal(got, ACMEDropIn()) {
-					t.Error("written drop-in differs from the embedded one")
-				}
-			}
-		})
-	}
-	t.Run("no config", func(t *testing.T) {
-		dir := t.TempDir()
-		wrote, err := writeACMEDropIn(filepath.Join(dir, "absent.yaml"), filepath.Join(dir, "d", "acme.conf"))
-		if err != nil || wrote {
-			t.Fatalf("wrote=%v err=%v, want nothing", wrote, err)
-		}
-	})
 }
 
 // A config that names no auth files reads them beside itself, so install

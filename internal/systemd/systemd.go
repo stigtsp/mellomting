@@ -36,8 +36,6 @@ const (
 	RunDir        = "/run/mellomting"
 	UnitPath      = "/etc/systemd/system/mellomting.service"
 	LogrotatePath = "/etc/logrotate.d/mellomting"
-	// ACMEDropInPath is where the capability drop-in for tls.acme goes.
-	ACMEDropInPath = "/etc/systemd/system/mellomting.service.d/acme.conf"
 )
 
 // UnitName is the systemd unit basename, the name passed to `systemctl
@@ -78,9 +76,6 @@ type Report struct {
 	ConfigCreated bool
 	PepperCreated bool
 	UsersCreated  bool
-	// ACMEDropIn is set when the capability drop-in for tls.acme was
-	// written because the configuration asks for it.
-	ACMEDropIn bool
 }
 
 // Run performs the systemd provisioning:
@@ -147,10 +142,6 @@ func (p *Provision) Run() (r Report, err error) {
 		return Report{}, err
 	}
 	if err := writeFileAtomic(string(Logrotate()), LogrotatePath, 0o644); err != nil {
-		return Report{}, err
-	}
-
-	if r.ACMEDropIn, err = writeACMEDropIn(ConfigPath, ACMEDropInPath); err != nil {
 		return Report{}, err
 	}
 
@@ -343,28 +334,6 @@ func decodeConfigSource(path string, out any) error {
 		return fmt.Errorf("%q exceeds maximum size of %d bytes", path, config.MaxFileBytes)
 	}
 	return yaml.NewDecoder(bytes.NewReader(data)).Decode(out)
-}
-
-// writeACMEDropIn writes the capability drop-in when the config at
-// configPath has tls.acme. A missing config writes nothing, since the
-// scaffold has no tls block; an operator enabling ACME later adds the
-// drop-in by hand (docs/OPERATIONS.md). A drop-in left behind once tls.acme
-// is gone is not removed here: serve warns about the capability it grants,
-// which also catches a drop-in written by hand. A source parse, not
-// config.Load, for the reason D15 gives referencedAuthPaths.
-func writeACMEDropIn(configPath, dropInPath string) (bool, error) {
-	var doc struct {
-		Server struct {
-			TLS config.TLS `yaml:"tls"`
-		} `yaml:"server"`
-	}
-	if err := decodeConfigSource(configPath, &doc); err != nil || !config.ACMEConfigured(doc.Server.TLS) {
-		return false, nil
-	}
-	if err := writeFileAtomic(string(ACMEDropIn()), dropInPath, 0o644); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 // resolveBinary returns the first existing regular file among a fixed

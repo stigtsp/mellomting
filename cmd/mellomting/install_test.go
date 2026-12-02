@@ -524,13 +524,6 @@ func TestCheckStartupFilesAttachCA(t *testing.T) {
 	}
 }
 
-func TestSystemdNextStepsReportsDropIn(t *testing.T) {
-	got := systemdNextSteps("/usr/bin/mellomting", systemd.Report{ACMEDropIn: true})
-	if !strings.Contains(got, systemd.ACMEDropInPath) || !strings.Contains(got, "CAP_NET_BIND_SERVICE") {
-		t.Errorf("output lacks drop-in line: %q", got)
-	}
-}
-
 // With tls.acme the preflight reads the CA roots and the EAB key too.
 func TestCheckStartupFilesACME(t *testing.T) {
 	dir := t.TempDir()

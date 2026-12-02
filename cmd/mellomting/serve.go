@@ -244,7 +244,7 @@ func (d *daemon) listenAndServe(adminLn net.Listener, configPath string, system 
 	// request may be processed. No config/secret file descriptors are
 	// open here (auth.LoadUsers/LoadPepper and securefile.Read close
 	// their own FDs), so the open-file caveat (PLAN §59) is satisfied.
-	err = dropLeftoverCapabilities(cfg, log)
+	err = dropLeftoverCapabilities(log)
 	if err == nil {
 		err = applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), log)
 	}
@@ -479,7 +479,7 @@ func serveAttach(cfg *config.Config, log *slog.Logger) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
-	err = dropLeftoverCapabilities(cfg, log)
+	err = dropLeftoverCapabilities(log)
 	if err == nil {
 		err = applySandbox(cfg, nil, log)
 	}

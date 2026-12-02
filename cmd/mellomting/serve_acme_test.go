@@ -168,11 +168,11 @@ func TestServeRefusesACMEWithCgo(t *testing.T) {
 }
 
 // A permission error binding either port says how to grant the
-// capability: the systemd drop-in for a system install, the sysctl for a
+// capability: the unit's grant for a system install, the sysctl for a
 // per-user one. Any other error passes through.
 func TestPrivilegedBindError(t *testing.T) {
 	eacces := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EACCES)}
-	if err := privilegedBindError(eacces, true, "linux"); !strings.Contains(err.Error(), "deploy/mellomting-acme.conf") {
+	if err := privilegedBindError(eacces, true, "linux"); !strings.Contains(err.Error(), "AmbientCapabilities=CAP_NET_BIND_SERVICE") {
 		t.Errorf("system: %v", err)
 	}
 	if err := privilegedBindError(eacces, false, "linux"); !strings.Contains(err.Error(), "net.ipv4.ip_unprivileged_port_start") {
@@ -183,7 +183,7 @@ func TestPrivilegedBindError(t *testing.T) {
 	}
 	// Neither remedy exists off Linux: no systemd, no such sysctl.
 	for _, system := range []bool{true, false} {
-		if err := privilegedBindError(eacces, system, "darwin"); strings.Contains(err.Error(), "mellomting-acme.conf") ||
+		if err := privilegedBindError(eacces, system, "darwin"); strings.Contains(err.Error(), "AmbientCapabilities") ||
 			strings.Contains(err.Error(), "ip_unprivileged_port_start") || !errors.Is(err, syscall.EACCES) {
 			t.Errorf("darwin system=%v: %v", system, err)
 		}
@@ -569,26 +569,27 @@ func TestIngressPerSource(t *testing.T) {
 	}
 }
 
-func TestAmbientBindService(t *testing.T) {
+func TestOnlyBindService(t *testing.T) {
 	const status = "Name:\tmellomting\nCapInh:\t0000000000000000\n" +
 		"CapPrm:\t%s\nCapEff:\t%s\nCapBnd:\t000001ffffffffff\nCapAmb:\t%s\nNoNewPrivs:\t1\n"
 	for _, tc := range []struct {
 		name, prm, amb string
 		want           bool
 	}{
-		{"none", "0000000000000000", "0000000000000000", false},
-		{"drop-in", "0000000000000400", "0000000000000400", true},
-		// Root without the drop-in: full permitted set, empty ambient.
+		{"none", "0000000000000000", "0000000000000000", true},
+		{"unit grant", "0000000000000400", "0000000000000400", true},
+		{"setcap", "0000000000000400", "0000000000000000", true},
 		{"root", "000001ffffffffff", "0000000000000000", false},
 		{"other ambient", "0000000000001000", "0000000000001000", false},
+		{"bind and more", "0000000000001400", "0000000000000400", false},
 		{"garbage", "0000000000000400", "garbage", false},
 	} {
-		if got := ambientBindService(fmt.Sprintf(status, tc.prm, tc.prm, tc.amb)); got != tc.want {
-			t.Errorf("%s: ambientBindService = %v, want %v", tc.name, got, tc.want)
+		if got := onlyBindService(fmt.Sprintf(status, tc.prm, tc.prm, tc.amb)); got != tc.want {
+			t.Errorf("%s: onlyBindService = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if ambientBindService("") {
-		t.Error("empty status counted as held")
+	if onlyBindService("") {
+		t.Error("empty status counted as the bind capability alone")
 	}
 }
 

@@ -2514,9 +2514,9 @@ Step 13b exists because `CAP_NET_BIND_SERVICE` is needed only for the two
 binds, and Landlock cannot be relied on to forbid later binds: `best-effort`
 mode and ABIs below 4 have no network rules, and Landlock never covers UDP.
 It goes through `syscall.AllThreadsSyscall`, which the Go runtime refuses
-when cgo is linked; hence 4a. Without `tls.acme` neither runs; 13c covers
-a setcap'd binary, an attach-only daemon or a drop-in that outlived
-`tls.acme`. Root is left alone: it is outside the supported deployments,
+when cgo is linked; hence 4a. Without `tls.acme` neither runs; 13c drops
+the capability the unit grants every serve (§68.2), quietly when that is
+all it holds, and warns about anything else, such as a setcap'd binary. Root is left alone: it is outside the supported deployments,
 and dropping its DAC capabilities could break reloads. At step 19
 the port-80 server starts first, then the ingress, then the issuance
 goroutine, whose first order needs port 80 answering. Issuance never blocks
@@ -2732,8 +2732,8 @@ UMask=0077
 
 NoNewPrivileges=yes
 
-CapabilityBoundingSet=
-AmbientCapabilities=
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 ProtectSystem=strict
 ProtectHome=yes
@@ -2759,9 +2759,8 @@ ReadOnlyPaths=/etc/mellomting
 ReadWritePaths=/var/log/mellomting /var/lib/mellomting
 ```
 
-With `tls.acme` a drop-in adds `CAP_NET_BIND_SERVICE` to the bounding and
-ambient sets for the two binds, and serve drops it before the sandbox
-(§68.2).
+`CAP_NET_BIND_SERVICE` is there for `tls.acme`'s two binds, and serve
+drops it before the sandbox, ACME or not (§68.2).
 
 Test each directive on supported distributions.
 
@@ -2921,20 +2920,18 @@ disable ACME). Validation fails closed:
 
 ## 68.2 Ports and capabilities
 
-The unit keeps `CapabilityBoundingSet=` empty. The drop-in
-`deploy/mellomting-acme.conf`, installed as
-`/etc/systemd/system/mellomting.service.d/acme.conf`, adds
-`CAP_NET_BIND_SERVICE` to the bounding and ambient sets. `install
---systemd` writes it when the configuration has `tls.acme`, and never
-removes it; serve without `tls.acme` drops a capability it starts with
-(§57 step 13c) and logs a warning naming the drop-in. The Debian package does not
-install it.
+The unit puts `CAP_NET_BIND_SERVICE`, and nothing else, in the bounding
+and ambient sets, so enabling `tls.acme` (or a listener below 1024) needs
+no change to the unit; the Debian package and `install --systemd` ship the
+same unit. serve without `tls.acme` drops it once its listeners are bound
+(§57 step 13c). A cgo build cannot, and keeps it under the sandbox with a
+warning; release builds have cgo off.
 
 serve binds the ingress and port 80 on the ingress's host (all
 addresses, both families, when the ingress has none; MPTCP off), then
 clears every capability set on every thread (§57 step 13b), so
 the confined process holds none whatever the sandbox mode or ABI. A
-permission error on either bind names the drop-in, or for a per-user
+permission error on either bind names the unit's grant, or for a per-user
 install the sysctl `net.ipv4.ip_unprivileged_port_start`. macOS lets an
 unprivileged process bind low ports; Seatbelt refuses binds after startup.
 

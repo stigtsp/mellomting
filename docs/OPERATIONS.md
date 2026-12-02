@@ -105,9 +105,7 @@ rotated.
 arm64. The package installs `/usr/bin/mellomting`, the unit, the logrotate
 policy and `/usr/share/mellomting/config.yaml.example`, and creates the
 service account and directories as `install --systemd` does. It writes
-nothing into `/etc/mellomting`, does not start the service, and does not
-install the ACME capability drop-in (see
-[ACME certificates](#acme-certificates)):
+nothing into `/etc/mellomting` and does not start the service:
 
 ```sh
 sudo apt install ./mellomting_<version>_<arch>.deb
@@ -162,13 +160,10 @@ them without a reverse proxy, taking ports 80 and 443. Before enabling it:
   `https://acme-staging-v02.api.letsencrypt.org/directory`, until a
   certificate arrives, then remove it.
 - **Capability.** On Linux, binding ports below 1024 needs
-  `CAP_NET_BIND_SERVICE`. `install --systemd` writes the drop-in
-  `/etc/systemd/system/mellomting.service.d/acme.conf` that grants it when
-  the configuration already has `tls.acme`. Otherwise (ACME enabled later,
-  or the Debian package) copy `deploy/mellomting-acme.conf` to that path,
-  run `sudo systemctl daemon-reload` and restart. serve drops the
-  capability once both ports are bound. Remove the drop-in when you turn
-  ACME off.
+  `CAP_NET_BIND_SERVICE`. The shipped unit grants it, and serve drops it
+  once its listeners are bound. A drop-in
+  `/etc/systemd/system/mellomting.service.d/acme.conf` from an earlier
+  release is no longer needed and can be deleted.
 - **Without root.** A per-user daemon on Linux can bind the ports only after
   lowering the sysctl `net.ipv4.ip_unprivileged_port_start` to 80, which
   applies to every user on the host. macOS allows the binds as is.
@@ -481,8 +476,9 @@ packages, and `SHA256SUMS` over all of them. Verify a download with
   and confirm the key command uses the same configuration as the daemon.
 - ACME certificate missing: run `mellomting top --once` for the domain's
   last error, fix the cause, then `mellomting acme retry`. A `permission
-  denied` binding port 80 or 443 means the capability drop-in or, for a
-  per-user daemon, the sysctl is missing.
+  denied` binding port 80 or 443 means the unit lacks the capability (one
+  from before it was granted there) or, for a per-user daemon, the sysctl
+  is missing.
 - `mellomting top` cannot reach the daemon: check that it reads the same
   configuration as the daemon, and the daemon log for `default admin socket
   unavailable`; outside the systemd unit, set `server.admin_socket` to a
