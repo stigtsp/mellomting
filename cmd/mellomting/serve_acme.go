@@ -131,7 +131,8 @@ func acmeStorageOverlaps(cfg *config.Config, configPath string) []error {
 // now, so this finds nothing there. Root is left alone: running serve as
 // root is outside the supported deployments, and dropping its DAC
 // capabilities could break reloading files it reads by capability. A cgo
-// build cannot change every thread, so it warns instead.
+// build cannot change every thread, so it refuses to start rather than
+// carry them under the sandbox.
 func dropLeftoverCapabilities(log *slog.Logger) error {
 	if !capsPlatform {
 		return nil
@@ -141,8 +142,7 @@ func dropLeftoverCapabilities(log *slog.Logger) error {
 		return nil
 	}
 	if cgoEnabled {
-		log.Warn("process holds capabilities, and a cgo build cannot drop them from every thread; they stay with it under the sandbox")
-		return nil
+		return errCgoHoldsCapabilities
 	}
 	if err := dropCapabilities(); err != nil {
 		return err
@@ -154,6 +154,10 @@ func dropLeftoverCapabilities(log *slog.Logger) error {
 	}
 	return nil
 }
+
+// errCgoHoldsCapabilities is why a cgo serve that starts with a
+// capability, as the shipped unit grants, refuses to run.
+var errCgoHoldsCapabilities = errors.New("process holds capabilities (the shipped unit grants CAP_NET_BIND_SERVICE), and a cgo build cannot drop them from every thread; rebuild with CGO_ENABLED=0 (make build does)")
 
 // capabilitiesToDrop reports whether a /proc/<pid>/status text shows a
 // capability in the permitted or ambient set of a process that is not root.

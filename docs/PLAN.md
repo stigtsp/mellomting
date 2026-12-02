@@ -2507,7 +2507,7 @@ With `tls.acme` (§68) the sequence gains four steps:
      capability sets on every thread
 13c. on Linux, a serve not running as root that still holds a permitted
      or ambient capability, ACME or not, clears them the same way (a cgo
-     build warns instead)
+     build refuses to start instead)
 ```
 
 Step 13b exists because `CAP_NET_BIND_SERVICE` is needed only for the two
@@ -2924,8 +2924,8 @@ The unit puts `CAP_NET_BIND_SERVICE`, and nothing else, in the bounding
 and ambient sets, so enabling `tls.acme` (or a listener below 1024) needs
 no change to the unit; the Debian package and `install --systemd` ship the
 same unit. serve without `tls.acme` drops it once its listeners are bound
-(§57 step 13c). A cgo build cannot, and keeps it under the sandbox with a
-warning; release builds have cgo off.
+(§57 step 13c). A cgo build cannot, so one that starts with a capability
+refuses to run; release builds have cgo off.
 
 serve binds the ingress and port 80 on the ingress's host (all
 addresses, both families, when the ingress has none; MPTCP off), then

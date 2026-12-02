@@ -64,8 +64,8 @@ is a convenience, not the hardened profile. With it:
 - **Capabilities:** the unit grants `CAP_NET_BIND_SERVICE` and nothing
   else. serve binds its listeners (ports 80 and 443 for ACME), then clears
   every capability set on every thread, so the confined process holds none.
-  On Linux this needs a build without cgo: a cgo build refuses `tls.acme`,
-  and without ACME keeps the capability with a warning.
+  On Linux this needs a build without cgo: a cgo build that starts with a
+  capability refuses to run.
 - **The CA client** connects only to the directory URL's host and port,
   refuses redirects, bounds every response and paces itself to a fixed low
   request rate (PLAN §68.6), so no failure can flood the CA.
