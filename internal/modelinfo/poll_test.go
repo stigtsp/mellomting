@@ -15,8 +15,8 @@ import (
 // read, and forgets a model the server stops listing.
 func TestPoll(t *testing.T) {
 	f := &fake{routes: map[string]string{
-		"GET /v1/models":      `{"object":"list","data":[{"object":"model","id":"qwen3.8-flash-next","max_model_len":262144,"root":"/models/x"},{"object":"model","id":"other"}]}`,
-		"GET /get_model_info": sglangInfo,
+		"GET /v1/models":  `{"object":"list","data":[{"object":"model","id":"qwen3.8-flash-next","max_model_len":262144,"root":"/models/x"},{"object":"model","id":"other"}]}`,
+		"GET /model_info": sglangInfo,
 	}}
 	var mu sync.Mutex
 	got := map[string]discovery.Model{}

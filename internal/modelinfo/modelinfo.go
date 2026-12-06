@@ -14,7 +14,7 @@
 // model runs with, which covers the server default. Either is capped at
 // model_info's <architecture>.context_length.
 //
-// Capabilities come from SGLang's /get_model_info (the tool-call and
+// Capabilities come from SGLang's /model_info (the tool-call and
 // reasoning parsers it was started with, image and audio input, whether
 // it generates) and Ollama's /api/show capabilities list. vLLM's API
 // reports neither, so its models carry none.
@@ -258,18 +258,27 @@ func ollamaCaps(list []string) discovery.Capabilities {
 	}
 }
 
-// sglang fills in the capabilities SGLang's /get_model_info reports for
-// the one model it serves.
+// sglangModelInfo is SGLang's model info answer.
+type sglangModelInfo struct {
+	Served       string          `json:"served_model_name"`
+	IsGeneration *bool           `json:"is_generation"`
+	ToolParser   json.RawMessage `json:"tool_call_parser"`
+	ReasonParser json.RawMessage `json:"reasoning_parser"`
+	ImageInput   bool            `json:"has_image_understanding"`
+	AudioInput   bool            `json:"has_audio_understanding"`
+}
+
+// sglang fills in the capabilities SGLang's /model_info reports for the
+// one model it serves. /get_model_info is the same answer under its older
+// name, which current SGLang logs a deprecation warning for on every call;
+// it is asked only of a server without /model_info.
 func (l lookup) sglang(ctx context.Context, orig, out []discovery.Model, want []int, cache *Cache) error {
-	var info struct {
-		Served       string          `json:"served_model_name"`
-		IsGeneration *bool           `json:"is_generation"`
-		ToolParser   json.RawMessage `json:"tool_call_parser"`
-		ReasonParser json.RawMessage `json:"reasoning_parser"`
-		ImageInput   bool            `json:"has_image_understanding"`
-		AudioInput   bool            `json:"has_audio_understanding"`
+	var info sglangModelInfo
+	err := l.call(ctx, "GET", "/model_info", nil, maxInfoBytes, &info)
+	if errors.Is(err, errAbsent) {
+		err = l.call(ctx, "GET", "/get_model_info", nil, maxInfoBytes, &info)
 	}
-	if err := l.call(ctx, "GET", "/get_model_info", nil, maxInfoBytes, &info); err != nil {
+	if err != nil {
 		return err
 	}
 	if info.IsGeneration == nil {

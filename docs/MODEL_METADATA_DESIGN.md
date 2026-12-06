@@ -194,7 +194,7 @@ that it runs as root, and the model revision), `permission` and `parent`
 
 Revised 2026-11-30. The original non-goal held that Mellomting cannot
 observe tool support. vLLM's API indeed reports nothing, but SGLang's
-`/get_model_info` reports the tool-call and reasoning parsers it was started
+`/model_info` (formerly `/get_model_info`) reports the tool-call and reasoning parsers it was started
 with and whether it takes image or audio input, and Ollama's `/api/show`
 lists `tools`, `thinking`, `vision`, `audio` and `embedding`. These are the
 engine's own answers, not config kept true by hand, so they are emitted in

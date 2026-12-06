@@ -137,36 +137,48 @@ func TestEnrichOllama(t *testing.T) {
 	}
 }
 
-// SGLang's capabilities come from /get_model_info, for the model it
-// serves; the card's window is kept and no path is read.
+// SGLang's capabilities come from /model_info, for the model it serves;
+// the card's window is kept and no path is read.
 func TestEnrichSGLang(t *testing.T) {
-	f := &fake{routes: map[string]string{"GET /get_model_info": sglangInfo}}
+	f := &fake{routes: map[string]string{"GET /model_info": sglangInfo}}
 	in := []discovery.Model{{ID: "qwen3.8-flash-next", ContextLength: 262144}}
 	got := Enrich(context.Background(), f.do, in, nil)
 	want := discovery.Capabilities{Known: true, Tools: true, Reasoning: true, Image: true}
 	if got[0].ContextLength != 262144 || got[0].Caps != want {
 		t.Fatalf("got %+v", got[0])
 	}
-	if !slices.Equal(f.calls, []string{"GET /api/ps", "GET /get_model_info"}) {
+	if !slices.Equal(f.calls, []string{"GET /api/ps", "GET /model_info"}) {
 		t.Fatalf("calls %v", f.calls)
 	}
 	for _, v := range []string{`null`, `""`} {
-		f.routes["GET /get_model_info"] = strings.Replace(sglangInfo, `"qwen3_coder"`, v, 1)
+		f.routes["GET /model_info"] = strings.Replace(sglangInfo, `"qwen3_coder"`, v, 1)
 		if got := Enrich(context.Background(), f.do, in, nil); got[0].Caps.Tools {
 			t.Fatalf("tool_call_parser %s read as tools", v)
 		}
 	}
 }
 
-// A server with neither API (vLLM) costs one 404 per engine and changes
-// nothing; a model whose card already says everything costs nothing.
+// An SGLang from before /model_info answers under the older name.
+func TestEnrichSGLangOldRoute(t *testing.T) {
+	f := &fake{routes: map[string]string{"GET /get_model_info": sglangInfo}}
+	in := []discovery.Model{{ID: "qwen3.8-flash-next", ContextLength: 262144}}
+	got := Enrich(context.Background(), f.do, in, nil)
+	if !got[0].Caps.Known || !got[0].Caps.Tools {
+		t.Fatalf("got %+v", got[0])
+	}
+	if !slices.Equal(f.calls, []string{"GET /api/ps", "GET /model_info", "GET /get_model_info"}) {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+// A server with neither API (vLLM) costs a few 404s and changes nothing; a model whose card already says everything costs nothing.
 func TestEnrichNeither(t *testing.T) {
 	f := &fake{}
 	in := []discovery.Model{{ID: "glm-5.3-flash", ContextLength: 262144}, {ID: "b"}}
 	if got := Enrich(context.Background(), f.do, in, nil); !slices.Equal(got, in) {
 		t.Fatalf("got %v", got)
 	}
-	if !slices.Equal(f.calls, []string{"GET /api/ps", "GET /get_model_info"}) {
+	if !slices.Equal(f.calls, []string{"GET /api/ps", "GET /model_info", "GET /get_model_info"}) {
 		t.Fatalf("calls %v", f.calls)
 	}
 	f.calls = nil
@@ -199,7 +211,7 @@ func TestEnrichNotJSON(t *testing.T) {
 	if got := Enrich(context.Background(), do, in, nil); !slices.Equal(got, in) {
 		t.Fatalf("got %v", got)
 	}
-	if !slices.Equal(calls, []string{"/api/ps", "/get_model_info"}) {
+	if !slices.Equal(calls, []string{"/api/ps", "/model_info", "/get_model_info"}) {
 		t.Fatalf("calls %v", calls)
 	}
 }
