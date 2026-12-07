@@ -37,7 +37,10 @@ models:
 ```
 
 - `strategy`: `least-inflight` (the default with several servers) or
-  `round-robin`. Servers carry no weight, so the weighted strategies are
+  `round-robin`. `least-inflight` sends a request to the server with the
+  fewest in flight, and of those tied to the one it chose longest ago, so
+  a client that sends one request at a time alternates between idle
+  servers. Servers carry no weight, so the weighted strategies are
   refused.
 - `upstream_model`: the name sent to the servers; defaults to the public
   name.

@@ -118,6 +118,10 @@ type Router struct {
 
 	rrMu sync.Mutex
 	rr   map[string]uint64 // per-model round-robin counter
+	// picked is when least-inflight last chose each replica of a model,
+	// as a count of picks, to break its ties.
+	picked map[string]map[string]uint64
+	picks  uint64
 
 	// Attached-agent models (PLAN §104): public name -> its owning key
 	// and replicas, each an attachment's backend. Static models are
@@ -285,6 +289,7 @@ func New(cfg *config.Config, load func(string) Load) (*Router, error) {
 	r := &Router{
 		models: make(map[string]modelEntry, len(cfg.Models)),
 		rr:     make(map[string]uint64, len(cfg.Models)),
+		picked: make(map[string]map[string]uint64, len(cfg.Models)),
 		health: newHealth(time.Now),
 		load:   load,
 		dyn:    make(map[string]dynModel),
@@ -353,12 +358,12 @@ func (r *Router) Select(publicModel string, exclude []string, session []byte) (T
 		}
 	case "least-inflight":
 		if len(session) > 0 {
-			if i, placed := r.bySession(entry.replicas, eligible, session); i >= 0 {
+			if i, placed := r.bySession(publicModel, entry.replicas, eligible, session); i >= 0 {
 				rep := entry.replicas[i]
 				return Target{PublicModel: publicModel, Backend: rep.name, Upstream: rep.upstream, Type: entry.typ, Affinity: placed}, nil
 			}
 		}
-		pick = r.leastInflight(entry.replicas, eligible, pick)
+		pick = r.leastInflight(publicModel, entry.replicas, eligible, pick)
 	default:
 		// New validates the strategy against config.SupportedStrategies,
 		// but that coupling is one-directional: a name added there but
@@ -377,15 +382,55 @@ func (r *Router) Select(publicModel string, exclude []string, session []byte) (T
 }
 
 // leastInflight returns the eligible replica with the fewest requests,
-// the first in order on a tie; first is the first eligible one.
-func (r *Router) leastInflight(reps []replica, eligible func(replica) bool, first int) int {
-	pick := first
+// and of those tied the one it chose longest ago; first is the first
+// eligible one. Taking the first in order on a tie sent every request of
+// a client that waits for each answer to the same replica, as each
+// arrived to find all of them idle.
+func (r *Router) leastInflight(model string, reps []replica, eligible func(replica) bool, first int) int {
+	r.rrMu.Lock()
+	defer r.rrMu.Unlock()
+	last := r.picked[model]
+	pick, low := first, r.load(reps[first].name).Inflight
 	for i := first + 1; i < len(reps); i++ {
-		if eligible(reps[i]) && r.load(reps[i].name).Inflight < r.load(reps[pick].name).Inflight {
-			pick = i
+		if !eligible(reps[i]) {
+			continue
+		}
+		n := r.load(reps[i].name).Inflight
+		if n < low || (n == low && last[reps[i].name] < last[reps[pick].name]) {
+			pick, low = i, n
 		}
 	}
+	r.notePickLocked(model, reps, reps[pick].name)
 	return pick
+}
+
+// notePick records that a least-inflight model placed a request on
+// backend, so its next tie goes elsewhere.
+func (r *Router) notePick(model string, reps []replica, backend string) {
+	r.rrMu.Lock()
+	defer r.rrMu.Unlock()
+	r.notePickLocked(model, reps, backend)
+}
+
+// notePickLocked keeps only the model's current replicas, so names of
+// attachments that came and went do not pile up.
+func (r *Router) notePickLocked(model string, reps []replica, backend string) {
+	last := r.picked[model]
+	if len(last) > len(reps) {
+		live := make(map[string]uint64, len(reps))
+		for _, rep := range reps {
+			if v, ok := last[rep.name]; ok {
+				live[rep.name] = v
+			}
+		}
+		last = live
+	}
+	if last == nil {
+		last = make(map[string]uint64, len(reps))
+	}
+	r.picks++
+	last[backend] = r.picks
+	r.picked[model] = last
 }
 
 // bySession ranks the eligible replicas for a session digest by
@@ -398,7 +443,7 @@ func (r *Router) leastInflight(reps []replica, eligible func(replica) bool, firs
 // Rendezvous hashing keeps no table and moves only the sessions of a
 // replica that leaves or joins. The digest is keyed, so the ranking
 // cannot be computed without the edge's secret.
-func (r *Router) bySession(reps []replica, eligible func(replica) bool, session []byte) (int, string) {
+func (r *Router) bySession(model string, reps []replica, eligible func(replica) bool, session []byte) (int, string) {
 	type ranked struct {
 		i     int
 		score uint64
@@ -428,10 +473,13 @@ func (r *Router) bySession(reps []replica, eligible func(replica) bool, session 
 	}
 	for _, o := range order {
 		if l := r.load(reps[o.i].name); l.Capacity <= 0 || l.Admitted < l.Capacity {
+			// Recorded so a request without a session that ties next
+			// goes elsewhere.
+			r.notePick(model, reps, reps[o.i].name)
 			return o.i, placed(o.i)
 		}
 	}
-	i := r.leastInflight(reps, eligible, slices.IndexFunc(reps, eligible))
+	i := r.leastInflight(model, reps, eligible, slices.IndexFunc(reps, eligible))
 	return i, placed(i)
 }
 

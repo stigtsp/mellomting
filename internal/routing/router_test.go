@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -57,11 +58,29 @@ func TestSelectLeastInflight(t *testing.T) {
 		t.Fatalf("target = %+v", t1)
 	}
 
-	// Ties resolve to the earlier configuration position.
+	// A tie goes to the replica chosen longest ago, first in order when
+	// none has been: a client that waits for each answer, so finds every
+	// replica idle, alternates rather than staying on the first.
 	r2, _ := New(testConfig(), func(string) Load { return Load{Inflight: 3} })
-	tie, _ := r2.Select("qwen-coder", nil, nil)
-	if tie.Backend != "back-a" {
-		t.Fatalf("tie-break = %q, want back-a", tie.Backend)
+	var got []string
+	for range 4 {
+		tie, _ := r2.Select("qwen-coder", nil, nil)
+		got = append(got, tie.Backend)
+	}
+	if strings.Join(got, " ") != "back-a back-b back-a back-b" {
+		t.Fatalf("ties went to %v", got)
+	}
+	// Fewer in flight still wins over a tie-break.
+	r3, _ := New(testConfig(), func(name string) Load {
+		if name == "back-a" {
+			return Load{Inflight: 1}
+		}
+		return Load{}
+	})
+	for range 3 {
+		if tg, _ := r3.Select("qwen-coder", nil, nil); tg.Backend != "back-b" {
+			t.Fatalf("picked %q over an idle replica", tg.Backend)
+		}
 	}
 }
 
