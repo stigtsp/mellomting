@@ -622,11 +622,12 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	}
 	serves := []line{{{"models ", dim}, {models, term.Style{}}}, {{"live keys ", dim}, {counted(keys), term.Style{}}}}
 
+	// Two graphs: three side by side were too narrow to read. The
+	// engine's queue says more than admitted, whose figure is in LOAD and
+	// mostly sits at the limit when the engine queues; req/s is in LOAD.
 	gs := []graph{m.gauge5m("admitted", h, gAdmitted, 114)}
 	if s.metrics != nil && s.metrics.HasQueue {
-		gs = append(gs, m.gauge5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214))
-	} else {
-		gs = append(gs, m.graph5m("req/s", h, attempted, 75))
+		gs = []graph{m.gauge5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214)}
 	}
 	dlabel := "decode tok/s"
 	if !m.engineTokens(h) {
