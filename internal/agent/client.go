@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,7 +56,11 @@ type Options struct {
 	// Metrics lets the edge read the local server's load report
 	// (attach.metrics, default on).
 	Metrics bool
-	Log     *slog.Logger
+	// MaxConcurrency is attach.max_concurrency: sent to the edge as
+	// ConcurrencyHeader. 0 asks the server, and sends nothing when it
+	// does not say.
+	MaxConcurrency int
+	Log            *slog.Logger
 
 	// info remembers what modelinfo found on the local server across
 	// attachments; Run sets it.
@@ -506,7 +511,8 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 	if err != nil {
 		return nil, err
 	}
-	conn, br, err := handshake(ctx, o)
+	conc := concurrency(ctx, o)
+	conn, br, err := handshake(ctx, o, conc)
 	if err != nil {
 		return nil, err
 	}
@@ -671,7 +677,7 @@ const maxHandshakeResponseBytes = 64 << 10
 
 // handshake dials the edge and upgrades the connection. On success the
 // connection is ready for HTTP/2 with the agent as server.
-func handshake(ctx context.Context, o Options) (net.Conn, *bufio.Reader, error) {
+func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reader, error) {
 	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 
@@ -722,6 +728,9 @@ func handshake(ctx context.Context, o Options) (net.Conn, *bufio.Reader, error) 
 	}
 	if o.Instance != "" {
 		req.Header.Set(InstanceHeader, o.Instance)
+	}
+	if conc > 0 {
+		req.Header.Set(ConcurrencyHeader, strconv.Itoa(conc))
 	}
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()

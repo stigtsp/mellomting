@@ -254,7 +254,7 @@ agents:
   enabled: true
   max_attachments: 16          # concurrently attached agents, all keys
   max_attachments_per_key: 8   # one agent key's share
-  max_concurrency: 8           # requests forwarded at once per agent
+  max_concurrency: 8           # requests forwarded at once per agent; an agent may ask for fewer
   queue_size: 32               # requests waiting for a slot, per agent
   queue_timeout: 120s          # longest wait for a slot
   stream_idle_timeout: 10m     # longest gap between a stream's events, at most 30m
@@ -282,7 +282,17 @@ attach:
   # ca_file: /etc/mellomting/edge-ca.pem            # CAs for the edge (default: system roots)
   # insecure_edge: true                             # allow plain http off loopback
   # metrics: false                                  # refuse the edge's reads of the servers' load
+  # max_concurrency: 1                              # requests each server takes at once (default: ask it)
 ```
+
+`max_concurrency` tells the edge how many requests each server takes at
+once, so the edge queues the rest instead of crowding a small GPU. The
+edge admits no more than that or its own `agents.max_concurrency`. Unset,
+the agent asks each server when it attaches: SGLang reports
+`max_running_requests` and llama.cpp its slots (`--parallel`). vLLM and
+Ollama report nothing usable (`--max-num-seqs` and `OLLAMA_NUM_PARALLEL`
+are not exposed), so their servers get the edge's setting unless this is
+set. With `metrics: false` the server is not asked.
 
 Run as anyone but root, `init --edge` writes these files under
 `~/.config/mellomting` instead; see [Operations](OPERATIONS.md#without-root).

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -57,7 +58,7 @@ func TestReserveIsAtomicAtTheCap(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
-			if _, limit := g.Reserve(key, "127.0.0.1", ""); limit == "" {
+			if _, limit := g.Reserve(key, "127.0.0.1", "", ""); limit == "" {
 				ok.Add(1)
 			}
 		})
@@ -65,5 +66,35 @@ func TestReserveIsAtomicAtTheCap(t *testing.T) {
 	wg.Wait()
 	if ok.Load() != 3 {
 		t.Fatalf("%d reservations succeeded, want exactly 3", ok.Load())
+	}
+}
+
+// An agent can ask for fewer slots than agents.max_concurrency, never
+// more; a missing or malformed value leaves the edge's.
+func TestAgentConcurrency(t *testing.T) {
+	for in, want := range map[string]int{"": 6, "1": 1, "5": 5, "6": 6, "7": 6, "0": 6, "-2": 6, "x": 6, "99999999999999999999": 6} {
+		if got := agentConcurrency(in, 6); got != want {
+			t.Errorf("agentConcurrency(%q) = %d, want %d", in, got, want)
+		}
+	}
+	g := NewRegistry(config.Agents{MaxAttachments: 4, MaxAttachmentsPerKey: 4, MaxConcurrency: 6}, nil, 0, nil)
+	key := &auth.Key{ID: "0000000000000001", Name: "gpu", Agent: "lab"}
+	if _, limit := g.Reserve(key, "127.0.0.1", "", "1"); limit != "" {
+		t.Fatal(limit)
+	}
+	if s := g.Snapshot(); len(s) != 1 || s[0].MaxConcurrency != 1 {
+		t.Fatalf("snapshot %+v", s)
+	}
+}
+
+// The agent sends attach.max_concurrency when set, asks the server only
+// when it is not and attach.metrics allows, and otherwise sends nothing.
+func TestConcurrencyChoice(t *testing.T) {
+	ctx := context.Background()
+	if n := concurrency(ctx, Options{MaxConcurrency: 2, Metrics: true}); n != 2 {
+		t.Fatalf("explicit: %d", n)
+	}
+	if n := concurrency(ctx, Options{Metrics: false}); n != 0 {
+		t.Fatalf("metrics off asked the server: %d", n)
 	}
 }

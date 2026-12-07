@@ -106,3 +106,24 @@ func TestReadClampsServerValues(t *testing.T) {
 		t.Fatalf("reading %+v, marshal %v", r, err)
 	}
 }
+
+// A server's concurrency is taken only from what it reports: SGLang's
+// max_running_requests, llama.cpp's slots even without --metrics, and
+// nothing from vLLM or Ollama, which do not report one.
+func TestMaxConcurrency(t *testing.T) {
+	for name, c := range map[string]struct {
+		srv  fakeServer
+		want int
+	}{
+		"sglang":                {fakeServer{"/metrics": {200, "sglang.txt"}, "/get_server_info": {200, "sglang_server_info.json"}}, 8},
+		"llamacpp":              {fakeServer{"/metrics": {200, "llamacpp.txt"}, "/props": {200, "llamacpp_props.json"}}, 4},
+		"llamacpp, metrics off": {fakeServer{"/props": {200, "llamacpp_props.json"}}, 4},
+		"vllm":                  {fakeServer{"/metrics": {200, "vllm.txt"}, "/version": {200, "vllm_version.json"}}, 0},
+		"ollama":                {fakeServer{"/api/ps": {200, "ollama_ps.json"}, "/api/version": {200, "ollama_version.json"}}, 0},
+		"down":                  {fakeServer{"/metrics": {0, ""}}, 0},
+	} {
+		if got := MaxConcurrency(context.Background(), c.srv.fetch(t)); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}

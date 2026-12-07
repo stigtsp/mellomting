@@ -4741,6 +4741,12 @@ only.
   reply is size-bounded, strictly decoded and clamped. `attach.metrics:
   false` lets the agent's operator refuse (404), and an older agent's 404
   means no metrics.
+- An agent may send `Mellomting-Concurrency` when it attaches: the
+  requests its server takes at once, from `attach.max_concurrency` or the
+  server's own report. The edge gives that attachment the lower of the
+  value and `agents.max_concurrency`, so an agent can only shrink its own
+  admission, never another's or past the edge's limit. A missing or
+  malformed value, as from an older agent, leaves the edge's.
 
 ## 104.7 Threats
 

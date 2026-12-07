@@ -34,6 +34,11 @@ type Attach struct {
 	// load reports (PLAN §104): the agent's operator may not want the
 	// edge's to see them. Absent means on.
 	Metrics *bool `yaml:"metrics,omitempty"`
+	// MaxConcurrency is the requests each server takes at once, sent to
+	// the edge, which admits no more than that or its own
+	// agents.max_concurrency. 0 asks each server: SGLang and llama.cpp
+	// say; vLLM and Ollama do not, and then the edge's setting holds.
+	MaxConcurrency int `yaml:"max_concurrency,omitempty"`
 }
 
 // MetricsEnabled reports whether the edge may read the local servers'
@@ -137,6 +142,9 @@ func validateAttach(a *Attach) []string {
 		case f.path != "" && !filepath.IsAbs(f.path):
 			errs = append(errs, "attach."+f.name+": must be an absolute path")
 		}
+	}
+	if a.MaxConcurrency < 0 || a.MaxConcurrency > maxServerConcurrency {
+		errs = append(errs, fmt.Sprintf("attach.max_concurrency: must be between 1 and %d, or 0 to ask the server, got %d", maxServerConcurrency, a.MaxConcurrency))
 	}
 	switch n := len(a.Servers); {
 	case n == 0:

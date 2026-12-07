@@ -71,7 +71,7 @@ type Server struct {
 type Attacher interface {
 	// Reserve claims an attachment slot before the upgrade, or names the
 	// limit that refuses it.
-	Reserve(key *auth.Key, remote, instance string) (*agent.Reservation, string)
+	Reserve(key *auth.Key, remote, instance, concurrency string) (*agent.Reservation, string)
 }
 
 // SetAgents enables the agent attach path. It is called once at

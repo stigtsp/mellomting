@@ -138,6 +138,23 @@ func Quantile(h Histogram, q float64) float64 {
 	return prevLE
 }
 
+// MaxConcurrency is the requests the server says it runs at once:
+// SGLang's max_running_requests or llama.cpp's slots (--parallel). 0
+// when it does not say, as vLLM and Ollama do not: no API reports
+// vLLM's --max-num-seqs or OLLAMA_NUM_PARALLEL, and a guess would
+// either waste the server or queue on it.
+func MaxConcurrency(ctx context.Context, fetch Fetch) int {
+	engine := "llamacpp" // /props answers without --metrics, which the load report needs
+	if r, ok, err := Read(ctx, fetch); err == nil && ok {
+		engine = r.Engine
+	}
+	n := readInfo(ctx, fetch, engine).MaxRunning
+	if !(n >= 1) || n > math.MaxInt32 {
+		return 0
+	}
+	return int(n)
+}
+
 // readInfo asks the engine its version and configuration. Only the
 // named fields are read: SGLang's server info also names model and
 // tokenizer paths, host and port, which go nowhere.

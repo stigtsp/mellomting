@@ -73,6 +73,7 @@ func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]age
 			BackendRootCAs: system,
 			UserAgent:      "mellomting-agent/" + version.String(),
 			Metrics:        a.MetricsEnabled(),
+			MaxConcurrency: a.MaxConcurrency,
 			Log:            log.With("component", "agent", "backend", u.Redacted()),
 		})
 	}

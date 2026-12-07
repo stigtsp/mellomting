@@ -188,3 +188,22 @@ func TestAttachMetricsKey(t *testing.T) {
 		t.Fatal("metrics: false ignored")
 	}
 }
+
+// attach.max_concurrency is 0 (ask the server) when absent, and bounded
+// like the edge's own limit.
+func TestAttachMaxConcurrency(t *testing.T) {
+	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/agent.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
+	cfg, err := Parse([]byte(fmt.Sprintf(base, "")))
+	if err != nil || cfg.Attach.MaxConcurrency != 0 {
+		t.Fatalf("absent: %v %v", err, cfg)
+	}
+	cfg, err = Parse([]byte(fmt.Sprintf(base, "  max_concurrency: 1\n")))
+	if err != nil || cfg.Attach.MaxConcurrency != 1 {
+		t.Fatalf("1: %v", err)
+	}
+	for _, bad := range []string{"-1", "1025"} {
+		if _, err := Parse([]byte(fmt.Sprintf(base, "  max_concurrency: "+bad+"\n"))); err == nil || !strings.Contains(err.Error(), "attach.max_concurrency") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

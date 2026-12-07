@@ -83,6 +83,9 @@ type attachment struct {
 	// attach request; "" from an agent that sends none. Session affinity
 	// ranks by it, so a reattach keeps the agent's sessions.
 	instance string
+	// slots is the requests forwarded to it at once: agents.max_concurrency,
+	// or less when the agent asked for less.
+	slots    int
 	since    time.Time
 	conn     *trackedConn
 	tr       *http.Transport
@@ -108,6 +111,22 @@ func (a *attachment) affinity() string { return a.instance }
 // InstanceHeader carries an agent's stable identity for one local server
 // on its attach request.
 const InstanceHeader = "Mellomting-Instance"
+
+// ConcurrencyHeader carries the requests an agent's server takes at
+// once (attach.max_concurrency, or what the server reports). The edge
+// admits no more than that or its own agents.max_concurrency: an agent
+// can lower its share, never raise it.
+const ConcurrencyHeader = "Mellomting-Concurrency"
+
+// agentConcurrency is the slots an attachment gets from the header's
+// value: the lower of a valid value and the edge's own limit.
+func agentConcurrency(header string, limit int) int {
+	n, err := strconv.Atoi(header)
+	if err != nil || n < 1 || n >= limit {
+		return limit
+	}
+	return n
+}
 
 // ValidInstance accepts what agents send: 32 lowercase hex characters.
 func ValidInstance(s string) bool {
@@ -243,7 +262,7 @@ func (g *Registry) Snapshot() []Record {
 			AgeMillis:      now.Sub(a.since).Milliseconds(),
 			State:          "discovering",
 			Models:         slices.Clone(a.models),
-			MaxConcurrency: g.cfg.MaxConcurrency,
+			MaxConcurrency: a.slots,
 			Streams:        a.counters.active.Load(),
 			Requests:       a.counters.requests.Load(),
 			Failures:       a.counters.failures.Load(),
@@ -351,7 +370,7 @@ type Reservation struct {
 // refuses it. The caps are checked and the slot taken under one lock, so
 // two agents racing for the last slot cannot both be upgraded. instance
 // is the agent's InstanceHeader, kept only when ValidInstance.
-func (g *Registry) Reserve(key *auth.Key, remote, instance string) (*Reservation, string) {
+func (g *Registry) Reserve(key *auth.Key, remote, instance, concurrency string) (*Reservation, string) {
 	if !ValidInstance(instance) {
 		instance = ""
 	}
@@ -369,6 +388,7 @@ func (g *Registry) Reserve(key *auth.Key, remote, instance string) (*Reservation
 		ns:       key.Agent,
 		remote:   remote,
 		instance: instance,
+		slots:    agentConcurrency(concurrency, g.cfg.MaxConcurrency),
 		since:    time.Now(),
 		counters: &counters{},
 		ready:    make(chan struct{}),
@@ -435,9 +455,11 @@ func (g *Registry) serve(a *attachment) {
 		return
 	}
 
+	cfg := config.AgentBackend(g.cfg)
+	cfg.MaxConcurrency = a.slots
 	client, err := backend.New(backend.Options{
 		Name:             a.name,
-		Cfg:              config.AgentBackend(g.cfg),
+		Cfg:              cfg,
 		Network:          backend.Policy{Mode: "loopback-only"},
 		MaxResponseBytes: g.maxResponseBytes,
 		Log:              g.log,
@@ -515,7 +537,7 @@ func (g *Registry) serve(a *attachment) {
 	}
 	g.log.Info("agent attached",
 		"agent", a.name, "key", a.keyName, "namespace", a.ns, "remote", a.remote,
-		"models", modelSummary(registered), "max_concurrency", g.cfg.MaxConcurrency,
+		"models", modelSummary(registered), "max_concurrency", a.slots,
 		"discovery_ms", time.Since(start).Milliseconds())
 
 	<-a.conn.Done()

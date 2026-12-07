@@ -79,6 +79,29 @@ const metricsDetailQuery = "detail=1"
 
 // localFetch reads the local server's own endpoints with its bearer
 // token, never the edge's.
+// concurrency is what the agent tells the edge its server takes at
+// once: attach.max_concurrency, else what the server reports, else 0,
+// which sends nothing and leaves the edge's limit. Asked at every
+// attach, as the server may have restarted with another setting. With
+// attach.metrics off the server is not asked: its operator chose to tell
+// the edge nothing about it.
+func concurrency(ctx context.Context, o Options) int {
+	if o.MaxConcurrency > 0 || !o.Metrics {
+		return o.MaxConcurrency
+	}
+	ctx, cancel := context.WithTimeout(ctx, concurrencyProbeTimeout)
+	defer cancel()
+	n := backendmetrics.MaxConcurrency(ctx, localFetch(o))
+	if n > 0 && o.Log != nil {
+		o.Log.Info("server reports its concurrency", "max_concurrency", n)
+	}
+	return n
+}
+
+// concurrencyProbeTimeout bounds asking the server, so a slow one
+// delays an attach by no more than this.
+const concurrencyProbeTimeout = 5 * time.Second
+
 func localFetch(o Options) backendmetrics.Fetch {
 	client := localProbeClient(o)
 	return func(ctx context.Context, path string, limit int64) (int, []byte, error) {
