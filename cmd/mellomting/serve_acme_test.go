@@ -126,6 +126,11 @@ func TestDefaultACMEStorage(t *testing.T) {
 
 // The default storage_dir is checked for overlap like a configured one.
 func TestPrepareACMEDefaultOverlap(t *testing.T) {
+	// The cgo refusal comes first; under -race on Linux it would hide the
+	// check this test is about.
+	old := acmeRefusedForCgo
+	acmeRefusedForCgo = false
+	t.Cleanup(func() { acmeRefusedForCgo = old })
 	getenv := func(k string) string { return map[string]string{"HOME": "/home/op"}[k] }
 	cfg := &config.Config{}
 	cfg.Server.Hosts = []string{"llm.example.net"}
