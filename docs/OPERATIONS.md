@@ -448,13 +448,14 @@ explains the terms.
   its servers' slots together and their failures, cooldowns and busy
   servers summed.
 - `DECODE` and `PREFILL` are the tokens a second a server's engine
-  generated and processed over the last minute, from vLLM's, SGLang's
+  generated and processed, a mean decaying over a minute as load
+  averages do, from vLLM's, SGLang's
   and llama.cpp's own token counters, so they follow the work as it
   happens. A model's row is its share of each server's, by the tokens
   the edge counted there, so a shared server is not counted twice.
   Ollama counts no tokens: its decode is the output the edge counted as
   each request ended, marked `≈`, and it has no prefill. A server's
-  detail adds 10-second, 5- and 15-minute means, the highest 10-second
+  detail adds a 10-second decaying mean, 5- and 15-minute means, the highest 10-second
   mean, and the decode speed of single streams. The header's two token
   graphs are every server's decode and prefill together; refusals are a
   count on the line below.

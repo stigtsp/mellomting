@@ -82,7 +82,10 @@ func figures(v []float64) tokFigures {
 		}
 		return s / float64(n)
 	}
-	f := tokFigures{now: mean(peakSpan), m1: mean(60), m5: mean(len(v)), series: v}
+	// The 10 s and 1 m figures decay rather than slide, as load averages
+	// do: a sliding mean jumps when a burst enters and again when it
+	// leaves; this one takes each second in and lets it fade.
+	f := tokFigures{now: decaying(v, peakSpan), m1: decaying(v, 60), m5: mean(len(v)), series: v}
 	// Engines are read every few seconds, so a second's delta holds
 	// several seconds' tokens: the peak is of 10 s means, not seconds.
 	var run float64
@@ -96,6 +99,22 @@ func figures(v []float64) tokFigures {
 		}
 	}
 	return f
+}
+
+// decaying is an exponentially weighted mean of per-second values
+// ending now, each second's weight falling by e over tau seconds. The
+// window is five minutes, so it starts from the first value without a
+// bias that lasts.
+func decaying(v []float64, tau float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	alpha := 1 - math.Exp(-1/tau)
+	s := v[0]
+	for _, x := range v[1:] {
+		s += alpha * (x - s)
+	}
+	return s
 }
 
 // peakSpan is the seconds the "now" and peak figures average over.

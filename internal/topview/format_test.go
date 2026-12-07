@@ -22,3 +22,33 @@ func TestWholeRate(t *testing.T) {
 		}
 	}
 }
+
+// A decaying mean holds a steady rate and moves in steps no larger than
+// a second's share, where a sliding one drops by a burst's whole size
+// when the burst leaves the window.
+func TestDecaying(t *testing.T) {
+	steady := make([]float64, window)
+	for i := range steady {
+		steady[i] = 1000
+	}
+	if d := decaying(steady, 60); d < 999 || d > 1001 {
+		t.Fatalf("steady %v", d)
+	}
+	// Reads every 5 s, each delta held 5 s: the 10 s figure barely moves.
+	reads := make([]float64, window)
+	for i := range reads {
+		if (i/5)%2 == 0 {
+			reads[i] = 1500
+		} else {
+			reads[i] = 500
+		}
+	}
+	prev := decaying(reads[:window-20], peakSpan)
+	for n := window - 19; n <= window; n++ {
+		d := decaying(reads[:n], peakSpan)
+		if step := d - prev; step > 100 || step < -100 {
+			t.Fatalf("10s figure moved %v in a second", step)
+		}
+		prev = d
+	}
+}

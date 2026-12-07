@@ -1,6 +1,6 @@
 ╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────┤ 1-7 1 Overview ├─╮
-│ completed/s    24   ⣠⣤⣤⣤⣴⣦⣀⣀⣀⣀ ↑80     decode       4.3k   ⣤⣤⣤⣴⣶⣷⣤⣤⣤⣤ ↑8k    │
-│ net    294.7 KB/s   ⣤⣤⣴⣶⣾⣧⣄⣤⣀⣀ ↑800KB  prefill     12.5k   ⣤⣀⣀⣤⣴⣶⣶⣶⣦⣤ ↑25k   │
+│ completed/s    24   ⣠⣤⣤⣤⣴⣦⣀⣀⣀⣀ ↑80     decode       4.0k   ⣤⣤⣤⣴⣶⣷⣤⣤⣤⣤ ↑8k    │
+│ net    294.7 KB/s   ⣤⣤⣴⣶⣾⣧⣄⣤⣀⣀ ↑800KB  prefill     13.1k   ⣤⣀⣀⣤⣴⣶⣶⣶⣦⣤ ↑25k   │
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Attention · 7 more · a shows more├───────────────────────────────────────────╮
@@ -9,10 +9,10 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Serving · 4 models · 5 servers · 1 cooling├──────────────────────────────────╮
 │  MODEL / SERVER  REQ/S  TTFB DECODE SLOTS        ENGINE    KV    STATE       │
-│  chat-fast → gp…   7.0  1.1s    821 ■■··· 14/32  vLLM      23%↓  ok          │
-│  chat-large ×2      10  1.1s   1.1k ■■■·· 38/56                  11 fail/m   │
+│  chat-fast → gp…   7.0  1.1s    817 ■■··· 14/32  vLLM      23%↓  ok          │
+│  chat-large ×2      10  1.1s   1.2k ■■■·· 38/56                  11 fail/m   │
 │  embed-small ×2    3.1  1.1s      0 ■···· 2/24                   33 fail/m … │
-│  local-30b → ol…   3.7  1.1s  ≈1.5k ■■■·· 2/4    Ollama    –     ok          │
+│  local-30b → ol…   3.7  1.1s  ≈1.8k ■■■·· 2/4    Ollama    –     ok          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · ol… │
