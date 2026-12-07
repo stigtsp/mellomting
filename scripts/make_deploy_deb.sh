@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Development deploy: build the Debian package (make deb) for the
-# architectures a hosts file names, copy it to each host and install it
-# with apt-get. postinst restarts a running service on an upgrade.
+# architectures a hosts file names, and install it on each host with
+# one ssh command as root: the package goes over ssh's stdin into a
+# temporary file that apt-get installs. postinst restarts a running
+# service on an upgrade.
 #
 #   scripts/make_deploy_deb.sh HOSTS_FILE
 #
 # HOSTS_FILE has one host a line, an ssh destination and its Debian
 # architecture; # starts a comment:
 #
-#   gpu1.lan        amd64
-#   admin@spark-1   arm64
+#   root@gpu1.lan    amd64
+#   root@spark-1     arm64
 #
-# Every make, ssh and scp command is printed before it runs. Each host
-# runs sudo, over ssh -t so it can ask for a password. Hosts
-# are done one at a time; a failed host is reported and the rest go on.
+# The make and ssh commands are printed before they run. Hosts are done
+# one at a time; a failed host is reported and the rest go on.
 #
 # The install passes --reinstall, as a rebuilt dirty tree keeps its
-# version, and --allow-downgrades, for an older checkout.
+# version, and --allow-downgrades, for an older checkout. With no
+# terminal to ask on, dpkg keeps a locally edited config file.
 set -euo pipefail
 
 usage() {
@@ -47,22 +49,34 @@ while read -r host arch rest || [ -n "${host:-}" ]; do
 done <"$hosts_file"
 [ ${#hosts[@]} -gt 0 ] || { echo "$hosts_file: no hosts" >&2; exit 2; }
 
-# run prints a command to stderr, single-quoting the words that need
-# it, then runs it.
-run() {
+# show prints a command to stderr, single-quoting the words that need
+# it, so the line can be pasted back into a shell.
+show() {
 	local line=+ a q="'"
 	for a in "$@"; do
 		case $a in
+		'<') ;; # a redirection, not a word
 		*[!A-Za-z0-9_@%+=:,./-]* | '') a="'${a//$q/$q\\$q$q}'" ;;
 		esac
 		line+=" $a"
 	done
 	echo "$line" >&2
-	"$@"
 }
 
+# install is run on each host, the package on its stdin. The .deb
+# suffix is what makes apt-get read the argument as a file.
+install='f=$(mktemp --suffix=.deb) || exit
+cat >"$f" &&
+DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --allow-downgrades \
+	-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$f"
+rc=$?
+rm -f "$f"
+exit $rc'
+
+
 need=$(printf '%s\n' "${arches[@]}" | sort -u | tr '\n' ' ')
-run make deb DEB_ARCHES="$need"
+show make deb DEB_ARCHES="$need"
+make deb DEB_ARCHES="$need"
 debv=$(make -s --no-print-directory deb-version)
 
 failed=()
@@ -70,10 +84,8 @@ for i in "${!hosts[@]}"; do
 	host=${hosts[$i]}
 	deb=mellomting_${debv}_${arches[$i]}.deb
 	echo "==> $host: $deb"
-	# The path goes unquoted into the remote command below.
-	if dir=$(run ssh "$host" 'mktemp -d') && [[ $dir =~ ^/[A-Za-z0-9._/-]+$ ]] &&
-		run scp "dist/$deb" "$host:$dir/" &&
-		run ssh -t "$host" "sudo apt-get install -y --reinstall --allow-downgrades $dir/$deb; rc=\$?; rm -rf $dir; exit \$rc"; then
+	show ssh "$host" "$install" "<" "dist/$deb"
+	if ssh "$host" "$install" <"dist/$deb"; then
 		echo "==> $host: installed $debv"
 	else
 		echo "==> $host: FAILED" >&2
