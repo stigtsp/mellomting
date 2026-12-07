@@ -89,23 +89,63 @@ const instanceFile = "agent-instance"
 // key against the same local URL. Without a seed the agents send none and
 // the edge ranks them by attachment, which a reattach changes.
 func setInstances(opts []agent.Options, system bool, getenv func(string) string, log *slog.Logger) {
+	seed := setInstanceIDs(opts, system, getenv, log)
+	if host := hostID(machineIDPaths, seed); host != "" {
+		for i := range opts {
+			opts[i].Host = host
+		}
+	}
+}
+
+// machineIDPaths are where Linux keeps the machine ID: systemd's, and
+// D-Bus's on systems without it.
+var machineIDPaths = []string{"/etc/machine-id", "/var/lib/dbus/machine-id"}
+
+// hostID is this machine's identity for the edge: a hash of its machine
+// ID, so the raw ID (which other programs use) never leaves it, as
+// sd_id128_get_machine_app_specific does. Without one (macOS) the seed
+// stands in: one machine, unless a system and a user agent both run.
+func hostID(paths []string, seed string) string {
+	src := ""
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err == nil {
+			if id := strings.TrimSpace(string(b)); len(id) >= 16 && len(id) <= 64 {
+				src = "machine-id\x00" + id
+				break
+			}
+		}
+	}
+	if src == "" && seed != "" {
+		src = "seed\x00" + seed
+	}
+	if src == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("mellomting host\x00" + src))
+	return hex.EncodeToString(sum[:16])
+}
+
+// setInstanceIDs sets each server's instance ID and returns the seed,
+// or "" without one.
+func setInstanceIDs(opts []agent.Options, system bool, getenv func(string) string, log *slog.Logger) string {
 	dir := systemd.StateDir
 	if !system {
 		var err error
 		if dir, err = userStateDir(getenv); err != nil {
 			log.Warn("agent instance unavailable; sessions move on reattach", "error", err.Error())
-			return
+			return ""
 		}
 	}
 	seed, err := instanceSeed(filepath.Join(dir, instanceFile))
 	if err != nil {
 		log.Warn("agent instance unavailable; sessions move on reattach", "path", filepath.Join(dir, instanceFile), "error", err.Error())
-		return
+		return ""
 	}
 	for i := range opts {
 		sum := sha256.Sum256([]byte(seed + "\x00" + opts[i].Backend.String()))
 		opts[i].Instance = hex.EncodeToString(sum[:16])
 	}
+	return seed
 }
 
 // instanceSeed reads the seed at path, creating it on first use.

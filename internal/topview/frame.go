@@ -430,7 +430,8 @@ func (f *frame) table(top int) {
 		dh = min(max(avail/2, 8), 14)
 		dh = min(dh, avail-6)
 	}
-	title := f.tableTitle(len(rows))
+	// A host row groups servers counted already.
+	title := f.tableTitle(len(rows) - countKind(rows, "host"))
 	if f.ui.View == Logs {
 		title = f.logsTitle(rows, sel)
 	}
@@ -710,4 +711,14 @@ var emptyText = [numViews]string{
 	Requests: "no requests in flight",
 	Logs:     "no log records yet",
 	Usage:    "no accounting records in the last 7 days",
+}
+
+func countKind(rows []row, kind string) int {
+	n := 0
+	for _, r := range rows {
+		if r.kind == kind {
+			n++
+		}
+	}
+	return n
 }

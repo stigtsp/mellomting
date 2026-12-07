@@ -326,7 +326,7 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 	st.Agents = []agent.Record{{
 		Name: "agent-lab-6", KeyName: "lab", Namespace: "lab", Remote: "203.0.113.50:51834", AgeMillis: 3*3600_000 + 12*60_000,
 		State: "serving", Models: []agent.Model{{Name: "chat-large", ContextLength: 131072}},
-		Admitted: 24, MaxConcurrency: 24, Streams: 24, Requests: 18342, Failures: 3,
+		Admitted: 24, MaxConcurrency: 24, Streams: 24, Requests: 18342, Failures: 3, Host: "9f3c2a7d5e8b41c6a0d7f2e9b3c5a1d8",
 		Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: 6, Waiting: float64(s.labWaiting()), KVPercent: 94, HasKV: true,
 			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: s.preemptions(), HasCache: true, At: now,
 			GPUs: simGPUs(wave)},

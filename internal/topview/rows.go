@@ -75,8 +75,8 @@ func columns(v View) []col {
 			{title: "FAILED/MIN", w: 10, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 16, drop: 5}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Servers:
-		return []col{{title: "SERVER", w: 14}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 13}, {title: "SLOTS", w: 13},
-			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 22, flex: true, drop: 6}, {title: "REQ/S", w: 7, right: true},
+		return []col{{title: "SERVER", w: 16}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 13}, {title: "GPU", w: 20, drop: 6}, {title: "SLOTS", w: 13},
+			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 22, flex: true, drop: 7}, {title: "REQ/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
@@ -146,6 +146,9 @@ func viewRows(m *Model, ui *UIState) []row {
 			}
 			return cmp.Compare(a.name, b.name)
 		})
+	}
+	if ui.View == Servers {
+		rows = groupHosts(m, rows)
 	}
 	return rows
 }
@@ -475,7 +478,7 @@ func serverRows(m *Model) []row {
 			p50 = txt(dur(ms(v)))
 		}
 		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "server",
-			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
+			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), m.serverGPUCell(&s), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
 				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}

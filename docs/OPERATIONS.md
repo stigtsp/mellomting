@@ -430,7 +430,11 @@ explains the terms.
   neither shows "no metrics". `metrics: false` on a server stops the
   reads, and an agent's operator can refuse with `attach.metrics: false`.
   An agent's server detail adds its host's GPUs (`attach.gpus`), one row
-  each, with any GPU whose clocks are held down named below.
+  each, with any GPU whose clocks are held down named below. A host runs
+  one or more servers, each serving one or more models. Servers' `GPU`
+  column sums a host's GPUs on its server's row; a host running several
+  servers gets a row of its own above them, its GPUs in that row's
+  detail. Only agents say which machine they are on.
 - Serving puts each model over the servers that serve it, both by name,
   so rows stay put as traffic moves; colour, `STATE` and Attention mark
   what is wrong. A model's line sums its servers' slots. A server row

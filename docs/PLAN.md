@@ -4747,6 +4747,12 @@ only.
   the sandbox, with a fixed argument list, no shell and an empty
   environment, so the sandbox grants no exec, device or driver access;
   the edge bounds the GPUs a report carries and clamps each figure.
+- An agent may send `Mellomting-Host` when it attaches: its machine, a
+  hash of `/etc/machine-id` (the raw ID never leaves the machine), or of
+  its instance seed where there is none, the same for each of its
+  servers. The edge keeps it in InstanceHeader's format or not at all,
+  and top groups servers by key and host, so a key claiming another's
+  host joins only its own attachments. It is shown, never routed on.
 - An agent may send `Mellomting-Concurrency` when it attaches: the
   requests its server takes at once, from `attach.max_concurrency` or the
   server's own report. The edge gives that attachment the lower of the

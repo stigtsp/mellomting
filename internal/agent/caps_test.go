@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -58,7 +59,7 @@ func TestReserveIsAtomicAtTheCap(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
-			if _, limit := g.Reserve(key, "127.0.0.1", "", ""); limit == "" {
+			if _, limit := g.Reserve(key, "127.0.0.1", nil); limit == "" {
 				ok.Add(1)
 			}
 		})
@@ -79,7 +80,7 @@ func TestAgentConcurrency(t *testing.T) {
 	}
 	g := NewRegistry(config.Agents{MaxAttachments: 4, MaxAttachmentsPerKey: 4, MaxConcurrency: 6}, nil, 0, nil)
 	key := &auth.Key{ID: "0000000000000001", Name: "gpu", Agent: "lab"}
-	if _, limit := g.Reserve(key, "127.0.0.1", "", "1"); limit != "" {
+	if _, limit := g.Reserve(key, "127.0.0.1", http.Header{ConcurrencyHeader: {"1"}}); limit != "" {
 		t.Fatal(limit)
 	}
 	if s := g.Snapshot(); len(s) != 1 || s[0].MaxConcurrency != 1 {

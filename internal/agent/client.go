@@ -54,6 +54,9 @@ type Options struct {
 	// as InstanceHeader so the edge keeps the agent's sessions across a
 	// reattach; "" sends none.
 	Instance string
+	// Host is this machine's identity, the same for every server, sent
+	// as HostHeader; "" sends none.
+	Host string
 	// Metrics lets the edge read the local server's load report
 	// (attach.metrics, default on).
 	Metrics bool
@@ -732,6 +735,9 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 	}
 	if o.Instance != "" {
 		req.Header.Set(InstanceHeader, o.Instance)
+	}
+	if o.Host != "" {
+		req.Header.Set(HostHeader, o.Host)
 	}
 	if conc > 0 {
 		req.Header.Set(ConcurrencyHeader, strconv.Itoa(conc))

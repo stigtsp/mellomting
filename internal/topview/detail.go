@@ -77,6 +77,8 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		secs, graphs = f.keyDetail(id)
 	case "server":
 		secs, graphs = f.serverDetail(id)
+	case "host":
+		secs, graphs = f.hostDetail(id)
 	case "replica":
 		model, srv, _ := strings.Cut(id, "\x00")
 		secs, graphs = f.replicaDetail(model, srv)
@@ -641,7 +643,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 		toks = append(toks, l)
 	}
 	return []section{{title: "LOAD", lines: load}, {title: "ENGINE", lines: engLines}, {title: "TOKENS", lines: toks},
-		gpuSection(s.metrics), {title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
+		m.hostSection(s), {title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
 }
 
 func (f *frame) modelDetail(name string) ([]section, []graph) {

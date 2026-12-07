@@ -57,6 +57,8 @@ var helpText = []struct{ key, text string }{
 	{"peak", "the highest 10-second mean in the window; engines are read every few seconds"},
 	{"per stream", "a streamed request's output tokens over the time after its first byte"},
 	{"STATE", "the one thing most worth knowing: cooldown, agent state, failures, preempting, N queued at the edge, N waiting in the engine, full, else ok"},
+	{"GPU", "on Servers, the host's GPUs: count, mean busy, hottest; amber when one runs hot or is held down"},
+	{"host", "a machine running one or more servers (agents say which); a row of its own when it runs several"},
 	{"⇄ ∘", "an attached agent; a server shared by several models, its figures the whole server's"},
 	{"×2", "a model folded onto one line for want of room: its servers' slots together, failures, cooldowns and busy servers summed"},
 	{"↑N", "the top of a graph's scale"},

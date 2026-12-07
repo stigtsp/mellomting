@@ -83,6 +83,9 @@ type attachment struct {
 	// attach request; "" from an agent that sends none. Session affinity
 	// ranks by it, so a reattach keeps the agent's sessions.
 	instance string
+	// host is the agent's machine, from HostHeader: what top groups its
+	// servers and GPUs under. "" from an agent that sends none.
+	host string
 	// slots is the requests forwarded to it at once: agents.max_concurrency,
 	// or less when the agent asked for less.
 	slots    int
@@ -111,6 +114,12 @@ func (a *attachment) affinity() string { return a.instance }
 // InstanceHeader carries an agent's stable identity for one local server
 // on its attach request.
 const InstanceHeader = "Mellomting-Instance"
+
+// HostHeader carries an agent's machine, as InstanceHeader's format: a
+// hash of its machine ID, the same for each of its servers. It is only
+// shown, grouped by key, so a key claiming another's host merges with
+// nothing but its own attachments.
+const HostHeader = "Mellomting-Host"
 
 // ConcurrencyHeader carries the requests an agent's server takes at
 // once (attach.max_concurrency, or what the server reports). The edge
@@ -170,6 +179,8 @@ type Record struct {
 	Streams        int64   `json:"streams"`
 	Requests       int64   `json:"requests"`
 	Failures       int64   `json:"failures"`
+	// Host is the agent's machine (HostHeader), "" when it sent none.
+	Host string `json:"host,omitempty"`
 	// Metrics is the agent's report of its server's load (PLAN §104),
 	// nil until the edge has read one.
 	Metrics *backendmetrics.Reading `json:"metrics,omitempty"`
@@ -266,6 +277,7 @@ func (g *Registry) Snapshot() []Record {
 			Streams:        a.counters.active.Load(),
 			Requests:       a.counters.requests.Load(),
 			Failures:       a.counters.failures.Load(),
+			Host:           a.host,
 			Metrics:        fresh(a.metrics.Load(), now),
 		}
 		if a.client != nil {
@@ -368,11 +380,16 @@ type Reservation struct {
 
 // Reserve claims an attachment slot for key, or names the limit that
 // refuses it. The caps are checked and the slot taken under one lock, so
-// two agents racing for the last slot cannot both be upgraded. instance
-// is the agent's InstanceHeader, kept only when ValidInstance.
-func (g *Registry) Reserve(key *auth.Key, remote, instance, concurrency string) (*Reservation, string) {
+// two agents racing for the last slot cannot both be upgraded. hdr is
+// the attach request's: InstanceHeader and HostHeader are kept only when
+// ValidInstance, and ConcurrencyHeader only lowers the edge's limit.
+func (g *Registry) Reserve(key *auth.Key, remote string, hdr http.Header) (*Reservation, string) {
+	instance, host := hdr.Get(InstanceHeader), hdr.Get(HostHeader)
 	if !ValidInstance(instance) {
 		instance = ""
+	}
+	if !ValidInstance(host) {
+		host = ""
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -388,7 +405,8 @@ func (g *Registry) Reserve(key *auth.Key, remote, instance, concurrency string) 
 		ns:       key.Agent,
 		remote:   remote,
 		instance: instance,
-		slots:    agentConcurrency(concurrency, g.cfg.MaxConcurrency),
+		host:     host,
+		slots:    agentConcurrency(hdr.Get(ConcurrencyHeader), g.cfg.MaxConcurrency),
 		since:    time.Now(),
 		counters: &counters{},
 		ready:    make(chan struct{}),

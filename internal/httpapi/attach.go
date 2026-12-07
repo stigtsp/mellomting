@@ -37,7 +37,7 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 	}
 	// The slot is claimed before the upgrade: a full cap is a 503 the
 	// agent understands, never a 101 followed by a dropped connection.
-	res, limit := s.agents.Reserve(key, remote, r.Header.Get(agent.InstanceHeader), r.Header.Get(agent.ConcurrencyHeader))
+	res, limit := s.agents.Reserve(key, remote, r.Header)
 	if limit != "" {
 		s.attachRefused("limit "+limit, key, remote)
 		writeErr(w, http.StatusServiceUnavailable, "overload_error", "server_overloaded", msgOverload)
