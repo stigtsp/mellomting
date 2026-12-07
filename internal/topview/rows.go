@@ -57,6 +57,7 @@ type col struct {
 
 var (
 	dim  = term.Style{Dim: true}
+	bold = term.Style{Bold: true}
 	warn = term.Style{FG: term.Ansi256(214)}
 	bad  = term.Style{FG: term.Ansi256(203)}
 	good = term.Style{FG: term.Ansi256(114)}
@@ -835,12 +836,11 @@ const keysWidth = 38
 func overviewPanels(m *Model, ui *UIState) panels {
 	p := panels{keys: ui.Width >= treeWidth, groups: servingGroups(m)}
 	attn := attnLimit(ui, len(attention(m)))
+	// Wide enough is the only test: a short terminal still gets the
+	// tree's columns, and servingRows folds a model that does not fit
+	// whole onto one line.
 	p.tree = p.keys
 	p.budget = overviewBudget(ui, attn, servingNeed(p.groups, p.tree))
-	if p.budget < 6 {
-		p.tree = false
-		p.budget = overviewBudget(ui, attn, servingNeed(p.groups, false))
-	}
 	p.rows, p.more = servingRows(m, p.groups, p.budget, p.tree)
 	return p
 }

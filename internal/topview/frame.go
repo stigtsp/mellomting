@@ -422,7 +422,7 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, " · oldest %s (%s)", dur(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
-	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "SERVER", w: 14}, {title: "PHASE", w: 9},
+	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "SERVER", w: 14, flex: true}, {title: "PHASE", w: 9},
 		{title: "AGE", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 2}, {title: "REMOTE", w: 22, drop: 1}}
 	rows := requestRows(f.m)
 	for i := range rows {
@@ -557,11 +557,21 @@ func layout(cols []col, w int) ([]col, []int) {
 	}
 	ws := make([]int, len(keep))
 	extra := w - width(keep)
+	flex := 0
+	for _, c := range keep {
+		if c.flex {
+			flex++
+		}
+	}
+	// Spare width is shared by the flexible columns, so one long column
+	// does not leave a neighbour's names cut short.
 	for i, c := range keep {
 		ws[i] = c.w
 		if c.flex && extra > 0 {
-			ws[i] += extra
-			extra = 0
+			share := extra / flex
+			ws[i] += share
+			extra -= share
+			flex--
 		}
 	}
 	// Still too wide (no droppable columns left): shrink from the right.

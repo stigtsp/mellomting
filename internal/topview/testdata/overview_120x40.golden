@@ -15,26 +15,26 @@
 ╭┤Keys├──────────────────────────────╮╭┤Serving · 4 models · 5 servers · 1 cooling├────────────────────────────────────╮
 │  KEY        INFLIGHT   REFUSED/MIN ││  MODEL / SERVER       REQ/S  TTFB SLOTS        ENGINE   KV     HIT STATE       │
 │  coding_ag… ■■■■■ 8/8          162 ││  chat-large              10  1.1s                                              │
-│  batch_jobs 2                   50 ││  ├ agent-lab-6 ⇄        6.1  1.1s ■■■■■ 24/24  6r 20w   94%!   58% 11 fail/m   │
-│  doc_index… ■■■·· 5/8            3 ││  └ gpu1 ∘               4.3  1.1s ■■··· 14/32  14r 0w   23%↓   71%             │
+│  batch_jobs 2                   50 ││   ├ agent-lab-6 ⇄       6.1  1.1s ■■■■■ 24/24  6r 20w   94%!   58% 11 fail/m   │
+│  doc_index… ■■■·· 5/8            3 ││   └ gpu1 ∘              4.3  1.1s ■■··· 14/32  14r 0w   23%↓   71%             │
 │  dashboard  0                    0 ││  embed-small            3.1  1.1s                                              │
-│  notebooks  ■···· 1/4            0 ││  ├ edge2                1.6  1.1s ····· 1/16   –        –        –             │
-│                                    ││  └ gpu2                 1.5  1.1s ■···· 1/8    1r 0w    12%    64% cool 26s    │
+│  notebooks  ■···· 1/4            0 ││   ├ edge2               1.6  1.1s ····· 1/16   –        –        –             │
+│                                    ││   └ gpu2                1.5  1.1s ■···· 1/8    1r 0w    12%    64% cool 26s    │
 │                                    ││  chat-fast → gpu1 ∘       7  1.1s ■■··· 14/32  14r 0w   23%↓   71%             │
 │                                    ││  local-30b → ollama1    3.7  1.1s ■■■·· 2/4    2 loaded –        –             │
 ╰────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · oldest 55s (coding_agents)                  │
-│  KEY                MODEL                             SERVER         PHASE         AGE   TTFB REMOTE                 │
-│  coding_agents      chat-large                        gpu1           waiting       55s      – 192.0.2.10:48782       │
-│  coding_agents      chat-fast                         gpu1           streaming     27s   1.3s 192.0.2.10:44543       │
-│  coding_agents      chat-large                        gpu1           streaming     10s  926ms 192.0.2.10:46589       │
-│  coding_agents      chat-fast                         gpu1           waiting       16s      – 192.0.2.10:45218       │
-│  coding_agents      chat-large                        gpu1           streaming     15s   1.7s 192.0.2.10:53705       │
-│  coding_agents      chat-fast                         gpu1           streaming     39s   1.5s 192.0.2.10:49952       │
-│  coding_agents      chat-large                        gpu1           waiting      9.0s      – 192.0.2.10:54233       │
-│  coding_agents      chat-fast                         gpu1           streaming     56s   1.4s 192.0.2.10:54844       │
-│  doc_indexer        chat-large                        agent-lab-6    streaming     46s  726ms 198.51.100.7:44738     │
-│  doc_indexer        chat-large                        agent-lab-6    streaming   2m40s  415ms 198.51.100.7:58249     │
-│  doc_indexer        chat-large                        agent-lab-6    waiting       47s      – 198.51.100.7:57691     │
+│  KEY                MODEL                        SERVER              PHASE         AGE   TTFB REMOTE                 │
+│  coding_agents      chat-large                   gpu1                waiting       55s      – 192.0.2.10:48782       │
+│  coding_agents      chat-fast                    gpu1                streaming     27s   1.3s 192.0.2.10:44543       │
+│  coding_agents      chat-large                   gpu1                streaming     10s  926ms 192.0.2.10:46589       │
+│  coding_agents      chat-fast                    gpu1                waiting       16s      – 192.0.2.10:45218       │
+│  coding_agents      chat-large                   gpu1                streaming     15s   1.7s 192.0.2.10:53705       │
+│  coding_agents      chat-fast                    gpu1                streaming     39s   1.5s 192.0.2.10:49952       │
+│  coding_agents      chat-large                   gpu1                waiting      9.0s      – 192.0.2.10:54233       │
+│  coding_agents      chat-fast                    gpu1                streaming     56s   1.4s 192.0.2.10:54844       │
+│  doc_indexer        chat-large                   agent-lab-6         streaming     46s  726ms 198.51.100.7:44738     │
+│  doc_indexer        chat-large                   agent-lab-6         streaming   2m40s  415ms 198.51.100.7:58249     │
+│  doc_indexer        chat-large                   agent-lab-6         waiting       47s      – 198.51.100.7:57691     │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  a attention  r redact  p pause  ? help  q quit ├───────────────────────╯

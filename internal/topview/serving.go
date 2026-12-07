@@ -257,7 +257,7 @@ func servingColumns(tree bool) []col {
 			{title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
 			{title: "STATE", w: 11, drop: 1}}
 	}
-	return []col{{title: "MODEL", w: 11}, {title: "WORST REPLICA", w: 14, flex: true}, {title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 3},
+	return []col{{title: "MODEL", w: 11, flex: true}, {title: "WORST REPLICA", w: 14, flex: true}, {title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 3},
 		{title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2}, {title: "STATE", w: 11, drop: 1}}
 }
 
@@ -310,7 +310,8 @@ func (m *Model) modelLine(g serving, tree bool) row {
 	}
 	figures := []cell{slotsCell(w.s), engineCell(w.s), kvCell(m, w.s), hitCell(m, w.s), w.state}
 	if tree {
-		r.cells = append([]cell{txt(m.modelT(g.model) + " → " + name), txt(num(g.rps)), m.ttfbCell(h)}, figures...)
+		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {name, term.Style{}}}, meter: -1}
+		r.cells = append([]cell{line, txt(num(g.rps)), m.ttfbCell(h)}, figures...)
 	} else {
 		r.cells = append([]cell{txt(m.modelT(g.model)), txt(name)}, figures...)
 	}
@@ -321,11 +322,13 @@ func (m *Model) modelLine(g serving, tree bool) row {
 func (m *Model) treeRows(g serving) []row {
 	h := m.get("model", g.model)
 	out := []row{{id: "model:" + g.model, name: g.model, shown: m.modelT(g.model), kind: "model",
-		cells: []cell{txt(m.modelT(g.model)), txt(num(g.rps)), m.ttfbCell(h)}}}
+		cells: []cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h)}}}
 	for i, rep := range g.reps {
-		branch := "├ "
+		// Indented one cell, so the branches hang under the model's name
+		// rather than beside it.
+		branch := " ├ "
 		if i == len(g.reps)-1 {
-			branch = "└ "
+			branch = " └ "
 		}
 		rh := rep.hist(m)
 		name := cell{segs: []seg{{branch, dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}

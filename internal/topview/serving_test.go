@@ -53,7 +53,11 @@ func TestServingBudget(t *testing.T) {
 	if strings.Join(ids, " ") != want || more != 2 {
 		t.Fatalf("rows %q, more %d", ids, more)
 	}
-	if name := rows[3].cells[0].text; !strings.Contains(name, "embed-small → gpu2") || !strings.Contains(name, "of 2") {
+	var name string
+	for _, sg := range rows[3].cells[0].segs {
+		name += sg.text
+	}
+	if !strings.Contains(name, "embed-small → gpu2") || !strings.Contains(name, "of 2") {
 		t.Fatalf("collapsed line %q", name)
 	}
 	if !strings.Contains(servingTitle(m, servingGroups(m), more), "2 more") {
@@ -82,5 +86,16 @@ func TestServingDetail(t *testing.T) {
 	ui.Sel[Overview] = "model:chat-fast"
 	if out = Frame(m, ui, 120, 40).String(); !strings.Contains(out, "routing single") || strings.Contains(out, "sessions at home") {
 		t.Fatalf("single model detail:\n%s", out)
+	}
+}
+
+// A wide but short terminal keeps the tree's columns (REQ/S, TTFB, the
+// full model name); only its rows fold up.
+func TestServingShortKeepsTree(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.Width, ui.Height = 200, 26
+	if p := overviewPanels(m, &ui); !p.tree {
+		t.Fatalf("200x26 dropped the tree (budget %d)", p.budget)
 	}
 }
