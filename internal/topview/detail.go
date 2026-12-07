@@ -69,62 +69,155 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = fmt.Sprintf("server %s · serving %s", f.m.serverT(srv), f.m.modelT(model))
 	}
 	f.box(x, y, w, h, title)
-	var lines []line
+	var secs []section
 	var graphs []graph
+	one := func(l []line) []section { return []section{{lines: l}} }
 	switch kind {
 	case "key":
-		lines, graphs = f.keyDetail(id)
+		secs, graphs = f.keyDetail(id)
 	case "server":
-		lines, graphs = f.serverDetail(id)
+		secs, graphs = f.serverDetail(id)
 	case "replica":
 		model, srv, _ := strings.Cut(id, "\x00")
-		lines, graphs = f.replicaDetail(model, srv)
+		secs, graphs = f.replicaDetail(model, srv)
 	case "model":
-		lines, graphs = f.modelDetail(id)
+		secs, graphs = f.modelDetail(id)
 	case "request":
-		lines = f.requestDetail(id)
+		secs = one(f.requestDetail(id))
 	case "done":
-		lines = f.finishedDetail(id)
+		secs = one(f.finishedDetail(id))
 	case "log":
-		lines = f.logDetail(r, w-4)
+		secs = one(f.logDetail(r, w-4))
 	case "usage":
-		lines, graphs = f.usageDetail(id)
+		var l []line
+		l, graphs = f.usageDetail(id)
+		secs = one(l)
 	case "day":
-		lines, graphs = f.dayDetail(id)
+		var l []line
+		l, graphs = f.dayDetail(id)
+		secs = one(l)
 	case "attn":
-		lines = attnDetail(r)
+		secs = one(attnDetail(r))
 	}
 	inner := h - 2
-	tw := w - 4
-	gw := 0
-	if len(graphs) > 0 && w >= 100 {
-		gw = w * 2 / 5
+	tx, ty, tw, th := x+2, y+1, w-4, inner
+	switch {
+	case len(graphs) == 0:
+	case inner >= graphBandMin && w >= 60:
+		// A tall pane: the graphs in a band across the top, short enough
+		// that a sparse series reads as a series rather than as spikes
+		// the height of the screen, and the text below in full width.
+		gh := min(graphBandMax, max(4, inner/3))
+		f.graphRow(tx, ty, tw, gh, graphs)
+		ty, th = ty+gh+1, th-gh-1
+	case w >= 100:
+		gw := w * 2 / 5
+		f.graphs(x+w-2-gw, ty, gw, inner, graphs)
 		tw = w - 4 - gw - 2
-	} else if len(graphs) > 0 && kind == "usage" && len(lines) <= 1 {
-		gw, tw = w-4, 0 // narrow: the hourly chart is the detail
+	case kind == "usage" && len(secs[0].lines) <= 1:
+		f.graphs(tx, ty, tw, inner, graphs) // narrow: the hourly chart is the detail
+		tw = 0
 	}
 	if tw > 0 {
-		for i, l := range lines {
-			if i >= inner {
+		f.sections(tx, ty, tw, th, secs)
+	}
+}
+
+// Graph band heights on a tall detail pane: below graphBandMin rows the
+// graphs go to the right of the text instead.
+const (
+	graphBandMin = 14
+	graphBandMax = 8
+)
+
+// section is a headed group of a detail's lines; an untitled one is
+// drawn as plain lines.
+type section struct {
+	title string
+	lines []line
+}
+
+// sections draws a detail's text: in two columns when the pane is wide
+// and there are sections to split, the first sections down the first
+// column and the rest down the second, split where the taller column is
+// shortest.
+func (f *frame) sections(x, y, w, h int, secs []section) {
+	secs = slices.DeleteFunc(slices.Clone(secs), func(s section) bool { return len(s.lines) == 0 })
+	height := func(s section) int {
+		if s.title == "" {
+			return len(s.lines)
+		}
+		return 1 + len(s.lines)
+	}
+	ncol := 1
+	if len(secs) > 1 && w >= 110 {
+		ncol = 2
+	}
+	span := func(ss []section) int { // rows, with a blank between sections
+		n := 0
+		for i, s := range ss {
+			n += height(s)
+			if i > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	split := len(secs)
+	if ncol == 2 {
+		best := -1
+		for k := 1; k < len(secs); k++ {
+			if t := max(span(secs[:k]), span(secs[k:])); best < 0 || t < best {
+				best, split = t, k
+			}
+		}
+	}
+	const gap = 4
+	cw := (w - gap*(ncol-1)) / ncol
+	col, used := 0, 0
+	for i, s := range secs {
+		if i == split {
+			col, used = 1, 0
+		}
+		if used > 0 {
+			used++ // a blank line between sections
+		}
+		cx := x + col*(cw+gap)
+		if s.title != "" {
+			if used < h {
+				f.put(cx, y+used, cw, s.title, term.Style{Bold: true}, false)
+			}
+			used++
+		}
+		for _, l := range s.lines {
+			if used >= h {
 				break
 			}
-			lx := x + 2
-			for _, s := range l {
-				left := x + 2 + tw - lx
+			lx := cx
+			for _, sg := range l {
+				left := cx + cw - lx
 				if left <= 0 {
 					break
 				}
-				t := term.Truncate(f.m.show(f.ui, s.text), left)
-				lx += f.s.Text(lx, y+1+i, t, s.st)
+				t := term.Truncate(f.m.show(f.ui, sg.text), left)
+				lx += f.s.Text(lx, y+used, t, sg.st)
 			}
+			used++
 		}
 	}
-	if gw > 0 {
-		gx := x + w - 2 - gw
-		if tw == 0 {
-			gx = x + 2
-		}
-		f.graphs(gx, y+1, gw, inner, graphs)
+}
+
+// graphRow puts graphs side by side in a band h rows high.
+func (f *frame) graphRow(x, y, w, h int, gs []graph) {
+	const gap = 4
+	n := len(gs)
+	each := (w - gap*(n-1)) / n
+	if each < 10 {
+		f.graphs(x, y, w, h, gs[:1])
+		return
+	}
+	for i, g := range gs {
+		f.graph(x+i*(each+gap), y, each, h, g)
 	}
 }
 
@@ -139,37 +232,41 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 		n, each = h/2, 2
 	}
 	for i := range n {
-		g := gs[i]
-		gy := y + i*each
-		binned := bin(g.vals, g.end, 2*w)
-		if g.gauge {
-			binned = binPeak(g.vals, g.end, 2*w)
-		}
-		if g.fill && len(binned) > 0 {
-			binned = widen(binned, 2*w/len(binned))
-		}
-		top := scaleTop(binned)
-		head := g.label
-		if g.span != "" {
-			head += " · " + g.span
-		}
-		if top > 0 {
-			head += " · ↑" + num(top)
-		}
-		f.put(x, gy, w, head, dim, false)
-		rows := each - 1
-		if g.axis != [2]string{} && rows >= 3 {
-			rows--
-			ay := gy + 1 + rows
-			// The oldest end is where the data starts: a window that
-			// bins short of the width leaves the graph's left empty.
-			gx := x + w - (len(binned)+1)/2
-			f.put(gx, ay, x+w-gx, g.axis[0], dim, false)
-			f.put(x+w-term.Width(g.axis[1]), ay, term.Width(g.axis[1]), g.axis[1], dim, false)
-		}
-		for r, l := range term.Braille(binned, w, rows, top) {
-			f.s.Text(x, gy+1+r, l, term.Style{FG: g.color})
-		}
+		f.graph(x, y+i*each, w, each, gs[i])
+	}
+}
+
+// graph draws one labelled braille graph h rows high: its heading, then
+// the graph, with its time axis under it when it has one and room.
+func (f *frame) graph(x, gy, w, h int, g graph) {
+	binned := bin(g.vals, g.end, 2*w)
+	if g.gauge {
+		binned = binPeak(g.vals, g.end, 2*w)
+	}
+	if g.fill && len(binned) > 0 {
+		binned = widen(binned, 2*w/len(binned))
+	}
+	top := scaleTop(binned)
+	head := g.label
+	if g.span != "" {
+		head += " · " + g.span
+	}
+	if top > 0 {
+		head += " · ↑" + num(top)
+	}
+	f.put(x, gy, w, head, dim, false)
+	rows := h - 1
+	if g.axis != [2]string{} && rows >= 3 {
+		rows--
+		ay := gy + 1 + rows
+		// The oldest end is where the data starts: a window that bins
+		// short of the width leaves the graph's left empty.
+		gx := x + w - (len(binned)+1)/2
+		f.put(gx, ay, x+w-gx, g.axis[0], dim, false)
+		f.put(x+w-term.Width(g.axis[1]), ay, term.Width(g.axis[1]), g.axis[1], dim, false)
+	}
+	for r, l := range term.Braille(binned, w, rows, top) {
+		f.s.Text(x, gy+1+r, l, term.Style{FG: g.color})
 	}
 }
 
@@ -326,26 +423,63 @@ func latencyLines(m *Model, h *hist) []line {
 	return out
 }
 
-func refusalsLine(label string, m map[string]int64, name func(string) string) line {
-	if len(m) == 0 {
-		return line{{label + " none", dim}}
+// problemLines are a window's refusals by limit and failures by class,
+// each only when there were some.
+func problemLines(h *hist) []line {
+	if h == nil {
+		return nil
 	}
-	keys := slices.SortedFunc(maps.Keys(m), func(a, b string) int { return cmp.Compare(m[b], m[a]) })
-	var parts []string
-	for _, k := range keys {
-		n := k
-		if name != nil {
-			n = name(k)
+	var out []line
+	for _, p := range []struct {
+		label string
+		m     map[string]int64
+		name  func(string) string
+	}{{"refused 5m ", h.refusals, limitName}, {"failed 5m ", h.errors, nil}} {
+		if len(p.m) == 0 {
+			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s %d", n, m[k]))
+		keys := slices.SortedFunc(maps.Keys(p.m), func(a, b string) int { return cmp.Compare(p.m[b], p.m[a]) })
+		var parts []string
+		for _, k := range keys {
+			n := k
+			if p.name != nil {
+				n = p.name(k)
+			}
+			parts = append(parts, fmt.Sprintf("%s %d", n, p.m[k]))
+		}
+		out = append(out, line{{p.label, dim}, {strings.Join(parts, ", "), bad}})
 	}
-	return line{{label + " ", dim}, {strings.Join(parts, ", "), bad}}
+	return out
 }
 
-func (f *frame) keyDetail(id string) ([]line, []graph) {
+// trafficLine is the rates every detail starts its traffic with.
+func trafficLine(m *Model, h *hist) line {
+	return line{{"req/s ", dim}, {num(m.rate(h, attempted)), term.Style{Bold: true}},
+		{" · tok/s ", dim}, {num(m.rate(h, tokAll)), term.Style{Bold: true}},
+		{fmt.Sprintf(" (in %s, out %s)", num(m.rate(h, tokIn)), num(m.rate(h, tokOut))), dim}}
+}
+
+// failLine is the failures and refusals a minute, coloured when any.
+func failLine(m *Model, h *hist, refusals bool) line {
+	st := func(v float64) term.Style {
+		if v > 0 {
+			return bad
+		}
+		return term.Style{}
+	}
+	fl := m.perMin(h, failed)
+	l := line{{"failed ", dim}, {num(fl) + "/min", st(fl)}}
+	if refusals {
+		rf := m.perMin(h, refused)
+		l = append(l, seg{" · refused ", dim}, seg{num(rf) + "/min", st(rf)})
+	}
+	return l
+}
+
+func (f *frame) keyDetail(id string) ([]section, []graph) {
 	m := f.m
 	h := m.get("key", id)
-	var out []line
+	var limits []line
 	if k := m.keyInfo(id); k != nil {
 		l := line{}
 		if k.ConcurrentRequests > 0 {
@@ -360,9 +494,9 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 		} else {
 			l = append(l, seg{fmt.Sprintf("%d in flight, no concurrent_requests limit", k.Inflight), dim})
 		}
-		out = append(out, l)
+		limits = append(limits, l)
 		if k.RequestsPerSecond > 0 {
-			out = append(out, line{{"requests_per_second ", dim}, {fmt.Sprintf("%s burst %d", num(k.RequestsPerSecond), k.Burst), term.Style{}}})
+			limits = append(limits, line{{"requests_per_second ", dim}, {fmt.Sprintf("%s burst %d", num(k.RequestsPerSecond), k.Burst), term.Style{}}})
 		}
 		if k.TokensPerHour > 0 || k.TokensPerDay > 0 {
 			q := line{{"quota ", dim}}
@@ -373,14 +507,10 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 			if k.TokensPerDay > 0 {
 				q = append(q, seg{fmt.Sprintf(" · day %s/%s", num(float64(k.DayUsed)), num(float64(k.TokensPerDay))), term.Style{}})
 			}
-			out = append(out, q)
+			limits = append(limits, q)
 		}
 	}
-	out = append(out, plain("req/s %s · tok/s %s · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)), num(m.perMin(h, refused))))
-	out = append(out, latencyLines(m, h)...)
-	if h != nil {
-		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
-	}
+	traffic := append([]line{trafficLine(m, h), failLine(m, h, true)}, problemLines(h)...)
 	models, servers := map[string]int{}, map[string]int{}
 	for _, r := range m.St.Requests {
 		if r.KeyID == id {
@@ -388,8 +518,9 @@ func (f *frame) keyDetail(id string) ([]line, []graph) {
 			servers[m.serverT(r.Backend)]++
 		}
 	}
-	out = append(out, line{{"live models ", dim}, {counted(models), term.Style{}}}, line{{"live servers ", dim}, {counted(servers), term.Style{}}})
-	return out, []graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("refused/s", h, refused, 203)}
+	live := []line{{{"models ", dim}, {counted(models), term.Style{}}}, {{"servers ", dim}, {counted(servers), term.Style{}}}}
+	return []section{{"TRAFFIC", traffic}, {"LIMITS", limits}, {"LATENCY", latencyLines(m, h)}, {"IN FLIGHT", live}},
+		[]graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("refused/s", h, refused, 203)}
 }
 
 func counted(m map[string]int) string {
@@ -409,52 +540,58 @@ func counted(m map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-func (f *frame) serverDetail(name string) ([]line, []graph) {
+func (f *frame) serverDetail(name string) ([]section, []graph) {
 	m := f.m
 	s := m.server(name)
 	if s == nil {
-		return []line{plain("gone")}, nil
+		return []section{{lines: []line{plain("gone")}}}, nil
 	}
 	h := m.get("server", name)
-	var out []line
+
+	load := []line{}
 	slots := line{{"slots ", dim}, {fmt.Sprintf("%d/%d admitted", s.admitted, s.max), term.Style{}}}
 	if s.queueMax > 0 || s.queued > 0 {
 		slots = append(slots, seg{" · queue ", dim}, seg{fmt.Sprintf("%d/%d", s.queued, s.queueMax), term.Style{}})
 	}
-	slots = append(slots, seg{fmt.Sprintf(" · req/s %s · failed %s/min", num(m.rate(h, attempted)), num(m.perMin(h, failed))), dim})
-	out = append(out, slots)
-	eng, est := engine(s.metrics)
-	out = append(out, line{{"engine ", dim}, {eng, est}})
+	load = append(load, slots, trafficLine(m, h), failLine(m, h, false))
 	if q := m.perMin(h, cacheQry); q > 0 {
-		out = append(out, plain("prefix cache: %.0f%% of %s prompt tokens found in the last minute", 100*m.perMin(h, cacheHit)/q, num(q)))
+		load = append(load, line{{"prefix cache ", dim}, {fmt.Sprintf("%.0f%%", 100*m.perMin(h, cacheHit)/q), term.Style{}},
+			{fmt.Sprintf(" of %s prompt tokens found, last minute", num(q)), dim}})
 	}
 	if n := m.perMin(h, preempted); n > 0 {
-		out = append(out, line{{"preempted ", dim}, {fmt.Sprintf("%s in the last minute: the KV cache is full", num(n)), bad}})
+		load = append(load, line{{"preempted ", dim}, {fmt.Sprintf("%s in the last minute: the KV cache is full", num(n)), bad}})
 	}
+	for _, hi := range s.health {
+		if d := time.UnixMilli(hi.CooldownUntilMillis).Sub(m.now()); d > 0 {
+			load = append(load, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", m.modelT(hi.Model), dur(d)), bad}})
+		}
+	}
+	load = append(load, problemLines(h)...)
+
+	engLines := []line{engineNow(s.metrics)}
 	if r := s.metrics; r != nil {
-		out = append(out, engineDetail(r)...)
+		engLines = append(engLines, engineDetail(r)...)
 		for _, l := range r.Loaded {
 			desc := strings.TrimSpace(l.ParameterSize + " " + l.Quantization)
 			if desc != "" {
 				desc += " "
 			}
-			out = append(out, plain("  %s %s%s, unloads %s", l.Name, desc, size(float64(l.VRAMBytes)), l.ExpiresAt.In(m.Loc).Format("15:04:05")))
+			engLines = append(engLines, plain("%s %s%s, unloads %s", l.Name, desc, size(float64(l.VRAMBytes)), l.ExpiresAt.In(m.Loc).Format("15:04:05")))
 		}
 		if r.Preemptions > 0 {
-			out = append(out, plain("preemptions %s since start", num(r.Preemptions)))
+			engLines = append(engLines, plain("preemptions %s since start", num(r.Preemptions)))
 		}
 	}
-	for _, hi := range s.health {
-		if d := time.UnixMilli(hi.CooldownUntilMillis).Sub(m.now()); d > 0 {
-			out = append(out, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", m.modelT(hi.Model), dur(d)), bad}})
-		}
-	}
+
+	var agentLines []line
 	if a := s.agent; a != nil {
-		out = append(out,
-			plain("agent key %s · namespace %s · from %s", m.nameT(a.KeyName), m.nameT(a.Namespace), a.Remote),
-			plain("%s · attached %s · %d requests, %d got no response · %d streams open",
-				a.State, dur(ms(a.AgeMillis)), a.Requests, a.Failures, a.Streams))
+		agentLines = []line{
+			{{"key ", dim}, {m.nameT(a.KeyName), term.Style{}}, {" · namespace ", dim}, {m.nameT(a.Namespace), term.Style{}}},
+			{{"from ", dim}, {a.Remote, term.Style{}}, {" · " + a.State + " · attached " + dur(ms(a.AgeMillis)), dim}},
+			plain("%d requests, %d got no response · %d streams open", a.Requests, a.Failures, a.Streams),
+		}
 	}
+
 	var shown []string
 	for _, n := range s.models {
 		shown = append(shown, m.modelT(n))
@@ -463,48 +600,83 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	if models == "" {
 		models = "none yet" // an agent still discovering its server's models
 	}
-	out = append(out, line{{"models ", dim}, {models, term.Style{}}})
-	out = append(out, latencyLines(m, h)...)
-	if h != nil {
-		out = append(out, refusalsLine("failed 5m:", h.errors, nil))
-	}
 	keys := map[string]int{}
 	for _, r := range m.St.Requests {
 		if r.Backend == name {
 			keys[m.nameT(r.KeyName)]++
 		}
 	}
-	out = append(out, line{{"live keys ", dim}, {counted(keys), term.Style{}}})
+	serves := []line{{{"models ", dim}, {models, term.Style{}}}, {{"live keys ", dim}, {counted(keys), term.Style{}}}}
+
 	gs := []graph{m.gauge5m("admitted", h, gAdmitted, 114)}
 	if s.metrics != nil && s.metrics.HasQueue {
 		gs = append(gs, m.gauge5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214))
 	} else {
 		gs = append(gs, m.graph5m("req/s", h, attempted, 75))
 	}
-	return out, gs
+	return []section{{"LOAD", load}, {"ENGINE", engLines}, {"LATENCY", latencyLines(m, h)}, {"AGENT", agentLines}, {"SERVES", serves}}, gs
 }
 
-func (f *frame) modelDetail(name string) ([]line, []graph) {
+func (f *frame) modelDetail(name string) ([]section, []graph) {
 	m := f.m
 	h := m.get("model", name)
-	srv := slices.Clone(serversOf(m)[name])
-	slices.Sort(srv)
-	for i := range srv {
-		srv[i] = m.serverT(srv[i])
-	}
-	out := []line{
-		{{"served by ", dim}, {strings.Join(srv, ", "), term.Style{}}},
-		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)),
-			num(m.perMin(h, failed)), num(m.perMin(h, refused))),
-	}
+	traffic := []line{trafficLine(m, h), failLine(m, h, true)}
 	if l := m.routingLine(name, h); l != nil {
+		traffic = append(traffic, l)
+	}
+	traffic = append(traffic, problemLines(h)...)
+	return []section{{"TRAFFIC", traffic}, {"LATENCY", latencyLines(m, h)}, {"SERVERS", m.modelServers(name)}},
+		[]graph{m.graph5m("req/s", h, attempted, 141), m.graph5m("tok/s", h, tokAll, 177)}
+}
+
+// modelServers is a model's servers as a small table: its traffic on
+// each, then each server's own load, as the Serving panel shows them.
+func (m *Model) modelServers(name string) []line {
+	var g serving
+	for _, x := range servingGroups(m) {
+		if x.model == name {
+			g = x
+		}
+	}
+	if len(g.reps) == 0 {
+		return []line{{{"no server serves it now", bad}}}
+	}
+	rows := [][]seg{{{"SERVER", dim}, {"REQ/S", dim}, {"TTFB", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"KV", dim}, {"HIT", dim}, {"STATE", dim}}}
+	for _, rep := range g.reps {
+		rh := rep.hist(m)
+		ttfb := m.ttfbCell(rh)
+		kv, hit := kvCell(m, rep.s), hitCell(m, rep.s)
+		eng := engineCell(rep.s)
+		rows = append(rows, []seg{{m.replicaName(rep.s), term.Style{}}, {num(m.rate(rh, attempted)), term.Style{}}, {ttfb.text, ttfb.st},
+			{slotsCell(rep.s).text, term.Style{}}, {eng.text, eng.st}, {kv.text, kv.st}, {hit.text, hit.st}, {rep.state.text, rep.state.st}})
+	}
+	return tableLines(rows)
+}
+
+// tableLines pads rows of cells into aligned columns, two spaces apart.
+func tableLines(rows [][]seg) []line {
+	var ws []int
+	for _, r := range rows {
+		for i, c := range r {
+			if i >= len(ws) {
+				ws = append(ws, 0)
+			}
+			ws[i] = max(ws[i], term.Width(c.text))
+		}
+	}
+	out := make([]line, 0, len(rows))
+	for _, r := range rows {
+		var l line
+		for i, c := range r {
+			t := c.text
+			if i < len(r)-1 {
+				t += strings.Repeat(" ", ws[i]-term.Width(c.text)+2)
+			}
+			l = append(l, seg{t, c.st})
+		}
 		out = append(out, l)
 	}
-	out = append(out, latencyLines(m, h)...)
-	if h != nil {
-		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
-	}
-	return out, []graph{m.graph5m("req/s", h, attempted, 141), m.graph5m("tok/s", h, tokAll, 177)}
+	return out
 }
 
 // routingLine is how a model picks among its servers and, with session
@@ -533,17 +705,20 @@ func (m *Model) sumWindow(h *hist, f func(*stats.BucketExport) float64) float64 
 }
 
 // replicaDetail is a server as one model sees it: the model's traffic
-// there, then the server's own detail.
-func (f *frame) replicaDetail(model, name string) ([]line, []graph) {
+// there, then the server's own detail. A server that serves only this
+// model is its own detail: the model's share would repeat its load.
+func (f *frame) replicaDetail(model, name string) ([]section, []graph) {
 	m := f.m
-	rh := m.get("replica", model+"\x00"+name)
-	share := plain("for %s: req/s %s · tok/s %s · failed %s/min", m.modelT(model), num(m.rate(rh, attempted)), num(m.rate(rh, tokAll)),
-		num(m.perMin(rh, failed)))
-	if p, ok := m.ttfbPercentile(rh, 0.5); ok {
-		share = append(share, seg{" · ttfb p50 " + dur(ms(p)), dim})
+	if s := m.server(name); s != nil && len(s.models) == 1 && s.models[0] == model {
+		return f.serverDetail(name)
 	}
-	lines, graphs := f.serverDetail(name)
-	return append([]line{share}, lines...), graphs
+	rh := m.get("replica", model+"\x00"+name)
+	share := []line{trafficLine(m, rh), failLine(m, rh, false)}
+	if p, ok := m.ttfbPercentile(rh, 0.5); ok {
+		share = append(share, line{{"first byte p50 ", dim}, {dur(ms(p)), term.Style{}}})
+	}
+	secs, graphs := f.serverDetail(name)
+	return append([]section{{"FOR " + m.modelT(model), share}}, secs...), graphs
 }
 
 // finishedDetail is how a request ended.
@@ -658,7 +833,7 @@ func engineDetail(r *backendmetrics.Reading) []line {
 	}
 	var parts []string
 	if d.Version != "" {
-		parts = append(parts, engineName(r.Engine)+" "+d.Version)
+		parts = append(parts, "version "+d.Version)
 	}
 	if d.KVTokens > 0 {
 		kv := "KV " + num(d.KVTokens) + " tokens"
@@ -675,13 +850,40 @@ func engineDetail(r *backendmetrics.Reading) []line {
 	}
 	var out []line
 	if len(parts) > 0 {
-		out = append(out, plain("  %s", strings.Join(parts, " · ")))
+		out = append(out, plain("%s", strings.Join(parts, " · ")))
 	}
 	if d.TTFTP50 > 0 || d.TTFTP95 > 0 {
-		out = append(out, line{{"  first token ", dim}, {fmt.Sprintf("p50 %s · p95 %s", secs(d.TTFTP50), secs(d.TTFTP95)), term.Style{}},
+		out = append(out, line{{"first token ", dim}, {fmt.Sprintf("p50 %s · p95 %s", secs(d.TTFTP50), secs(d.TTFTP95)), term.Style{}},
 			{fmt.Sprintf(" engine's own, last %.0fm", backendmetrics.TTFTWindow.Minutes()), dim}})
 	}
 	return out
+}
+
+// engineNow is the engine's name and what it is doing: running and
+// waiting with its KV cache for vLLM, SGLang and llama.cpp, the models
+// loaded for Ollama.
+func engineNow(r *backendmetrics.Reading) line {
+	if r == nil {
+		return line{{"no metrics", dim}}
+	}
+	l := line{{engineName(r.Engine), term.Style{Bold: true}}}
+	if !r.HasQueue {
+		var vram int64
+		for _, x := range r.Loaded {
+			vram += x.VRAMBytes
+		}
+		return append(l, seg{fmt.Sprintf(" · %d loaded, %s", len(r.Loaded), size(float64(vram))), term.Style{}})
+	}
+	wait, kv := term.Style{}, term.Style{}
+	if r.Waiting > 0 {
+		wait = warn
+	}
+	if r.KVPercent >= kvWarn {
+		kv = warn
+	}
+	return append(l, seg{" · running ", dim}, seg{fmt.Sprintf("%.0f", r.Running), term.Style{}},
+		seg{" · waiting ", dim}, seg{fmt.Sprintf("%.0f", r.Waiting), wait},
+		seg{" · KV ", dim}, seg{fmt.Sprintf("%.0f%%", r.KVPercent), kv})
 }
 
 // secs is a duration in seconds as top writes latencies.

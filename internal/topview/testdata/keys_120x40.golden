@@ -25,16 +25,16 @@
 │                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤key coding_agents├───────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ concurrent_requests 8/8 in flight (at limit 100% of 5m)             offered/s · last 5m · ↑40                        │
-│ requests_per_second 10 burst 20                                                                  ⢀ ⡀                 │
-│ req/s 9.3 · tok/s 22.6k · refused 162/min                                                  ⡀    ⢠⣾⣿⣧                 │
-│ duration   p50 21s · p95 54s · p99 58s                                           ⢀⣀⣇⡆⢀⣤ ⣠⣠⣿⣿⣷⣶⣤⣴⣾⣿⣿⣿⣤⡇⣆              │
-│ first byte p50 1.1s · p95 2.4s · p99 2.5s                                     ⢀⣦⣾⣿⣿⣿⣿⣾⣿⣷⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣤⣀⢀⣤⣴⣴⣦⣤⣦⣀⣀⣶⣾ │
-│ retries 5m 230 · 137 on another server · 230 rescued                          ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ │
-│ refused 5m: concurrent_requests 980                                 refused/s · last 5m · ↑8                         │
-│ failed 5m: backend_timeout 31                                                                     ⢀                  │
-│ live models chat-fast (4), chat-large (4)                                      ⡄ ⢀ ⡆⡄          ⡀  ⣼⣼⡄⡆⡀            ⣄ │
-│ live servers gpu1 (8)                                                         ⢀⣿⣶⢸⣷⣷⡇⣀      ⢀  ⣷⣀⣿⣿⣿⣷⣇⣇          ⢀⣶⣿ │
-│                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣧⣤   ⢠⢸⡆⣼⣿⣿⣿⣿⣿⣿⣿⣿⣸⣧⡄   ⢀⢰⣼⣠⣼⣿⣿ │
-│                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣸⣶⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣼⣆⣼⣿⣿⣿⣿⣿⣿ │
+│ TRAFFIC                                                             offered/s · last 5m · ↑40                        │
+│ req/s 9.3 · tok/s 22.6k (in 17.1k, out 5.5k)                                                     ⢀ ⡀                 │
+│ failed 7/min · refused 162/min                                                             ⡀    ⢠⣾⣿⣧                 │
+│ refused 5m concurrent_requests 980                                               ⢀⣀⣇⡆⢀⣤ ⣠⣠⣿⣿⣷⣶⣤⣴⣾⣿⣿⣿⣤⡇⣆              │
+│ failed 5m backend_timeout 31                                                  ⢀⣦⣾⣿⣿⣿⣿⣾⣿⣷⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣤⣀⢀⣤⣴⣴⣦⣤⣦⣀⣀⣶⣾ │
+│                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ │
+│ LIMITS                                                              refused/s · last 5m · ↑8                         │
+│ concurrent_requests 8/8 in flight (at limit 100% of 5m)                                           ⢀                  │
+│ requests_per_second 10 burst 20                                                ⡄ ⢀ ⡆⡄          ⡀  ⣼⣼⡄⡆⡀            ⣄ │
+│                                                                               ⢀⣿⣶⢸⣷⣷⡇⣀      ⢀  ⣷⣀⣿⣿⣿⣷⣇⣇          ⢀⣶⣿ │
+│ LATENCY                                                                       ⢸⣿⣿⣿⣿⣿⣿⣿⣧⣤   ⢠⢸⡆⣼⣿⣿⣿⣿⣿⣿⣿⣿⣸⣧⡄   ⢀⢰⣼⣠⣼⣿⣿ │
+│ duration   p50 21s · p95 54s · p99 58s                                        ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣸⣶⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣼⣆⣼⣿⣿⣿⣿⣿⣿ │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  s sort  / filter  r redact  p pause  ? help  q quit ├──────────────────╯

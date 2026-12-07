@@ -53,12 +53,21 @@ func TestServingDetail(t *testing.T) {
 	m, _ := simModel(t)
 	ui := NewUI(Options{})
 	ui.Detail = true
+	// A server that serves only this model shows its own detail; a shared
+	// one leads with the model's share of it.
 	ui.Sel[Overview] = "replica:chat-large\x00agent-lab-6"
 	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"server agent-lab-6 · serving chat-large", "for chat-large: req/s", "prefix cache: 58%", "preempted "} {
+	for _, want := range []string{"server agent-lab-6 · serving chat-large", "LOAD", "prefix cache 58%", "preempted "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("replica detail lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "FOR chat-large") {
+		t.Fatalf("sole model's share repeated:\n%s", out)
+	}
+	ui.Sel[Overview] = "replica:chat-large\x00gpu1"
+	if out = Frame(m, ui, 120, 40).String(); !strings.Contains(out, "FOR chat-large") {
+		t.Fatalf("shared server lacks the model's share:\n%s", out)
 	}
 	ui.Sel[Overview] = "model:chat-large"
 	out = Frame(m, ui, 120, 40).String()
