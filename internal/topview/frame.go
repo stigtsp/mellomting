@@ -353,25 +353,7 @@ func (f *frame) overview(top int) {
 	y += n + 2
 	lay := overviewPanels(m, f.ui)
 	th := lay.budget + 3
-	sx := 0
-	if lay.keys {
-		sx = keysWidth
-		f.box(0, y, keysWidth, th, "Keys")
-		var krows []row
-		ksel := -1
-		for i, r := range rows {
-			if r.kind == "key" {
-				if i == sel {
-					ksel = len(krows)
-				}
-				r.cells = overviewCells(m, r)
-				krows = append(krows, r)
-			}
-		}
-		f.grid(1, y+1, keysWidth-2, th-2, []col{{title: "KEY", w: 10, flex: true}, {title: "INFLIGHT", w: 10},
-			{title: "REFUSED/MIN", w: 11, right: true, drop: 2}, {title: "REQ/S", w: 6, right: true, drop: 1}}, krows, ksel)
-	}
-	f.box(sx, y, f.w-sx, th, servingTitle(m, lay.groups, lay.more))
+	f.box(0, y, f.w, th, servingTitle(m, lay.groups, lay.more))
 	var srows []row
 	ssel := -1
 	for i, r := range rows {
@@ -382,7 +364,7 @@ func (f *frame) overview(top int) {
 			srows = append(srows, r)
 		}
 	}
-	f.grid(sx+1, y+1, f.w-sx-2, th-2, servingColumns(lay.tree), srows, ssel)
+	f.grid(1, y+1, f.w-2, th-2, fitNames(servingColumns(), srows, f.w-2), srows, ssel)
 	y += th
 
 	if f.ui.Detail && len(rows) > 0 {
@@ -391,15 +373,6 @@ func (f *frame) overview(top int) {
 		f.live(0, y, f.w, f.h-y)
 	}
 	f.hints()
-}
-
-// overviewCells is a key's row as the Keys box shows it.
-func overviewCells(m *Model, r row) []cell {
-	ref := styled("0", dim)
-	if r.sortv[0] > 0 {
-		ref = styled(num(r.sortv[0]), bad)
-	}
-	return []cell{r.cells[0], r.cells[1], ref, r.cells[2]}
 }
 
 // live is the dashboard's bottom box: requests by phase, then the

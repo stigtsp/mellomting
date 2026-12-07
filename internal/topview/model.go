@@ -106,9 +106,6 @@ type Model struct {
 	usageErr string
 
 	logs logState
-
-	// held is each model's recent severity in the Serving panel.
-	held map[string]held
 }
 
 // NewModel is an empty model; loc is the time zone of displayed clocks.
@@ -208,7 +205,6 @@ func (m *Model) reset() {
 	m.global = hist{}
 	m.series = map[sid]*hist{}
 	m.logs = logState{}
-	m.held = nil
 }
 
 // Fail records a failed poll. The data already shown stays.

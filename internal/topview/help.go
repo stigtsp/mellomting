@@ -52,6 +52,7 @@ var helpText = []struct{ key, text string }{
 	{"HIT", "prompt tokens the engine found in its prefix cache, over the last minute"},
 	{"SLOTS", "requests admitted to a server of its max_concurrency; +Nq waiting at the edge"},
 	{"⇄ ∘", "an attached agent; a server shared by several models, its figures the whole server's"},
+	{"×2", "a model folded onto one line for want of room: its servers' slots together, failures and cooldowns summed"},
 	{"↑N", "the top of a graph's scale"},
 }
 

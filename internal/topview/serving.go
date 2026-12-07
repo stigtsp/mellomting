@@ -1,7 +1,6 @@
 package topview
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -20,16 +19,13 @@ import (
 // whole server, so a server serving several models repeats them under
 // each (marked ∘); traffic and failures are its share of the model.
 
-// Severities order the panel: a model takes its worst replica's.
+// Severities rank a model's server states: the most serious is the one
+// its model line names.
 const (
 	sevOK = iota
 	sevWarn
 	sevBad
 )
-
-// holdSeconds is how long a model keeps a severity after recovering,
-// so rows do not swap places with every second's load.
-const holdSeconds = 10
 
 // replica is one server's share of one model.
 type replica struct {
@@ -42,7 +38,6 @@ type replica struct {
 type serving struct {
 	model string
 	reps  []replica
-	sev   int
 	rps   float64
 }
 
@@ -54,8 +49,11 @@ func cacheQry(b *stats.BucketExport) float64  { return float64(b.CacheQry) }
 func homes(b *stats.BucketExport) float64     { return float64(b.Home) }
 func spills(b *stats.BucketExport) float64    { return float64(b.Spill) }
 
-// servingGroups lists the models being served, worst first, then
-// busiest. A model with no server left shows only while it has traffic.
+// servingGroups lists the models being served by name, and each one's
+// servers by name. The order never follows load or traffic: rows that
+// swapped as rates moved were hard to follow, and colour, the state
+// column and Attention already point at what is wrong. A model with no
+// server left shows only while it has traffic.
 func servingGroups(m *Model) []serving {
 	byName := map[string]server{}
 	for _, s := range servers(m) {
@@ -80,40 +78,13 @@ func servingGroups(m *Model) []serving {
 			r := replica{s: s, model: name}
 			r.state, r.sev = replicaState(m, r)
 			g.reps = append(g.reps, r)
-			g.sev = max(g.sev, r.sev)
 		}
-		if len(g.reps) == 0 {
-			if g.rps == 0 {
-				continue
-			}
-			g.sev = sevBad
+		if len(g.reps) == 0 && g.rps == 0 {
+			continue
 		}
-		g.sev = m.holdSeverity(name, g.sev)
 		out = append(out, g)
 	}
-	slices.SortStableFunc(out, func(a, b serving) int {
-		return cmp.Or(cmp.Compare(b.sev, a.sev), cmp.Compare(b.rps, a.rps), cmp.Compare(a.model, b.model))
-	})
 	return out
-}
-
-type held struct {
-	sev int
-	seq int64
-}
-
-// holdSeverity is sev, or a higher one the model had in the last
-// holdSeconds.
-func (m *Model) holdSeverity(model string, sev int) int {
-	if m.held == nil {
-		m.held = map[string]held{}
-	}
-	h, ok := m.held[model]
-	if !ok || sev >= h.sev || m.seq-h.seq >= holdSeconds {
-		m.held[model] = held{sev, m.seq}
-		return sev
-	}
-	return h.sev
 }
 
 // replicaState is what keeps a replica from serving the model, or its
@@ -235,30 +206,38 @@ func (m *Model) replicaName(s server) string {
 	return name
 }
 
-// worst is the replica that sets a collapsed model's line: the most
-// severe, then the most loaded.
-func (g serving) worst() replica {
-	return slices.MaxFunc(g.reps, func(a, b replica) int {
-		load := func(r replica) float64 {
-			if r.s.max <= 0 {
-				return 0
-			}
-			return float64(r.s.admitted+r.s.queued) / float64(r.s.max)
-		}
-		return cmp.Or(cmp.Compare(a.sev, b.sev), cmp.Compare(load(a), load(b)), cmp.Compare(b.s.name, a.s.name))
-	})
+// servingColumns are the panel's columns: a model's line, then a line
+// for each of its servers.
+func servingColumns() []col {
+	return []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 3},
+		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
+		{title: "STATE", w: 11, drop: 1}}
 }
 
-// servingColumns are the panel's columns: a tree with a row per replica
-// when wide, a line per model with its worst replica when narrow.
-func servingColumns(tree bool) []col {
-	if tree {
-		return []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 3},
-			{title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
-			{title: "STATE", w: 11, drop: 1}}
+// fitNames sizes a tree's name column to its longest name and gives the
+// rest of the width to STATE at the right edge, so the figures sit next
+// to the names instead of across a gap. When the names do not fit, the
+// name column stays flexible and takes what there is.
+func fitNames(cols []col, rows []row, w int) []col {
+	need := cols[0].w
+	for _, r := range rows {
+		n := term.Width(r.cells[0].text)
+		for _, s := range r.cells[0].segs {
+			n += term.Width(s.text)
+		}
+		need = max(need, n)
 	}
-	return []col{{title: "MODEL", w: 11, flex: true}, {title: "WORST REPLICA", w: 14, flex: true}, {title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 3},
-		{title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2}, {title: "STATE", w: 11, drop: 1}}
+	rest := 2 // selection marker
+	for _, c := range cols {
+		rest += c.w + 1
+	}
+	if rest-cols[0].w+need > w {
+		return cols
+	}
+	cols = slices.Clone(cols)
+	cols[0].w, cols[0].flex = need, false
+	cols[len(cols)-1].flex = true
+	return cols
 }
 
 func (m *Model) ttfbCell(h *hist) cell {
@@ -269,60 +248,86 @@ func (m *Model) ttfbCell(h *hist) cell {
 }
 
 // servingRows are the panel's rows within budget lines, and how many
-// models did not fit. In a tree a model with several replicas that does
-// not fit whole is collapsed to its worst replica's line.
-func servingRows(m *Model, groups []serving, budget int, tree bool) (rows []row, more int) {
-	for _, g := range groups {
-		need := 1
-		if tree && len(g.reps) > 1 {
-			need = 1 + len(g.reps)
-		}
-		switch {
-		case len(rows)+need <= budget && need > 1:
+// models did not fit. Every model that fits gets its line first; the
+// lines left over open models into their servers, in order, so a short
+// panel folds the first models rather than hiding the last.
+func servingRows(m *Model, groups []serving, budget int) (rows []row, more int) {
+	shown := min(len(groups), budget)
+	spare := budget - shown
+	for _, g := range groups[:shown] {
+		if len(g.reps) > 1 && len(g.reps) <= spare {
+			spare -= len(g.reps)
 			rows = append(rows, m.treeRows(g)...)
-		case len(rows) < budget:
-			rows = append(rows, m.modelLine(g, tree))
-		default:
-			more++
+		} else {
+			rows = append(rows, m.modelLine(g))
 		}
 	}
-	return rows, more
+	return rows, len(groups) - shown
 }
 
-// modelLine is a model on one line: "model → server" for its only
-// replica, its worst replica otherwise.
-func (m *Model) modelLine(g serving, tree bool) row {
+// modelLine is a model on one line. With one server it is that server's
+// line, "model → server". With several, folded for want of room, it is
+// the servers' slots together and what is wrong and where; engine, KV
+// and hit rate belong to one server, so they are left out rather than
+// shown for one picked by load.
+func (m *Model) modelLine(g serving) row {
 	h := m.get("model", g.model)
 	r := row{id: "model:" + g.model, name: g.model, shown: m.modelT(g.model), kind: "model"}
-	if len(g.reps) == 0 {
-		gone := styled("no server", bad)
-		if tree {
-			r.cells = []cell{txt(m.modelT(g.model)), txt(num(g.rps)), m.ttfbCell(h), {}, {}, {}, {}, gone}
-		} else {
-			r.cells = []cell{txt(m.modelT(g.model)), styled("–", dim), {}, {}, {}, {}, gone}
-		}
-		return r
-	}
-	w := g.worst()
-	name := m.replicaName(w.s)
-	if len(g.reps) > 1 {
-		name += fmt.Sprintf(" of %d", len(g.reps))
-	}
-	figures := []cell{slotsCell(w.s), engineCell(w.s), kvCell(m, w.s), hitCell(m, w.s), w.state}
-	if tree {
-		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {name, term.Style{}}}, meter: -1}
-		r.cells = append([]cell{line, txt(num(g.rps)), m.ttfbCell(h)}, figures...)
-	} else {
-		r.cells = append([]cell{txt(m.modelT(g.model)), txt(name)}, figures...)
+	name := styled(m.modelT(g.model), bold)
+	switch len(g.reps) {
+	case 0:
+		r.cells = []cell{name, txt(num(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
+	case 1:
+		rep := g.reps[0]
+		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
+		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
+	default:
+		line := cell{segs: []seg{{m.modelT(g.model), bold}, {fmt.Sprintf(" ×%d", len(g.reps)), dim}}, meter: -1}
+		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), g.slots(), txt(""), txt(""), txt(""), g.state(m)}
 	}
 	return r
+}
+
+// state sums what a folded model's servers report: failures a minute
+// across them, and how many are cooling down or in another agent state.
+// Which server it is shows when the model is opened.
+func (g serving) state(m *Model) cell {
+	var fails float64
+	cooling := 0
+	other := map[string]int{}
+	for _, r := range g.reps {
+		fails += m.perMin(r.hist(m), failed)
+		switch {
+		case strings.HasPrefix(r.state.text, "cool "):
+			cooling++
+		case r.state.st == warn:
+			other[r.state.text]++
+		}
+	}
+	var parts []string
+	st := term.Style{}
+	if fails > 0 {
+		parts = append(parts, num(fails)+" fail/m")
+		st = bad
+	}
+	if cooling > 0 {
+		parts = append(parts, fmt.Sprintf("%d cooling", cooling))
+		st = bad
+	}
+	for _, k := range slices.Sorted(maps.Keys(other)) {
+		parts = append(parts, fmt.Sprintf("%d %s", other[k], k))
+		if st != bad {
+			st = warn
+		}
+	}
+	return styled(strings.Join(parts, " · "), st)
 }
 
 // treeRows are a model's line and a line for each of its replicas.
 func (m *Model) treeRows(g serving) []row {
 	h := m.get("model", g.model)
 	out := []row{{id: "model:" + g.model, name: g.model, shown: m.modelT(g.model), kind: "model",
-		cells: []cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h)}}}
+		cells: []cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h), g.slots()}}}
 	for i, rep := range g.reps {
 		// Indented one cell, so the branches hang under the model's name
 		// rather than beside it.
@@ -337,6 +342,22 @@ func (m *Model) treeRows(g serving) []row {
 				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}})
 	}
 	return out
+}
+
+// slots are the model's replicas' slots together: the capacity it can
+// be placed on. Engine, KV and hit rate are a server's, not a model's,
+// so they stay on the replica lines.
+func (g serving) slots() cell {
+	var sum server
+	for _, r := range g.reps {
+		if r.s.max <= 0 {
+			return cell{meter: -1}
+		}
+		sum.admitted += r.s.admitted
+		sum.queued += r.s.queued
+		sum.max += r.s.max
+	}
+	return slotsCell(sum)
 }
 
 // servingTitle counts what the panel covers, and what did not fit.
@@ -378,17 +399,13 @@ func overviewBudget(ui *UIState, attnLines, need int) int {
 }
 
 // servingNeed is the lines every model's tree would take.
-func servingNeed(groups []serving, tree bool) int {
+func servingNeed(groups []serving) int {
 	n := 0
 	for _, g := range groups {
 		n++
-		if tree && len(g.reps) > 1 {
+		if len(g.reps) > 1 {
 			n += len(g.reps)
 		}
 	}
 	return n
 }
-
-// treeWidth is the narrowest terminal that draws Serving as a tree, with
-// the Keys box beside it.
-const treeWidth = 100

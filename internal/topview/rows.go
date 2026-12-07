@@ -796,52 +796,25 @@ func attnRows(m *Model, ui *UIState) []row {
 }
 
 // overviewRows are the dashboard's selectable items: the Attention lines
-// shown, then the keys refused or busiest, then the Serving panel's rows.
+// shown, then the Serving panel's rows. Keys are not listed: a refused
+// key is named in Attention, and the rest are in 2 Keys.
 func overviewRows(m *Model, ui *UIState) []row {
-	out := attnRows(m, ui)
-	lay := overviewPanels(m, ui)
-	if lay.keys {
-		// Keys rank by refusals, then rate: a key refused outright
-		// completes nothing and would rank last by rate alone.
-		keys := keyRows(m)
-		slices.SortStableFunc(keys, func(a, b row) int {
-			if c := cmp.Compare(b.sortv[0], a.sortv[0]); c != 0 {
-				return c
-			}
-			return cmp.Compare(b.sortv[2], a.sortv[2])
-		})
-		for _, r := range keys[:min(lay.budget, len(keys))] {
-			r.id = "key:" + r.id
-			out = append(out, r)
-		}
-	}
-	return append(out, lay.rows...)
+	return append(attnRows(m, ui), overviewPanels(m, ui).rows...)
 }
 
-// panels is how Overview lays out its middle band this frame.
+// panels is how Overview lays out the Serving panel this frame.
 type panels struct {
-	keys, tree bool // the Keys box is drawn; Serving is a tree
-	budget     int  // lines inside each box
-	groups     []serving
-	rows       []row
-	more       int
+	budget int // lines inside the box
+	groups []serving
+	rows   []row
+	more   int
 }
 
-// keysWidth is the Keys box's width beside a tree.
-const keysWidth = 38
-
-// overviewPanels lays out the Keys box and the Serving panel. A narrow
-// terminal drops Keys, whose refusals Attention names anyway, so Serving
-// gets the width; a short one gives Serving a line per model.
 func overviewPanels(m *Model, ui *UIState) panels {
-	p := panels{keys: ui.Width >= treeWidth, groups: servingGroups(m)}
+	p := panels{groups: servingGroups(m)}
 	attn := attnLimit(ui, len(attention(m)))
-	// Wide enough is the only test: a short terminal still gets the
-	// tree's columns, and servingRows folds a model that does not fit
-	// whole onto one line.
-	p.tree = p.keys
-	p.budget = overviewBudget(ui, attn, servingNeed(p.groups, p.tree))
-	p.rows, p.more = servingRows(m, p.groups, p.budget, p.tree)
+	p.budget = overviewBudget(ui, attn, servingNeed(p.groups))
+	p.rows, p.more = servingRows(m, p.groups, p.budget)
 	return p
 }
 
