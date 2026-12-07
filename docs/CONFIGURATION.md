@@ -302,11 +302,8 @@ clocks are held down, ECC errors and the driver's version, read from
 sandbox, and reads its loop output; a host without it logs nothing above
 debug, and a broken one (a driver upgraded without a reboot reports
 "Driver/library version mismatch") is one warning at startup. A child
-that exits is not started again until the agent restarts. Under the
-shipped systemd unit, `PrivateDevices=yes` hides `/dev/nvidia*`; an agent
-that should report its GPUs needs a drop-in (`systemctl edit mellomting`)
-with `PrivateDevices=no`. The unit's other settings leave `nvidia-smi`
-working.
+that exits is not started again until the agent restarts. The shipped
+systemd unit leaves `/dev` visible (`PrivateDevices=no`) for it.
 
 Run as anyone but root, `init --edge` writes these files under
 `~/.config/mellomting` instead; see [Operations](OPERATIONS.md#without-root).

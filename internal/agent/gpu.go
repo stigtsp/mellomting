@@ -111,7 +111,7 @@ func startGPUWatch(ctx context.Context, path string, log *slog.Logger) *GPUWatch
 	if fields == "" {
 		attrs := []any{"error", perr.Error()}
 		if _, err := os.Stat("/dev/nvidiactl"); errors.Is(err, os.ErrNotExist) {
-			attrs = append(attrs, "hint", "no /dev/nvidiactl: under systemd, PrivateDevices=yes hides the GPUs; see docs/OPERATIONS.md")
+			attrs = append(attrs, "hint", "no /dev/nvidiactl: a unit with PrivateDevices=yes hides the GPUs")
 		}
 		log.Warn("nvidia-smi does not work; no GPU figures", attrs...)
 		return nil

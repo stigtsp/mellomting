@@ -2742,7 +2742,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
+PrivateDevices=no
 
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
