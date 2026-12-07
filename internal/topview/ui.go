@@ -93,15 +93,15 @@ type UIState struct {
 	LogLevel  int  // which records Logs shows; see logLevels
 	LogFollow bool // Logs keeps the newest record selected
 	AttnAll   bool // Overview shows every Attention line that fits
-	// Height is the terminal height of the last frame; it sets page
-	// size and how many items Overview lists.
-	Height int
-	Quit   bool
+	// Height and Width are the terminal's size at the last frame; they
+	// set page size and how Overview lays out its panels.
+	Height, Width int
+	Quit          bool
 }
 
 // NewUI opens on the Overview dashboard.
 func NewUI(opt Options) UIState {
-	return UIState{View: Overview, Redact: opt.Redact, Simulated: opt.Simulated, NoColor: opt.NoColor, Height: 40, LogFollow: true, LogLevel: defaultLogLevel}
+	return UIState{View: Overview, Redact: opt.Redact, Simulated: opt.Simulated, NoColor: opt.NoColor, Height: 40, Width: 120, LogFollow: true, LogLevel: defaultLogLevel}
 }
 
 const maxFilter = 40

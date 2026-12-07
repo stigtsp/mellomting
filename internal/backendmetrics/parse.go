@@ -44,6 +44,13 @@ const (
 	kvTokens   // KV cache capacity in tokens
 	kvInfo     // vLLM's cache_config_info: capacity and dtype in labels
 	ttftBucket // one bucket of the time-to-first-token histogram
+	// Prefix cache: tokens looked up and found (vLLM), prompt tokens
+	// served from the cache, counted apart from the uncached ones
+	// (llama.cpp), and a recent ratio (SGLang).
+	cacheQueries
+	cacheHits
+	cachedPrompt
+	cacheRate
 )
 
 type metric struct {
@@ -54,26 +61,29 @@ type metric struct {
 // allow is every series kept. Anything else is skipped before its
 // labels are looked at.
 var allow = map[string]metric{
-	"vllm:num_requests_running":      {"vllm", running},
-	"vllm:num_requests_waiting":      {"vllm", waiting},
-	"vllm:kv_cache_usage_perc":       {"vllm", cachePrimary},
-	"vllm:gpu_cache_usage_perc":      {"vllm", cacheFallback},
-	"vllm:prompt_tokens_total":       {"vllm", prompt},
-	"vllm:generation_tokens_total":   {"vllm", generation},
-	"vllm:num_preemptions_total":     {"vllm", preemptions},
-	"sglang:num_running_reqs":        {"sglang", running},
-	"sglang:num_queue_reqs":          {"sglang", waiting},
-	"sglang:token_usage":             {"sglang", cachePrimary},
-	"sglang:prompt_tokens_total":     {"sglang", prompt},
-	"sglang:generation_tokens_total": {"sglang", generation},
-	"sglang:max_total_num_tokens":    {"sglang", kvTokens},
+	"vllm:num_requests_running":       {"vllm", running},
+	"vllm:num_requests_waiting":       {"vllm", waiting},
+	"vllm:kv_cache_usage_perc":        {"vllm", cachePrimary},
+	"vllm:gpu_cache_usage_perc":       {"vllm", cacheFallback},
+	"vllm:prompt_tokens_total":        {"vllm", prompt},
+	"vllm:generation_tokens_total":    {"vllm", generation},
+	"vllm:num_preemptions_total":      {"vllm", preemptions},
+	"vllm:prefix_cache_queries_total": {"vllm", cacheQueries},
+	"vllm:prefix_cache_hits_total":    {"vllm", cacheHits},
+	"sglang:cache_hit_rate":           {"sglang", cacheRate},
+	"sglang:num_running_reqs":         {"sglang", running},
+	"sglang:num_queue_reqs":           {"sglang", waiting},
+	"sglang:token_usage":              {"sglang", cachePrimary},
+	"sglang:prompt_tokens_total":      {"sglang", prompt},
+	"sglang:generation_tokens_total":  {"sglang", generation},
+	"sglang:max_total_num_tokens":     {"sglang", kvTokens},
 	// llama-server with --metrics. Its prompt counter leaves out tokens
 	// reused from the cache, which vLLM's and SGLang's include, so the
 	// two are summed.
 	"llamacpp:requests_processing":        {"llamacpp", running},
 	"llamacpp:requests_deferred":          {"llamacpp", waiting},
 	"llamacpp:prompt_tokens_total":        {"llamacpp", prompt},
-	"llamacpp:prompt_tokens_cached_total": {"llamacpp", prompt},
+	"llamacpp:prompt_tokens_cached_total": {"llamacpp", cachedPrompt},
 	"llamacpp:tokens_predicted_total":     {"llamacpp", generation},
 
 	"vllm:cache_config_info":                    {"vllm", kvInfo},
@@ -139,6 +149,20 @@ func Parse(r io.Reader) (Reading, bool, error) {
 					out.GenerationTokens += v
 				case preemptions:
 					out.Preemptions += v
+				case cacheQueries:
+					out.CacheQueries += v
+					out.HasCache = true
+				case cacheHits:
+					out.CacheHits += v
+					out.HasCache = true
+				case cachedPrompt:
+					out.PromptTokens += v
+					out.CacheHits += v
+					out.HasCache = true
+				case cacheRate:
+					// One per tensor-parallel rank, of the one cache.
+					out.CacheHitRate = max(out.CacheHitRate, v)
+					out.HasCache = true
 				case kvTokens:
 					// Each tensor-parallel rank reports the one pool.
 					out.detail().KVTokens = max(out.detail().KVTokens, v)
@@ -177,10 +201,15 @@ func Parse(r io.Reader) (Reading, bool, error) {
 	}
 	switch {
 	case havePrimary:
-		out.KVPercent = min(primary*100, 100)
+		out.KVPercent, out.HasKV = min(primary*100, 100), true
 	case haveFallback:
-		out.KVPercent = min(fallback*100, 100)
+		out.KVPercent, out.HasKV = min(fallback*100, 100), true
 	}
+	if out.Engine == "llamacpp" && out.HasCache {
+		// Every prompt token was looked up: PromptTokens holds both kinds.
+		out.CacheQueries = out.PromptTokens
+	}
+	out.CacheHitRate = min(out.CacheHitRate, 1)
 	out.At = time.Now()
 	return out, true, nil
 }

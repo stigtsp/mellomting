@@ -20,8 +20,11 @@ func Sanitize(r *Reading) error {
 	default:
 		return errors.New("unknown engine")
 	}
-	clamp(&r.Running, &r.Waiting, &r.KVPercent, &r.PromptTokens, &r.GenerationTokens, &r.Preemptions)
+	clamp(&r.Running, &r.Waiting, &r.KVPercent, &r.PromptTokens, &r.GenerationTokens, &r.Preemptions,
+		&r.CacheHits, &r.CacheQueries, &r.CacheHitRate)
 	r.KVPercent = min(r.KVPercent, 100)
+	r.CacheHitRate = min(r.CacheHitRate, 1)
+	r.CacheHits = min(r.CacheHits, r.CacheQueries)
 	if len(r.Loaded) > MaxLoaded {
 		r.Loaded = r.Loaded[:MaxLoaded]
 	}

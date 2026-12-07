@@ -1596,7 +1596,7 @@ func (p *Proxy) record(q *Req, out result, dur time.Duration, live *inflight.Req
 		TokensIn: in, TokensOut: outTok, BytesOut: bytesOut, FinishedMillis: time.Now().UnixMilli(),
 	})
 	p.stats.Record(stats.Sample{
-		KeyID: q.Key.ID, KeyName: q.Key.Name, Model: model, Server: server,
+		KeyID: q.Key.ID, KeyName: q.Key.Name, Model: model, Server: server, Affinity: out.affinity,
 		Status: out.status, ErrorClass: out.class,
 		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: bytesOut,
 		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur,

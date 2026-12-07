@@ -10,11 +10,21 @@ import "time"
 // "llamacpp" or "ollama". HasQueue is false for an engine that reports no queue
 // (Ollama), so the view shows its loaded models instead of zeros.
 type Reading struct {
-	Engine           string        `json:"engine"`
-	HasQueue         bool          `json:"has_queue,omitempty"`
-	Running          float64       `json:"running,omitempty"`
-	Waiting          float64       `json:"waiting,omitempty"`
-	KVPercent        float64       `json:"kv_percent,omitempty"`
+	Engine    string  `json:"engine"`
+	HasQueue  bool    `json:"has_queue,omitempty"`
+	Running   float64 `json:"running,omitempty"`
+	Waiting   float64 `json:"waiting,omitempty"`
+	KVPercent float64 `json:"kv_percent,omitempty"`
+	// HasKV tells a KVPercent of 0 from an engine that reports none.
+	HasKV bool `json:"has_kv,omitempty"`
+	// CacheHits and CacheQueries count prompt tokens looked up in the
+	// prefix cache and found there, since the engine started (vLLM,
+	// llama.cpp). SGLang reports only a recent ratio, CacheHitRate.
+	// HasCache is set when either is reported.
+	CacheHits        float64       `json:"cache_hits_total,omitempty"`
+	CacheQueries     float64       `json:"cache_queries_total,omitempty"`
+	CacheHitRate     float64       `json:"cache_hit_rate,omitempty"`
+	HasCache         bool          `json:"has_cache,omitempty"`
 	PromptTokens     float64       `json:"prompt_tokens_total,omitempty"`
 	GenerationTokens float64       `json:"generation_tokens_total,omitempty"`
 	Preemptions      float64       `json:"preemptions_total,omitempty"`

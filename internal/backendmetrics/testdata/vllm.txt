@@ -15,5 +15,11 @@ vllm:gpu_cache_usage_perc{engine="0",model_name="Qwen/Qwen3-8B"} 0.10
 vllm:prompt_tokens_total{engine="0",model_name="Qwen/Qwen3-8B"} 1.2345e+06
 vllm:generation_tokens_total{engine="0",model_name="Qwen/Qwen3-8B"} 54321.0
 vllm:num_preemptions_total{engine="0",model_name="Qwen/Qwen3-8B"} 3.0
+# HELP vllm:prefix_cache_queries_total Prefix cache queries, in terms of number of queried tokens.
+# TYPE vllm:prefix_cache_queries_total counter
+vllm:prefix_cache_queries_total{engine="0",model_name="Qwen/Qwen3-8B"} 1.2e+06
+# HELP vllm:prefix_cache_hits_total Prefix cache hits, in terms of number of cached tokens.
+# TYPE vllm:prefix_cache_hits_total counter
+vllm:prefix_cache_hits_total{engine="0",model_name="Qwen/Qwen3-8B"} 888000.0
 vllm:time_to_first_token_seconds_bucket{engine="0",le="0.001",model_name="Qwen/Qwen3-8B"} 0.0
 python_gc_objects_collected_total{generation="0"} 1234.0

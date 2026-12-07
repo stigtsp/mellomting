@@ -152,6 +152,15 @@ func (s *Sim) second() {
 				smp.TokensOut, smp.BytesOut = 0, 4096
 			}
 			s.retry(rr, &smp, servers)
+			if model == "chat-large" {
+				// Session affinity: mostly at home, with gpu1 taking the
+				// agent's sessions when it is full. Not drawn from r, so
+				// the other figures stay where they were.
+				smp.Affinity = "home"
+				if server == "gpu1" && (s.now.Unix()+int64(n))%3 == 0 {
+					smp.Affinity = "spill"
+				}
+			}
 			s.store.Record(smp)
 			s.accessLog(smp)
 			s.quota += smp.TokensIn + smp.TokensOut
@@ -199,6 +208,7 @@ func (s *Sim) retry(r *rand.Rand, smp *stats.Sample, servers []string) {
 
 func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 	l := load(s.now)
+	t := float64(s.now.Unix() - s.started.Unix())
 	cpan := min(8, 4+int(l/18)+r.IntN(2))
 	return stats.Gauges{
 		GlobalInflight: s.inflight(),
@@ -209,11 +219,14 @@ func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 			"k-lab":    {Name: "notebooks", Inflight: r.IntN(3)},
 		},
 		Servers: map[string]stats.ServerGauge{
-			"gpu1":        {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37)},
-			"agent-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94},
-			"gpu2":        {Admitted: 1, HasMetrics: true, Running: 1, KVPercent: 12},
-			"ollama1":     {Admitted: 2 + r.IntN(2)},
-			"edge2":       {Admitted: r.IntN(3)},
+			"gpu1": {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37), HasKV: true,
+				HasCache: true, CacheQueries: 5000 * t, CacheHits: 3550 * t},
+			"agent-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94, HasKV: true,
+				Preemptions: s.preemptions(), HasCache: true, CacheQueries: 3000 * t, CacheHits: 1740 * t},
+			"gpu2": {Admitted: 1, HasMetrics: true, Running: 1, KVPercent: 12, HasKV: true,
+				PromptTokens: 800 * t, HasCache: true, CacheHitRate: 0.64},
+			"ollama1": {Admitted: 2 + r.IntN(2)},
+			"edge2":   {Admitted: r.IntN(3)},
 		},
 	}
 }
@@ -229,7 +242,11 @@ func dropped(t time.Time) int64 {
 
 func (s *Sim) gpu1() int       { return 10 + int(load(s.now)/6) }
 func (s *Sim) labWaiting() int { return 16 + int(s.now.Unix()%5) }
-func (s *Sim) inflight() int   { return 8 + 7 + 3 + 1 + s.gpu1() + 2 }
+
+// preemptions is the agent's engine preempting a request every 40 s: its
+// KV cache is too small for what the edge sends it.
+func (s *Sim) preemptions() float64 { return float64(12 + (s.now.Unix()-s.started.Unix())/40) }
+func (s *Sim) inflight() int        { return 8 + 7 + 3 + 1 + s.gpu1() + 2 }
 
 func poisson(r *rand.Rand, mean float64) int {
 	if mean <= 0 {
@@ -275,24 +292,30 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 		{Name: "gpu1", Kind: "configured", Models: []string{"chat-fast", "chat-large"},
 			Admitted: s.gpu1(), MaxConcurrency: 32, QueueSize: 64,
 			Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: float64(s.gpu1()),
-				KVPercent: 41 + 20*math.Sin(wave/37), PromptTokens: 9.1e8, GenerationTokens: 2.2e8, At: now,
+				KVPercent: 41 + 20*math.Sin(wave/37), HasKV: true, PromptTokens: 9.1e8, GenerationTokens: 2.2e8, At: now, HasCache: true,
 				Detail: &backendmetrics.Detail{Version: "0.11.2", KVTokens: 959138, KVDtype: "fp8", TTFTP50: 0.42, TTFTP95: 1.9}}},
 		{Name: "gpu2", Kind: "configured", Models: []string{"embed-small"}, Admitted: 1, MaxConcurrency: 8, QueueSize: 16,
 			Health: []adminapi.HealthInfo{{Backend: "auto-gpu2-1f2e3d4c5b6a", Model: "embed-small",
 				CooldownUntilMillis: now.Add(time.Duration(40-now.Unix()%40) * time.Second).UnixMilli()}},
-			Metrics: &backendmetrics.Reading{Engine: "sglang", HasQueue: true, Running: 1, KVPercent: 12, At: now,
+			Metrics: &backendmetrics.Reading{Engine: "sglang", HasQueue: true, Running: 1, KVPercent: 12, HasKV: true, HasCache: true, CacheHitRate: 0.64, At: now,
 				Detail: &backendmetrics.Detail{Version: "0.5.21", KVTokens: 384896, MaxRunning: 8, TTFTP50: 0.9, TTFTP95: 3.2}}},
 		{Name: "ollama1", Kind: "configured", Models: []string{"local-30b"}, Admitted: 2 + r.IntN(2), MaxConcurrency: 4, QueueSize: 16,
 			Metrics: &backendmetrics.Reading{Engine: "ollama", At: now, Loaded: []backendmetrics.LoadedModel{
 				{Name: "local-30b", VRAMBytes: 19e9, ExpiresAt: now.Add(4 * time.Minute), ParameterSize: "30.5B", Quantization: "Q4_K_M"},
 				{Name: "nomic-embed-text:latest", VRAMBytes: 6e8, ExpiresAt: now.Add(90 * time.Second)}}}},
 	}
+	st.Models = []adminapi.ModelInfo{
+		{Name: "chat-fast", Strategy: "single"},
+		{Name: "chat-large", Strategy: "least-inflight", Affinity: true},
+		{Name: "embed-small", Strategy: "round-robin"},
+		{Name: "local-30b", Strategy: "single"},
+	}
 	st.Agents = []agent.Record{{
 		Name: "agent-lab-6", KeyName: "lab", Namespace: "lab", Remote: "203.0.113.50:51834", AgeMillis: 3*3600_000 + 12*60_000,
 		State: "serving", Models: []agent.Model{{Name: "chat-large", ContextLength: 131072}},
 		Admitted: 24, MaxConcurrency: 24, Streams: 24, Requests: 18342, Failures: 3,
-		Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: 6, Waiting: float64(s.labWaiting()), KVPercent: 94,
-			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: 12, At: now},
+		Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: 6, Waiting: float64(s.labWaiting()), KVPercent: 94, HasKV: true,
+			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: s.preemptions(), HasCache: true, At: now},
 	}}
 	st.Requests = s.requests(r)
 	// Its own generator, so the frames drawn from r do not move.

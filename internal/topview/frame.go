@@ -41,7 +41,7 @@ type frame struct {
 func Frame(m *Model, ui UIState, w, h int) *term.Screen {
 	s := term.NewScreen(w, h)
 	s.NoColor = ui.NoColor
-	ui.Height = h
+	ui.Height, ui.Width = h, w
 	m.redact = ui.Redact
 	f := &frame{s: s, m: m, ui: &ui, w: w, h: h}
 	if w < minW || h < minH {
@@ -100,12 +100,21 @@ func (f *frame) box(x, y, w, h int, title string) {
 
 // header draws the top box: title, clock and view tabs in its border,
 // the throughput graphs inside. It returns the first row below it.
+// headerHeight is the header box's height on a terminal h lines tall:
+// its graphs take two lines each when there is room.
+func headerHeight(h int) int {
+	if h >= 34 {
+		return 7
+	}
+	return 5
+}
+
 func (f *frame) header() int {
 	gh := 1
 	if f.h >= 34 {
 		gh = 2
 	}
-	hh := 2 + 2*gh + 1
+	hh := headerHeight(f.h)
 	f.s.Box(0, 0, f.w, hh, "", borderSt)
 	m := f.m
 
@@ -347,34 +356,38 @@ func (f *frame) overview(top int) {
 		f.put(4, y+1+i, f.w-6, f.m.display(r), st, false)
 	}
 	y += n + 2
-	top3 := topN(f.h)
-	th := top3 + 3
-	bw := f.w / 3
-	groups := []struct {
-		title, kind string
-		x, w        int
-		cols        []col
-	}{
-		{"Keys", "key", 0, bw, []col{{title: "KEY", w: 10, flex: true}, {title: "INFLIGHT", w: 10}, {title: "REFUSED/MIN", w: 11, right: true, drop: 2}, {title: "REQ/S", w: 6, right: true, drop: 1}}},
-		{"Servers", "server", bw, bw, []col{{title: "SERVER", w: 10, flex: true}, {title: "SLOTS", w: 11}, {title: "ENGINE", w: 9, right: true, drop: 1}}},
-		{"Models", "model", 2 * bw, f.w - 2*bw, []col{{title: "MODEL", w: 10, flex: true}, {title: "REQ/S", w: 6, right: true}, {title: "TOK/S", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 8, drop: 1}}},
-	}
-	for _, g := range groups {
-		f.box(g.x, y, g.w, th, g.title)
-		var grows []row
-		gsel := -1
+	lay := overviewPanels(m, f.ui)
+	th := lay.budget + 3
+	sx := 0
+	if lay.keys {
+		sx = keysWidth
+		f.box(0, y, keysWidth, th, "Keys")
+		var krows []row
+		ksel := -1
 		for i, r := range rows {
-			if r.kind != g.kind {
-				continue
+			if r.kind == "key" {
+				if i == sel {
+					ksel = len(krows)
+				}
+				r.cells = overviewCells(m, r)
+				krows = append(krows, r)
 			}
-			if i == sel {
-				gsel = len(grows)
-			}
-			r.cells = overviewCells(m, g.kind, r)
-			grows = append(grows, r)
 		}
-		f.grid(g.x+1, y+1, g.w-2, th-2, g.cols, grows, gsel)
+		f.grid(1, y+1, keysWidth-2, th-2, []col{{title: "KEY", w: 10, flex: true}, {title: "INFLIGHT", w: 10},
+			{title: "REFUSED/MIN", w: 11, right: true, drop: 2}, {title: "REQ/S", w: 6, right: true, drop: 1}}, krows, ksel)
 	}
+	f.box(sx, y, f.w-sx, th, servingTitle(m, lay.groups, lay.more))
+	var srows []row
+	ssel := -1
+	for i, r := range rows {
+		if r.kind == "model" || r.kind == "replica" {
+			if i == sel {
+				ssel = len(srows)
+			}
+			srows = append(srows, r)
+		}
+	}
+	f.grid(sx+1, y+1, f.w-sx-2, th-2, servingColumns(lay.tree), srows, ssel)
 	y += th
 
 	if f.ui.Detail && len(rows) > 0 {
@@ -385,39 +398,13 @@ func (f *frame) overview(top int) {
 	f.hints()
 }
 
-// overviewCells picks a dashboard row's four cells from its view row.
-func overviewCells(m *Model, kind string, r row) []cell {
-	switch kind {
-	case "key":
-		ref := styled("0", dim)
-		if r.sortv[0] > 0 {
-			ref = styled(num(r.sortv[0]), bad)
-		}
-		return []cell{r.cells[0], r.cells[1], ref, r.cells[2]}
-	case "server":
-		s := m.server(strings.TrimPrefix(r.id, "server:"))
-		eng := styled("–", dim)
-		if s != nil && s.metrics != nil {
-			if s.metrics.HasQueue {
-				st := term.Style{}
-				if s.metrics.Waiting > 0 {
-					st = warn
-				}
-				eng = styled(fmt.Sprintf("%.0fr %.0fw", s.metrics.Running, s.metrics.Waiting), st)
-			} else {
-				eng = txt(fmt.Sprintf("%d loaded", len(s.metrics.Loaded)))
-			}
-		}
-		if s != nil {
-			if d, _ := cooldown(*s, m.now()); d > 0 {
-				eng = styled("cooldown", bad)
-			}
-		}
-		return []cell{r.cells[0], r.cells[3], eng, txt("")}
-	case "model":
-		return []cell{r.cells[0], r.cells[1], r.cells[2], r.cells[8]}
+// overviewCells is a key's row as the Keys box shows it.
+func overviewCells(m *Model, r row) []cell {
+	ref := styled("0", dim)
+	if r.sortv[0] > 0 {
+		ref = styled(num(r.sortv[0]), bad)
 	}
-	return nil
+	return []cell{r.cells[0], r.cells[1], ref, r.cells[2]}
 }
 
 // live is the dashboard's bottom box: requests by phase, then the

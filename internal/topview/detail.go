@@ -58,6 +58,9 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = "log record"
 	case "day":
 		title = id
+	case "replica":
+		model, srv, _ := strings.Cut(id, "\x00")
+		title = fmt.Sprintf("server %s · serving %s", f.m.serverT(srv), f.m.modelT(model))
 	}
 	f.box(x, y, w, h, title)
 	var lines []line
@@ -67,6 +70,9 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		lines, graphs = f.keyDetail(id)
 	case "server":
 		lines, graphs = f.serverDetail(id)
+	case "replica":
+		model, srv, _ := strings.Cut(id, "\x00")
+		lines, graphs = f.replicaDetail(model, srv)
 	case "model":
 		lines, graphs = f.modelDetail(id)
 	case "request":
@@ -410,6 +416,12 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 	out = append(out, slots)
 	eng, est := engine(s.metrics)
 	out = append(out, line{{"engine ", dim}, {eng, est}})
+	if q := m.perMin(h, cacheQry); q > 0 {
+		out = append(out, plain("prefix cache: %.0f%% of %s prompt tokens found in the last minute", 100*m.perMin(h, cacheHit)/q, num(q)))
+	}
+	if n := m.perMin(h, preempted); n > 0 {
+		out = append(out, line{{"preempted ", dim}, {fmt.Sprintf("%s in the last minute: the KV cache is full", num(n)), bad}})
+	}
 	if r := s.metrics; r != nil {
 		out = append(out, engineDetail(r)...)
 		for _, l := range r.Loaded {
@@ -476,11 +488,53 @@ func (f *frame) modelDetail(name string) ([]line, []graph) {
 		plain("req/s %s · tok/s %s · failed %s/min · refused %s/min", num(m.rate(h, attempted)), num(m.rate(h, tokAll)),
 			num(m.perMin(h, failed)), num(m.perMin(h, refused))),
 	}
+	if l := m.routingLine(name, h); l != nil {
+		out = append(out, l)
+	}
 	out = append(out, latencyLines(m, h)...)
 	if h != nil {
 		out = append(out, refusalsLine("refused 5m:", h.refusals, limitName), refusalsLine("failed 5m:", h.errors, nil))
 	}
 	return out, []graph{m.graph5m("req/s", h, attempted, 141), m.graph5m("tok/s", h, tokAll, 177)}
+}
+
+// routingLine is how a model picks among its servers and, with session
+// affinity, how often a session found its server free over the window.
+func (m *Model) routingLine(name string, h *hist) line {
+	strategy, affinity := "least-inflight", len(serversOf(m)[name]) > 1
+	for _, mi := range m.St.Models {
+		if mi.Name == name {
+			strategy, affinity = mi.Strategy, mi.Affinity
+		}
+	}
+	l := line{{"routing ", dim}, {strategy, term.Style{}}}
+	home, spill := m.sumWindow(h, homes), m.sumWindow(h, spills)
+	if affinity && home+spill > 0 {
+		l = append(l, seg{fmt.Sprintf(" · sessions at home %.0f%% · spilled %s in 5m", 100*home/(home+spill), num(spill)), dim})
+	}
+	return l
+}
+
+// sumWindow is f summed over the whole window.
+func (m *Model) sumWindow(h *hist, f func(*stats.BucketExport) float64) float64 {
+	if h == nil {
+		return 0
+	}
+	return h.sum(m.seq, window, f)
+}
+
+// replicaDetail is a server as one model sees it: the model's traffic
+// there, then the server's own detail.
+func (f *frame) replicaDetail(model, name string) ([]line, []graph) {
+	m := f.m
+	rh := m.get("replica", model+"\x00"+name)
+	share := plain("for %s: req/s %s · tok/s %s · failed %s/min", m.modelT(model), num(m.rate(rh, attempted)), num(m.rate(rh, tokAll)),
+		num(m.perMin(rh, failed)))
+	if p, ok := m.ttfbPercentile(rh, 0.5); ok {
+		share = append(share, seg{" · ttfb p50 " + dur(ms(p)), dim})
+	}
+	lines, graphs := f.serverDetail(name)
+	return append([]line{share}, lines...), graphs
 }
 
 // finishedDetail is how a request ended.

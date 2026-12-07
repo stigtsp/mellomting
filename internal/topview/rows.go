@@ -795,41 +795,54 @@ func attnRows(m *Model, ui *UIState) []row {
 }
 
 // overviewRows are the dashboard's selectable items: the Attention lines
-// shown, then the busiest keys, servers and models.
+// shown, then the keys refused or busiest, then the Serving panel's rows.
 func overviewRows(m *Model, ui *UIState) []row {
-	n := topN(ui.Height)
-	pick := func(rows []row, by int) []row {
-		slices.SortStableFunc(rows, func(a, b row) int {
-			if c := cmp.Compare(b.sortv[by], a.sortv[by]); c != 0 {
+	out := attnRows(m, ui)
+	lay := overviewPanels(m, ui)
+	if lay.keys {
+		// Keys rank by refusals, then rate: a key refused outright
+		// completes nothing and would rank last by rate alone.
+		keys := keyRows(m)
+		slices.SortStableFunc(keys, func(a, b row) int {
+			if c := cmp.Compare(b.sortv[0], a.sortv[0]); c != 0 {
 				return c
 			}
-			return cmp.Compare(a.name, b.name)
+			return cmp.Compare(b.sortv[2], a.sortv[2])
 		})
-		return rows[:min(n, len(rows))]
-	}
-	out := attnRows(m, ui)
-	// Keys rank by refusals, then rate: a key refused outright completes
-	// nothing and would rank last by rate alone.
-	keys := keyRows(m)
-	slices.SortStableFunc(keys, func(a, b row) int {
-		if c := cmp.Compare(b.sortv[0], a.sortv[0]); c != 0 {
-			return c
+		for _, r := range keys[:min(lay.budget, len(keys))] {
+			r.id = "key:" + r.id
+			out = append(out, r)
 		}
-		return cmp.Compare(b.sortv[2], a.sortv[2])
-	})
-	for _, r := range keys[:min(n, len(keys))] {
-		r.id = "key:" + r.id
-		out = append(out, r)
 	}
-	for _, r := range pick(serverRows(m), 0) {
-		r.id = "server:" + r.id
-		out = append(out, r)
+	return append(out, lay.rows...)
+}
+
+// panels is how Overview lays out its middle band this frame.
+type panels struct {
+	keys, tree bool // the Keys box is drawn; Serving is a tree
+	budget     int  // lines inside each box
+	groups     []serving
+	rows       []row
+	more       int
+}
+
+// keysWidth is the Keys box's width beside a tree.
+const keysWidth = 38
+
+// overviewPanels lays out the Keys box and the Serving panel. A narrow
+// terminal drops Keys, whose refusals Attention names anyway, so Serving
+// gets the width; a short one gives Serving a line per model.
+func overviewPanels(m *Model, ui *UIState) panels {
+	p := panels{keys: ui.Width >= treeWidth, groups: servingGroups(m)}
+	attn := attnLimit(ui, len(attention(m)))
+	p.tree = p.keys
+	p.budget = overviewBudget(ui, attn, servingNeed(p.groups, p.tree))
+	if p.budget < 6 {
+		p.tree = false
+		p.budget = overviewBudget(ui, attn, servingNeed(p.groups, false))
 	}
-	for _, r := range pick(modelRows(m), 0) {
-		r.id = "model:" + r.id
-		out = append(out, r)
-	}
-	return out
+	p.rows, p.more = servingRows(m, p.groups, p.budget, p.tree)
+	return p
 }
 
 func topN(h int) int {

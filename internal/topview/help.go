@@ -48,7 +48,10 @@ var helpText = []struct{ key, text string }{
 	{"queued", "waiting for a free slot on its server (edge queue)"},
 	{"waiting", "sent to the server; no first byte yet"},
 	{"cooldown", "a model is not routed to a server for the time shown, after failures"},
-	{"KV", "the engine's KV cache in use"},
+	{"KV", "the engine's KV cache in use; ↑↓ its trend over a minute, ! preempting requests"},
+	{"HIT", "prompt tokens the engine found in its prefix cache, over the last minute"},
+	{"SLOTS", "requests admitted to a server of its max_concurrency; +Nq waiting at the edge"},
+	{"⇄ ∘", "an attached agent; a server shared by several models, its figures the whole server's"},
 	{"↑N", "the top of a graph's scale"},
 }
 

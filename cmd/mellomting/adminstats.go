@@ -73,6 +73,7 @@ func (s *statsSource) Stats(since, logsAfter int64) adminapi.Stats {
 		Stats:    s.store.Since(since, adminapi.MaxStatsBytes),
 		Keys:     s.keys(now),
 		Servers:  s.servers(),
+		Models:   s.models(),
 		Requests: s.live.Snapshot(),
 		Recent:   s.live.Recent(),
 	}
@@ -85,6 +86,17 @@ func (s *statsSource) Stats(since, logsAfter int64) adminapi.Stats {
 	if s.agents != nil {
 		out.Agents = s.agents.Snapshot()
 	}
+	return out
+}
+
+func (s *statsSource) models() []adminapi.ModelInfo {
+	affinity := s.cfg.Routing.SessionAffinityEnabled()
+	out := make([]adminapi.ModelInfo, 0, len(s.cfg.Models))
+	for name, m := range s.cfg.Models {
+		out = append(out, adminapi.ModelInfo{Name: name, Strategy: m.Strategy,
+			Affinity: affinity && m.Strategy == "least-inflight" && len(m.Backends) > 1})
+	}
+	slices.SortFunc(out, func(a, b adminapi.ModelInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -193,7 +205,9 @@ func addMetrics(sg *stats.ServerGauge, r *backendmetrics.Reading) {
 		return
 	}
 	sg.HasMetrics = true
-	sg.Running, sg.Waiting, sg.KVPercent = int(r.Running), int(r.Waiting), r.KVPercent
+	sg.Running, sg.Waiting, sg.KVPercent, sg.HasKV = int(r.Running), int(r.Waiting), r.KVPercent, r.HasKV
+	sg.Preemptions, sg.PromptTokens = r.Preemptions, r.PromptTokens
+	sg.HasCache, sg.CacheHits, sg.CacheQueries, sg.CacheHitRate = r.HasCache, r.CacheHits, r.CacheQueries, r.CacheHitRate
 }
 
 // runSampler records gauges once a second until ctx ends.

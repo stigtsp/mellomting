@@ -28,8 +28,11 @@ type Stats struct {
 	Stats         stats.Export `json:"stats"`
 	// Keys lists every key in the store, so history from usage.jsonl
 	// resolves to names; secrets are never included.
-	Keys     []KeyInfo         `json:"keys"`
-	Servers  []ServerInfo      `json:"servers"`
+	Keys    []KeyInfo    `json:"keys"`
+	Servers []ServerInfo `json:"servers"`
+	// Models is each configured model's routing; an attached model,
+	// absent here, is always least-inflight.
+	Models   []ModelInfo       `json:"models,omitempty"`
 	Agents   []agent.Record    `json:"agents"`
 	Requests []inflight.Record `json:"requests"`
 	// Recent is the last requests to finish, newest first, at most
@@ -91,6 +94,14 @@ type ServerInfo struct {
 	QueueSize      int                     `json:"queue_size"`
 	Health         []HealthInfo            `json:"health,omitempty"`
 	Metrics        *backendmetrics.Reading `json:"metrics,omitempty"`
+}
+
+// ModelInfo is how a configured model picks among its servers, and
+// whether session affinity applies to it (PLAN §20).
+type ModelInfo struct {
+	Name     string `json:"name"`
+	Strategy string `json:"strategy"`
+	Affinity bool   `json:"affinity,omitempty"`
 }
 
 // HealthInfo is a model's backend on this server in passive-health

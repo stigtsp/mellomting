@@ -49,16 +49,26 @@ type BucketExport struct {
 	Running   uint32                 `json:"running,omitempty"`
 	Waiting   uint32                 `json:"waiting,omitempty"`
 	KV        float32                `json:"kv,omitempty"`
+	HasKV     bool                   `json:"has_kv,omitempty"`
+	Preempted uint32                 `json:"preempted,omitempty"`
+	HasCache  bool                   `json:"has_cache,omitempty"`
+	CacheHit  uint32                 `json:"cache_hit,omitempty"`
+	CacheQry  uint32                 `json:"cache_query,omitempty"`
+	Home      uint32                 `json:"home,omitempty"`
+	Spill     uint32                 `json:"spill,omitempty"`
 	Refusals  *[len(refusals)]uint32 `json:"refusals,omitempty"`
 }
 
 // SeriesExport is one series: its buckets newer than the caller's seq,
 // and totals over the whole window. Buckets is null when the reply was
-// truncated and this series lost them; the totals remain.
+// truncated and this series lost them; the totals remain. A replica
+// series (dim "replica") names its Model and Server.
 type SeriesExport struct {
 	Dim      string           `json:"dim"`
 	ID       string           `json:"id"`
 	Name     string           `json:"name,omitempty"`
+	Model    string           `json:"model,omitempty"`
+	Server   string           `json:"server,omitempty"`
 	Requests int64            `json:"requests"`
 	Buckets  []BucketExport   `json:"buckets"`
 	Errors   map[string]int64 `json:"errors,omitempty"`
@@ -152,7 +162,7 @@ func (e *Export) truncate(maxBytes int) {
 func live(sec, now int64) bool { return sec > now-int64(slots) && sec <= now }
 
 func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
-	out := SeriesExport{Dim: dim, ID: se.id, Name: se.name, Buckets: []BucketExport{}}
+	out := SeriesExport{Dim: dim, ID: se.id, Name: se.name, Model: se.model, Server: se.server, Buckets: []BucketExport{}}
 	if global {
 		out.ID, out.Name = "", ""
 	}
@@ -177,7 +187,9 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 			TTFBSumMs: b.ttfbSum, TTFBN: b.ttfbN, DurSumMs: b.durSum,
 			Gauged: b.gauged, Inflight: b.inflight, AtLimit: b.atLimit,
 			Admitted: b.admitted, Queued: b.queued, Metrics: b.metrics,
-			Running: b.running, Waiting: b.waiting, KV: b.kv,
+			Running: b.running, Waiting: b.waiting, KV: b.kv, HasKV: b.hasKV,
+			Preempted: b.preempted, HasCache: b.hasCache, CacheHit: b.cacheHit, CacheQry: b.cacheQuery,
+			Home: b.home, Spill: b.spill,
 		}
 		if b.ok+b.c4xx+b.c5xx > 0 {
 			h := b.hist

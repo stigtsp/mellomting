@@ -7,6 +7,7 @@ sglang:num_queue_reqs{model_name="meta-llama/Llama-3.1-8B-Instruct"} 18.0
 # HELP sglang:token_usage The token usage.
 # TYPE sglang:token_usage gauge
 sglang:token_usage{model_name="meta-llama/Llama-3.1-8B-Instruct"} 0.5
+sglang:cache_hit_rate{model_name="meta-llama/Llama-3.1-8B-Instruct"} 0.62
 sglang:prompt_tokens_total{model_name="meta-llama/Llama-3.1-8B-Instruct"} 8.6e+06
 sglang:generation_tokens_total{model_name="meta-llama/Llama-3.1-8B-Instruct"} 1.1e+06
 sglang:gen_throughput{model_name="meta-llama/Llama-3.1-8B-Instruct"} 412.5

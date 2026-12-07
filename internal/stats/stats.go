@@ -27,7 +27,7 @@ const (
 	Window = 300 * time.Second
 	slots  = int(Window / time.Second)
 	// MaxSeries bounds the series of each dimension (keys, models,
-	// servers). Model names arrive from agents and server names from
+	// servers, replicas). Model names arrive from agents and server names from
 	// attachments, which reconnect under new names, so neither is
 	// bounded by configuration.
 	MaxSeries = 64
@@ -91,9 +91,11 @@ func terminalRefusal(class string) (Refusal, bool) {
 
 // Sample is one finished request, as the access log records it. Server
 // is the inference server (or agent attachment), not the per-model
-// backend name. Tokens are what accounting charged.
+// backend name. Tokens are what accounting charged. Affinity is how
+// session affinity placed it: "home", "spill", or empty.
 type Sample struct {
 	KeyID, KeyName, Model, Server string
+	Affinity                      string
 	Status                        int
 	ErrorClass                    string
 	BytesIn, BytesOut             int64
@@ -122,12 +124,22 @@ type KeyGauge struct {
 }
 
 // ServerGauge is a server's live state: the edge's admission, and the
-// server's own report when it publishes metrics.
+// server's own report when it publishes metrics. The counters are the
+// engine's totals since it started; the store keeps what each second
+// added. CacheHitRate stands in for the cache counters on an engine that
+// reports only a ratio, weighted by the prompt tokens of the second.
 type ServerGauge struct {
 	Admitted, Queued int
 	HasMetrics       bool
 	Running, Waiting int
 	KVPercent        float64
+	HasKV            bool
+
+	Preemptions             float64
+	PromptTokens            float64
+	HasCache                bool
+	CacheHits, CacheQueries float64
+	CacheHitRate            float64
 }
 
 // histEdges are the duration and TTFB histograms' upper bounds in
@@ -172,6 +184,13 @@ type bucket struct {
 	metrics          bool
 	running, waiting uint32
 	kv               float32
+	hasKV            bool
+	// What the engine's counters added this second.
+	preempted            uint32
+	hasCache             bool
+	cacheHit, cacheQuery uint32
+	// Session affinity's placements, on the request's final server.
+	home, spill uint32
 }
 
 type classRing struct {
@@ -181,25 +200,34 @@ type classRing struct {
 
 type series struct {
 	id, name string
-	last     int64 // newest second with data
-	ring     [slots]bucket
-	errors   map[string]*classRing
+	// model and server name a replica series.
+	model, server string
+	last          int64 // newest second with data
+	ring          [slots]bucket
+	errors        map[string]*classRing
+	// prev is a server's last engine counters, to take deltas from.
+	prev *counters
 }
+
+type counters struct{ preempt, prompt, hits, queries float64 }
 
 // Store holds the window. It is safe for concurrent use.
 type Store struct {
 	clock  func() time.Time
 	mu     sync.Mutex
 	global series
-	dims   [3]map[string]*series // key, model, server
+	dims   [4]map[string]*series // key, model, server, replica
 }
 
-var dimNames = [3]string{"key", "model", "server"}
+var dimNames = [4]string{"key", "model", "server", "replica"}
 
 const (
 	dimKey = iota
 	dimModel
 	dimServer
+	// dimReplica is one model on one server: the server's share of the
+	// model, which neither series alone shows.
+	dimReplica
 )
 
 // New builds an empty store. clock is time.Now when nil.
@@ -265,6 +293,19 @@ func clip(s string) string {
 	return s[:n]
 }
 
+// replica finds or creates the series of model on server.
+func (s *Store) replica(model, server string) *series {
+	if model == "" || server == "" {
+		return nil
+	}
+	model, server = clip(model), clip(server)
+	se := s.lookup(dimReplica, model+"\x00"+server, server)
+	if se != nil && se.id != OtherID {
+		se.model, se.server = model, server
+	}
+	return se
+}
+
 func (se *series) addError(class string, sec int64) {
 	if class == "" {
 		return
@@ -300,10 +341,22 @@ func (s *Store) Record(smp Sample) {
 	sec := s.clock().Unix()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	targets := [4]*series{&s.global,
+	targets := [5]*series{&s.global,
 		s.lookup(dimKey, smp.KeyID, smp.KeyName),
 		s.lookup(dimModel, smp.Model, smp.Model),
-		s.lookup(dimServer, smp.Server, smp.Server)}
+		s.lookup(dimServer, smp.Server, smp.Server),
+		s.replica(smp.Model, smp.Server)}
+	if smp.Affinity == "home" || smp.Affinity == "spill" {
+		for _, se := range targets[2:] {
+			if se != nil {
+				if b := se.slot(sec); smp.Affinity == "home" {
+					b.home++
+				} else {
+					b.spill++
+				}
+			}
+		}
+	}
 	// A request that retried and was then refused still retried.
 	for _, se := range targets {
 		if se != nil && (smp.Retries > 0 || smp.Fallbacks > 0) {
@@ -380,10 +433,11 @@ func (s *Store) Refuse(r Refusal, keyID, keyName, model, server string) {
 	sec := s.clock().Unix()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, se := range [4]*series{&s.global,
+	for _, se := range [5]*series{&s.global,
 		s.lookup(dimKey, keyID, keyName),
 		s.lookup(dimModel, model, model),
-		s.lookup(dimServer, server, server)} {
+		s.lookup(dimServer, server, server),
+		s.replica(model, server)} {
 		if se != nil {
 			b := se.slot(sec)
 			b.refused++
@@ -435,6 +489,8 @@ func (s *Store) Sample(g Gauges) {
 				b.metrics = true
 				b.running, b.waiting = clampU32(sg.Running), clampU32(sg.Waiting)
 				b.kv = float32(sg.KVPercent)
+				b.hasKV = sg.HasKV || sg.KVPercent > 0
+				se.addCounters(b, sg)
 			}
 		}
 	}
@@ -444,6 +500,36 @@ func (s *Store) Sample(g Gauges) {
 		other.running, other.waiting = clampU32(folded.Running), clampU32(folded.Waiting)
 	}
 	s.pruneLocked(sec)
+}
+
+// addCounters records what the engine's counters added since the last
+// sample. The first sample only sets the baseline, and a counter that
+// went back (the engine restarted) adds nothing that second.
+func (se *series) addCounters(b *bucket, sg ServerGauge) {
+	cur := counters{sg.Preemptions, sg.PromptTokens, sg.CacheHits, sg.CacheQueries}
+	prev := se.prev
+	se.prev = &cur
+	b.hasCache = sg.HasCache
+	if prev == nil {
+		return
+	}
+	delta := func(now, before float64) uint32 {
+		if now < before {
+			return 0
+		}
+		return clampU32(int(min(now-before, 1<<31)))
+	}
+	b.preempted = delta(cur.preempt, prev.preempt)
+	if !sg.HasCache {
+		return
+	}
+	if cur.queries > 0 || prev.queries > 0 {
+		b.cacheHit, b.cacheQuery = delta(cur.hits, prev.hits), delta(cur.queries, prev.queries)
+	} else {
+		q := delta(cur.prompt, prev.prompt)
+		b.cacheQuery, b.cacheHit = q, uint32(float64(q)*min(max(sg.CacheHitRate, 0), 1))
+	}
+	b.cacheHit = min(b.cacheHit, b.cacheQuery)
 }
 
 func (s *Store) pruneLocked(now int64) {

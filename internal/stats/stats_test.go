@@ -194,7 +194,7 @@ func TestSinceTruncates(t *testing.T) {
 		_ = sec
 		c.add(time.Second)
 	}
-	e := s.Since(0, 64<<10)
+	e := s.Since(0, 96<<10)
 	if !e.Truncated {
 		t.Fatal("not truncated")
 	}
@@ -374,5 +374,77 @@ func TestFoldedServerGauges(t *testing.T) {
 	b := other.Buckets[0]
 	if b.Admitted != 3 || b.Queued != 6 || b.Running != 5 || b.Waiting != 5 || b.KV != 0 {
 		t.Fatal(b)
+	}
+}
+
+// A request lands on its replica, the model on the server, as well as on
+// the model and the server; affinity's placements are counted on all
+// three.
+func TestReplicaSeriesAndAffinity(t *testing.T) {
+	s, c := newTestStore()
+	home := ok("k", "m", "gpu1")
+	home.Affinity = "home"
+	spill := ok("k", "m", "gpu2")
+	spill.Affinity = "spill"
+	s.Record(home)
+	s.Record(home)
+	s.Record(spill)
+	s.Record(ok("k", "other", "gpu1"))
+	c.add(time.Second)
+	e := s.Since(0, 1<<20)
+	r := find(e, "replica", "m\x00gpu1")
+	if r == nil || r.Model != "m" || r.Server != "gpu1" || r.Requests != 2 || r.Buckets[0].Home != 2 {
+		t.Fatalf("replica %+v", r)
+	}
+	if b := find(e, "replica", "m\x00gpu2").Buckets[0]; b.Spill != 1 || b.Home != 0 {
+		t.Fatalf("spill replica %+v", b)
+	}
+	if b := find(e, "model", "m").Buckets[0]; b.Home != 2 || b.Spill != 1 {
+		t.Fatalf("model %+v", b)
+	}
+	if b := find(e, "server", "gpu1").Buckets[0]; b.Home != 2 || b.OK != 3 {
+		t.Fatalf("server %+v", b)
+	}
+	if find(e, "replica", "other\x00gpu1") == nil {
+		t.Fatal("unplaced request has no replica series")
+	}
+}
+
+// The engine's counters become per-second deltas: the first sample sets
+// the baseline, a restart adds nothing, and a ratio-only engine's hit
+// rate is weighted by the second's prompt tokens.
+func TestEngineCounterDeltas(t *testing.T) {
+	s, c := newTestStore()
+	sample := func(sg ServerGauge) BucketExport {
+		t.Helper()
+		sg.HasMetrics = true
+		s.Sample(Gauges{Servers: map[string]ServerGauge{"gpu": sg}})
+		c.add(time.Second)
+		e := s.Since(c.t.Unix()-2, 1<<20)
+		return find(e, "server", "gpu").Buckets[0]
+	}
+	cache := func(pre, hits, queries float64) ServerGauge {
+		return ServerGauge{HasKV: true, Preemptions: pre, HasCache: true, CacheHits: hits, CacheQueries: queries}
+	}
+	if b := sample(cache(5, 100, 200)); b.Preempted != 0 || b.CacheQry != 0 || !b.HasCache || !b.HasKV {
+		t.Fatalf("baseline %+v", b)
+	}
+	if b := sample(cache(7, 160, 300)); b.Preempted != 2 || b.CacheHit != 60 || b.CacheQry != 100 {
+		t.Fatalf("delta %+v", b)
+	}
+	if b := sample(cache(0, 10, 20)); b.Preempted != 0 || b.CacheHit != 0 || b.CacheQry != 0 {
+		t.Fatalf("restart %+v", b)
+	}
+	if b := sample(cache(0, 20, 40)); b.CacheHit != 10 || b.CacheQry != 20 {
+		t.Fatalf("after restart %+v", b)
+	}
+
+	s, c = newTestStore()
+	rate := func(prompt float64) ServerGauge {
+		return ServerGauge{PromptTokens: prompt, HasCache: true, CacheHitRate: 0.25}
+	}
+	sample(rate(1000))
+	if b := sample(rate(1400)); b.CacheQry != 400 || b.CacheHit != 100 || b.HasKV {
+		t.Fatalf("ratio engine %+v", b)
 	}
 }

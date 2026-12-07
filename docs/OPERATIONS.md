@@ -416,7 +416,7 @@ explains the terms.
 
 | View | Shows |
 |------|-------|
-| Overview | throughput, what is holding traffic back, recent log errors, the busiest keys, servers and models |
+| Overview | throughput, what is holding traffic back, recent log errors, the keys refused or busiest, and Serving: each model with its servers |
 | Keys | in flight against `concurrent_requests`, rate, token quota |
 | Models | request and token rates per model |
 | Servers | edge admission beside the server's own load report |
@@ -429,6 +429,13 @@ explains the terms.
   `/api/ps` (Ollama); a server that publishes
   neither shows "no metrics". `metrics: false` on a server stops the
   reads, and an agent's operator can refuse with `attach.metrics: false`.
+- Serving puts each model over the servers that serve it, worst first. A
+  server row shows its three places for load to build: admission slots, the
+  engine's own running and waiting, and its KV cache, with the prefix-cache
+  hit rate (`HIT`) and what keeps it out of rotation. Slots and engine
+  figures belong to the whole server, so a server shared by models (`∘`)
+  repeats them under each. On a terminal under 100 columns it shows a line
+  per model with its worst server.
 - The Usage view reads the accounting log and its rotations directly, so
   run `top` as a user who can read it.
 - `r` (or `--redact`) masks IP addresses, key names and agent names for

@@ -33,6 +33,9 @@ func TestParseVLLM(t *testing.T) {
 	if r.PromptTokens != 1234500 || r.GenerationTokens != 54321 || r.Preemptions != 3 {
 		t.Fatalf("counters %+v", r)
 	}
+	if !r.HasKV || !r.HasCache || r.CacheQueries != 1.2e6 || r.CacheHits != 888000 {
+		t.Fatalf("cache %+v", r)
+	}
 }
 
 func TestParseVLLMOldCacheName(t *testing.T) {
@@ -51,6 +54,9 @@ func TestParseSGLang(t *testing.T) {
 		r.PromptTokens != 8.6e6 || r.GenerationTokens != 1.1e6 {
 		t.Fatalf("reading %+v", r)
 	}
+	if !r.HasCache || r.CacheHitRate != 0.62 || r.CacheQueries != 0 {
+		t.Fatalf("cache %+v", r)
+	}
 }
 
 // llama-server's page, as to_metrics renders it: the prompt counter
@@ -61,8 +67,11 @@ func TestParseLlamaCpp(t *testing.T) {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 	if r.Engine != "llamacpp" || !r.HasQueue || r.Running != 3 || r.Waiting != 2 ||
-		r.PromptTokens != 41200+8800 || r.GenerationTokens != 9100 || r.KVPercent != 0 {
+		r.PromptTokens != 41200+8800 || r.GenerationTokens != 9100 || r.KVPercent != 0 || r.HasKV {
 		t.Fatalf("reading %+v", r)
+	}
+	if !r.HasCache || r.CacheHits != 8800 || r.CacheQueries != 41200+8800 {
+		t.Fatalf("cache %+v", r)
 	}
 	if err := Sanitize(&r); err != nil {
 		t.Fatal(err)

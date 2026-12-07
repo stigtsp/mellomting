@@ -7,12 +7,13 @@
 │▶● accounting dropped 105 records since start: the disk did not keep up       │
 │ ● gpu2: embed-small in cooldown, not routed there for 26s more               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭┤Keys├──────────────────╮╭┤Servers├───────────────╮╭┤Models├──────────────────╮
-│  KEY        INFLIGHT   ││  SERVER     SLOTS      ││  MODEL             REQ/S │
-│  coding_ag… ■■■■■ 8/8  ││  gpu2       ■···· 1/8  ││  chat-large           10 │
-│  batch_jobs 2          ││  agent-lab… ■■■■ 24/24 ││  chat-fast             7 │
-│  doc_index… ■■■·· 5/8  ││  ollama1    ■■■·· 2/4  ││  local-30b           3.7 │
-╰────────────────────────╯╰────────────────────────╯╰──────────────────────────╯
+╭┤Serving · 4 models · 5 servers · 1 cooling├──────────────────────────────────╮
+│  MODEL       WORST REPLICA      SLOTS        ENGINE   KV     HIT STATE       │
+│  chat-large  agent-lab-6 ⇄ of 2 ■■■■■ 24/24  6r 20w   94%!   58% 11 fail/m   │
+│  embed-small gpu2 of 2          ■···· 1/8    1r 0w    12%    64% cool 26s    │
+│  chat-fast   gpu1 ∘             ■■··· 14/32  14r 0w   23%↓   71%             │
+│  local-30b   ollama1            ■■■·· 2/4    2 loaded –        –             │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · ol… │
 │  KEY                MODEL                    SERVER         PHASE        AGE │
@@ -20,5 +21,4 @@
 │  coding_agents      chat-fast                gpu1           streaming    27s │
 │  coding_agents      chat-large               gpu1           streaming    10s │
 │  coding_agents      chat-fast                gpu1           waiting      16s │
-│  coding_agents      chat-large               gpu1           streaming    15s │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  a attention  ? help  q quit ├──╯
