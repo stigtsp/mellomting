@@ -75,6 +75,13 @@ type initArguments struct {
 	SandboxMode string
 	DryRun      bool
 	Servers     []discovery.Server
+	// Agents enables agents (init --agents): the proxy accepts attaching
+	// servers, and --server becomes optional.
+	Agents bool
+	// Hosts and ACME are server.hosts and server.tls.acme (init --host,
+	// --acme).
+	Hosts []string
+	ACME  bool
 	// User reports init --user: ConfigPath is in the per-user
 	// configuration directory and AdminSocket in the per-user state
 	// directory, both created by init.
@@ -113,6 +120,9 @@ func initCmd(args []string) int {
 		"proxy instead; the agent key is read from standard input and checked\n"+
 		"with the proxy first:\n\n"+
 		"  echo \"$AGENT_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
+		"With --agents, the proxy also accepts servers that attach themselves\n"+
+		"(see init --edge on their side); --server is then optional, and an\n"+
+		"edge for agents alone needs none.\n\n"+
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
 		"$XDG_CONFIG_HOME/mellomting (default ~/.config/mellomting), for a daemon\n"+
 		"run as yourself; on macOS that is the only choice. Other commands find\n"+
@@ -120,7 +130,8 @@ func initCmd(args []string) int {
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
-	var dryRun, insecureEdge, user bool
+	var dryRun, insecureEdge, user, agents, acme bool
+	var hosts serverList
 	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
 	addConfigFlags(fs, &configPath,
 		"destination `DIR` (default: /etc/mellomting as root, otherwise ~/.config/mellomting)",
@@ -128,6 +139,9 @@ func initCmd(args []string) int {
 	fs.BoolVar(&user, "user", false, "insist on the per-user directories, the default when not root")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
+	fs.BoolVar(&agents, "agents", false, "accept servers that attach as agents; --server becomes optional")
+	fs.Var(&hosts, "host", "DNS `NAME` the proxy is served under; repeat for several")
+	fs.BoolVar(&acme, "acme", false, "obtain certificates for the --host names over ACME; --listen defaults to :443")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
 	fs.StringVar(&edge, "edge", "", "attach the servers to the proxy at `URL` instead of serving them")
 	fs.StringVar(&caFile, "ca-file", "", "with --edge: PEM `PATH` of CAs for the proxy (default: system roots)")
@@ -173,6 +187,19 @@ func initCmd(args []string) int {
 	// A unit runs as the service account, which only root sets up;
 	// anyone else runs the daemon themselves.
 	unitInstalled := os.Geteuid() == 0 && systemdUnitInstalled()
+	for _, f := range []string{"agents", "host", "acme"} {
+		if edge != "" && set[f] {
+			fmt.Fprintf(os.Stderr, "mellomting: init: --%s is for the proxy; --edge attaches to one\n", f)
+			return 2
+		}
+	}
+	if acme && len(hosts) == 0 {
+		fmt.Fprintln(os.Stderr, "mellomting: init: --acme needs at least one --host")
+		return 2
+	}
+	if acme && !set["listen"] {
+		listen = ":443"
+	}
 	if edge != "" {
 		return initAttachCmd(initAttach{
 			configPath: configPath, user: user, edge: edge, servers: servers,
@@ -188,11 +215,12 @@ func initCmd(args []string) int {
 		}
 	}
 
-	parsed, err := parseInitArguments(configPath, listen, sandboxMode, sandboxSet, dryRun, []string(servers))
+	parsed, err := parseInitArguments(agents, configPath, listen, sandboxMode, sandboxSet, dryRun, []string(servers))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 2
 	}
+	parsed.Hosts, parsed.ACME = hosts, acme
 	parsed.UnitInstalled = unitInstalled
 	parsed.User = user
 	parsed.AdminSocket = adminSocket
@@ -246,20 +274,13 @@ func initTarget(user, configSet, root, dryRun bool, goos string, systemExists bo
 // prints a bounded routing summary, writes the artifacts, and prints one
 // completion line plus two next commands.
 func runInit(args initArguments) int {
-	policy, err := discovery.DerivePolicy(args.Servers)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
-		return 1
-	}
-	results, err := discoverInitServers(context.Background(), args.Servers, policy)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
-		return 1
-	}
-	aggregate, err := discovery.Aggregate(args.Servers, results)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
-		return 1
+	var aggregate discovery.Result
+	if len(args.Servers) > 0 {
+		var err error
+		if aggregate, err = discoverInit(args.Servers); err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
+			return 1
+		}
 	}
 	artifacts, err := renderInitArtifacts(args, aggregate)
 	if err != nil {
@@ -272,7 +293,7 @@ func runInit(args initArguments) int {
 			fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 			return 1
 		}
-		if err := printInitSummary(os.Stderr, aggregate); err != nil {
+		if err := printInitSummary(os.Stderr, args, aggregate); err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 			return 1
 		}
@@ -281,7 +302,7 @@ func runInit(args initArguments) int {
 
 	// The pre-publication summary must be writable before any filesystem
 	// mutation (D10).
-	if err := printInitSummary(os.Stdout, aggregate); err != nil {
+	if err := printInitSummary(os.Stdout, args, aggregate); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 		return 1
 	}
@@ -306,6 +327,19 @@ func runInit(args initArguments) int {
 	return 0
 }
 
+// discoverInit asks each server for its models and groups them.
+func discoverInit(servers []discovery.Server) (discovery.Result, error) {
+	policy, err := discovery.DerivePolicy(servers)
+	if err != nil {
+		return discovery.Result{}, err
+	}
+	results, err := discoverInitServers(context.Background(), servers, policy)
+	if err != nil {
+		return discovery.Result{}, err
+	}
+	return discovery.Aggregate(servers, results)
+}
+
 func discoverInitServers(ctx context.Context, servers []discovery.Server, policy config.BackendNetwork) (map[string][]string, error) {
 	opts := discovery.Options{Network: policy}
 	results := make(map[string][]string, len(servers))
@@ -322,7 +356,11 @@ func discoverInitServers(ctx context.Context, servers []discovery.Server, policy
 // printInitSummary renders the bounded discovered-routing table (D10/B9):
 // at most 20 model rows plus an omitted count. It never prints pepper or
 // credential contents.
-func printInitSummary(w io.Writer, aggregate discovery.Result) error {
+func printInitSummary(w io.Writer, args initArguments, aggregate discovery.Result) error {
+	if len(args.Servers) == 0 {
+		_, err := fmt.Fprintln(w, "no servers: models come from attaching agents")
+		return err
+	}
 	models := aggregate.SortedModels()
 	const limit = 20
 	if _, err := fmt.Fprintf(w, "discovered %s:\n", plural(len(models), "model")); err != nil {
@@ -353,26 +391,34 @@ func printInitCompletion(w io.Writer, args initArguments) error {
 	if args.User || args.ConfigPath == config.DefaultConfigPath {
 		configFlag = ""
 	}
+	sudo, run := "", "mellomting serve"+configFlag
 	if args.UnitInstalled && args.ConfigPath == config.DefaultConfigPath {
-		_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  sudo mellomting key create local%s\n  sudo systemctl enable --now %s\n",
-			args.ConfigPath, configFlag, systemd.UnitName)
-		return err
+		sudo, run = "sudo ", "sudo systemctl enable --now "+systemd.UnitName
 	}
-	_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  mellomting key create local%s\n  mellomting serve%s\n",
-		args.ConfigPath, configFlag, configFlag)
+	steps := []string{sudo + "mellomting key create local" + configFlag, run}
+	if args.Agents {
+		// The edge needs a key for its agents as well as a client key
+		// for their namespace.
+		steps = []string{sudo + "mellomting key create lab --agent lab" + configFlag,
+			sudo + "mellomting key create local --models 'lab/*'" + configFlag, run}
+	}
+	_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  %s\n", args.ConfigPath, strings.Join(steps, "\n  "))
 	if err == nil && args.LaunchdHint {
 		_, err = fmt.Fprintf(w, "or, to run it at login:\n  mellomting install --launchd%s\n", configFlag)
 	}
 	return err
 }
 
-func parseInitArguments(configPath, listen, sandboxMode string, sandboxSet, dryRun bool, rawServers []string) (initArguments, error) {
-	if len(rawServers) == 0 {
-		return initArguments{}, fmt.Errorf("at least one --server is required\nexample: mellomting init --server http://127.0.0.1:8000")
-	}
-	servers, err := parseInitServers(rawServers)
-	if err != nil {
-		return initArguments{}, err
+func parseInitArguments(agents bool, configPath, listen, sandboxMode string, sandboxSet, dryRun bool, rawServers []string) (initArguments, error) {
+	var servers []discovery.Server
+	switch {
+	case len(rawServers) > 0:
+		var err error
+		if servers, err = parseInitServers(rawServers); err != nil {
+			return initArguments{}, err
+		}
+	case !agents:
+		return initArguments{}, fmt.Errorf("at least one --server is required, or --agents for an edge that agents attach to\nexample: mellomting init --server http://127.0.0.1:8000")
 	}
 	if listen == "" {
 		listen = defaultInitListen
@@ -402,6 +448,7 @@ func parseInitArguments(configPath, listen, sandboxMode string, sandboxSet, dryR
 		SandboxMode: sandboxMode,
 		DryRun:      dryRun,
 		Servers:     servers,
+		Agents:      agents,
 	}, nil
 }
 
@@ -641,12 +688,15 @@ type initArtifacts struct {
 // rendered config and users representation before returning, and it never
 // touches the filesystem.
 func renderInitArtifacts(args initArguments, discovered discovery.Result) (initArtifacts, error) {
-	if len(discovered.Models) == 0 {
-		return initArtifacts{}, errors.New("discovery returned no models")
-	}
-	policy, err := discovery.DerivePolicy(args.Servers)
-	if err != nil {
-		return initArtifacts{}, err
+	var policy config.BackendNetwork
+	if len(args.Servers) > 0 {
+		if len(discovered.Models) == 0 {
+			return initArtifacts{}, errors.New("discovery returned no models")
+		}
+		var err error
+		if policy, err = discovery.DerivePolicy(args.Servers); err != nil {
+			return initArtifacts{}, err
+		}
 	}
 
 	pepper, err := initPepperRand(auth.PepperBytes)
@@ -690,12 +740,19 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 	if args.AdminSocket != "" {
 		server["admin_socket"] = args.AdminSocket
 	}
-	if args.Listener.Network == "tcp" && args.Listener.AllowPlaintext {
+	if len(args.Hosts) > 0 {
+		server["hosts"] = args.Hosts
+	}
+	if args.ACME {
+		server["tls"] = map[string]any{"acme": true}
+	} else if args.Listener.Network == "tcp" && args.Listener.AllowPlaintext {
 		server["allow_plaintext_non_loopback"] = true
 	}
 
 	var networkDoc map[string]any
 	switch policy.Mode {
+	case "":
+		// No servers: the default, loopback-only, is left unwritten.
 	case "loopback-only":
 		networkDoc = map[string]any{"mode": policy.Mode}
 	case "allowed-cidrs":
@@ -707,7 +764,10 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 		return nil, fmt.Errorf("unsupported derived backend network policy %q", policy.Mode)
 	}
 
-	security := map[string]any{"backend_network": networkDoc}
+	security := map[string]any{}
+	if networkDoc != nil {
+		security["backend_network"] = networkDoc
+	}
 	if sb := args.Sandbox.doc(args.SandboxMode); sb != nil {
 		security[args.Sandbox.section] = sb
 	}
@@ -723,12 +783,15 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 		models[name] = map[string]any{"servers": replicas}
 	}
 
-	doc := map[string]any{
-		"version":  1,
-		"server":   server,
-		"security": security,
-		"servers":  servers,
-		"models":   models,
+	doc := map[string]any{"version": 1, "server": server}
+	if len(security) > 0 {
+		doc["security"] = security
+	}
+	if len(servers) > 0 {
+		doc["servers"], doc["models"] = servers, models
+	}
+	if args.Agents {
+		doc["agents"] = map[string]any{"enabled": true}
 	}
 	out, err := yaml.Marshal(doc)
 	if err != nil {

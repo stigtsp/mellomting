@@ -192,8 +192,16 @@ loopback listener remains the stronger profile; see
 ## Agents
 
 With `agents.enabled: true` (see [Configuration](CONFIGURATION.md#agents)),
-remote inference servers attach themselves. On the proxy (the "edge"),
-create one agent key per deployment, and client keys for the namespace:
+remote inference servers attach themselves. `init --agents` writes it, and
+needs no `--server` for an edge that agents alone serve; `--host` names the
+edge and `--acme` obtains its certificates, listening on `:443`:
+
+```sh
+sudo mellomting init --agents --host edge.example.org --acme
+```
+
+On the edge, create one agent key per deployment, and client keys for the
+namespace:
 
 ```sh
 AGENT_KEY=$(mellomting key create gpu_lab --agent lab --expires 2027-01-01)

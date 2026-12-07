@@ -208,15 +208,23 @@ func TestParseInitArguments(t *testing.T) {
 
 	t.Run("missing servers", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseInitArguments("", defaultInitListen, "required", false, false, nil)
+		_, err := parseInitArguments(false, "", defaultInitListen, "required", false, false, nil)
 		if err == nil || !strings.Contains(err.Error(), "example: mellomting init --server http://127.0.0.1:8000") {
 			t.Fatalf("err = %v, want example", err)
 		}
 	})
 
+	t.Run("agents need no servers", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseInitArguments(true, "", defaultInitListen, "required", false, false, nil)
+		if err != nil || !got.Agents || len(got.Servers) != 0 {
+			t.Fatalf("got %+v, %v; want agents and no servers", got, err)
+		}
+	})
+
 	t.Run("fixed auth filenames", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseInitArguments("/var/mellomting/app/config.yaml", defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		got, err := parseInitArguments(false, "/var/mellomting/app/config.yaml", defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +237,7 @@ func TestParseInitArguments(t *testing.T) {
 
 	t.Run("default config path", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseInitArguments("", defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		got, err := parseInitArguments(false, "", defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +250,7 @@ func TestParseInitArguments(t *testing.T) {
 
 	t.Run("invalid sandbox mode", func(t *testing.T) {
 		t.Parallel()
-		_, err := parseInitArguments("", defaultInitListen, "off", true, false, []string{"http://127.0.0.1:8000"})
+		_, err := parseInitArguments(false, "", defaultInitListen, "off", true, false, []string{"http://127.0.0.1:8000"})
 		if err == nil || !strings.Contains(err.Error(), "--sandbox must be") {
 			t.Fatalf("err = %v, want a --sandbox complaint", err)
 		}
@@ -250,7 +258,7 @@ func TestParseInitArguments(t *testing.T) {
 
 	t.Run("listener default preserved", func(t *testing.T) {
 		t.Parallel()
-		got, err := parseInitArguments("", "", "required", false, false, []string{"http://127.0.0.1:8000"})
+		got, err := parseInitArguments(false, "", "", "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatalf("empty --listen should use default: %v", err)
 		}
@@ -510,7 +518,7 @@ func TestRenderInitArtifacts(t *testing.T) {
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -571,7 +579,7 @@ version: 1
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"a=http://127.0.0.1:8000", "b=http://127.0.0.1:8001"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"a=http://127.0.0.1:8000", "b=http://127.0.0.1:8001"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -596,7 +604,7 @@ version: 1
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, "0.0.0.0:8080", "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, "0.0.0.0:8080", "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -618,7 +626,7 @@ version: 1
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
 		sock := filepath.Join(dir, "mellomting.sock")
-		args, err := parseInitArguments(cfgPath, sock, "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, sock, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -642,7 +650,7 @@ version: 1
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"a=http://192.168.1.20:8000", "b=http://127.0.0.1:8001"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"a=http://192.168.1.20:8000", "b=http://127.0.0.1:8001"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -664,7 +672,7 @@ version: 1
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "best-effort", true, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "best-effort", true, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -690,7 +698,7 @@ version: 1
 		withInitPepper(t, deterministicPepper)
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -710,7 +718,7 @@ version: 1
 
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -729,7 +737,7 @@ version: 1
 
 		dir := newCommitDir(t)
 		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
+		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -912,7 +920,7 @@ func (s *scriptedCommitOps) fsyncDir(fd int) error {
 
 func commitTestArgs(t *testing.T, dir string, servers ...string) initArguments {
 	t.Helper()
-	args, err := parseInitArguments(filepath.Join(dir, "config.yaml"), defaultInitListen, "required", false, false, servers)
+	args, err := parseInitArguments(false, filepath.Join(dir, "config.yaml"), defaultInitListen, "required", false, false, servers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1260,7 +1268,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 		if err := os.Symlink(real, link); err != nil {
 			t.Fatal(err)
 		}
-		args, err := parseInitArguments(filepath.Join(link, "child", "config.yaml"), defaultInitListen, "required", false, false, oneServer)
+		args, err := parseInitArguments(false, filepath.Join(link, "child", "config.yaml"), defaultInitListen, "required", false, false, oneServer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1755,5 +1763,59 @@ func TestInitTarget(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// An edge that agents alone attach to: no servers, no models, no
+// backend network, and a configuration serve accepts.
+func TestRenderInitAgentsOnly(t *testing.T) {
+	withInitPepper(t, make([]byte, auth.PepperBytes))
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	args, err := parseInitArguments(true, cfgPath, defaultInitListen, "required", false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := renderInitArtifacts(args, discovery.Result{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `agents:
+    enabled: true
+server:
+    listen: 127.0.0.1:8080
+version: 1
+`
+	if string(got.Config) != want {
+		t.Fatalf("config:\n%s\nwant:\n%s", got.Config, want)
+	}
+	if !got.Normalized.Agents.Enabled || len(got.Normalized.Backends) != 0 {
+		t.Fatalf("normalized: agents %v, %d backends", got.Normalized.Agents.Enabled, len(got.Normalized.Backends))
+	}
+}
+
+// The edge for agents, over ACME: hosts and tls.acme, no plaintext opt-in.
+func TestRenderInitACMEEdge(t *testing.T) {
+	withInitPepper(t, make([]byte, auth.PepperBytes))
+	args, err := parseInitArguments(true, filepath.Join(t.TempDir(), "config.yaml"), ":443", "required", false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Hosts, args.ACME = []string{"llm.example.net"}, true
+	got, err := renderInitArtifacts(args, discovery.Result{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `agents:
+    enabled: true
+server:
+    hosts:
+        - llm.example.net
+    listen: :443
+    tls:
+        acme: true
+version: 1
+`
+	if string(got.Config) != want {
+		t.Fatalf("config:\n%s\nwant:\n%s", got.Config, want)
 	}
 }

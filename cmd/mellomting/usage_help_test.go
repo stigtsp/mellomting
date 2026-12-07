@@ -66,7 +66,7 @@ func TestInvalidFlagsRemainErrors(t *testing.T) {
 // write files, so its wording went stale unnoticed until CI.
 func TestInitSummaryWording(t *testing.T) {
 	var out bytes.Buffer
-	if err := printInitSummary(&out, discovery.Result{Models: map[string][]string{
+	if err := printInitSummary(&out, initArguments{Servers: []discovery.Server{{Name: "a"}}}, discovery.Result{Models: map[string][]string{
 		"alpha": {"a"},
 		"beta":  {"a", "b"},
 	}}); err != nil {
@@ -78,7 +78,7 @@ func TestInitSummaryWording(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := printInitSummary(&out, discovery.Result{Models: map[string][]string{"alpha": {"a"}}}); err != nil {
+	if err := printInitSummary(&out, initArguments{Servers: []discovery.Server{{Name: "a"}}}, discovery.Result{Models: map[string][]string{"alpha": {"a"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "discovered 1 model:") {
@@ -125,6 +125,11 @@ func TestInitNextStepsSystemConfig(t *testing.T) {
 			"custom path with a unit",
 			initArguments{ConfigPath: "/srv/mt/config.yaml", UnitInstalled: true},
 			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config-dir /srv/mt\n  mellomting serve --config-dir /srv/mt\n",
+		},
+		{
+			"agents with a unit",
+			initArguments{ConfigPath: config.DefaultConfigPath, UnitInstalled: true, Agents: true},
+			"initialized " + config.DefaultConfigPath + "\nnext:\n  sudo mellomting key create lab --agent lab\n  sudo mellomting key create local --models 'lab/*'\n  sudo systemctl enable --now mellomting\n",
 		},
 		{
 			"file not named config.yaml",
