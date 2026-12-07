@@ -318,5 +318,7 @@ func (m *Model) gpuNameCell(s *server) cell {
 	if len(gs) > 1 {
 		name = fmt.Sprintf("%d× %s", len(gs), name)
 	}
-	return styled(name, dim)
+	c := styled(name, dim)
+	c.words = true
+	return c
 }

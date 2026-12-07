@@ -1,6 +1,10 @@
 package topview
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // A rate keeps its width as it moves between whole and fractional
 // values; a count stays whole.
@@ -51,4 +55,44 @@ func TestDecaying(t *testing.T) {
 		}
 		prev = d
 	}
+}
+
+// layoutFor spends width where it shows most: whole names before the
+// columns that yield to them, dropped columns back where they fit, and
+// the least widths kept on a narrow terminal.
+func TestLayoutFor(t *testing.T) {
+	cols := []col{{title: "NAME", w: 6, grow: true}, {title: "A", w: 10}, {title: "B", w: 10, drop: 5},
+		{title: "MINOR", w: 10, drop: 1}, {title: "STATE", w: 6, grow: true, drop: 6}}
+	titles := func(ks []col) string {
+		var s []string
+		for _, c := range ks {
+			s = append(s, c.title)
+		}
+		return strings.Join(s, " ")
+	}
+	want := []int{20, 0, 0, 0, 12}
+	// Room for all at their least widths and the name whole: MINOR
+	// yields to the name, then the rest goes to STATE.
+	ks, ws := layoutFor(cols, 2+21+11+11+7+5, want)
+	if titles(ks) != "NAME A B STATE" || ws[0] != 20 {
+		t.Fatalf("%s %v", titles(ks), ws)
+	}
+	// Wide: everything, the name whole, the rest to the last column.
+	ks, ws = layoutFor(cols, 120, want)
+	if titles(ks) != "NAME A B MINOR STATE" || ws[0] != 20 || colsWidth(withWidths(ks, ws)) != 120 {
+		t.Fatalf("%s %v", titles(ks), ws)
+	}
+	// Narrow: least needed dropped first, the rest at least widths.
+	ks, ws = layoutFor(cols, 2+7+11+7, want)
+	if titles(ks) != "NAME A STATE" || ws[0] != 6 {
+		t.Fatalf("%s %v", titles(ks), ws)
+	}
+}
+
+func withWidths(ks []col, ws []int) []col {
+	out := slices.Clone(ks)
+	for i := range out {
+		out[i].w = ws[i]
+	}
+	return out
 }

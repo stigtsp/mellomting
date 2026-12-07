@@ -4,12 +4,12 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Servers · 5 · sort load├─────────────────────────────────────────────────────╮
-│  SERVER           STATE         SLOTS         ENGINE                   REQ/S │
-│▶ gpu2             cooldown 26s  ■···· 1/8     SGLang 1 run 0 wait K…     1.5 │
-│  agent-lab-6      ok            ■■■■■ 24/24   vLLM 6 run 20 wait KV…     6.1 │
-│  ollama1          ok            ■■■·· 2/4     Ollama 2 loaded 19.6 …     3.7 │
-│  gpu1             ok            ■■··· 14/32   vLLM 14 run 0 wait KV…      11 │
-│  edge2            ok            ■···· 1/16    no metrics                 1.6 │
+│  SERVER       STATE        SLOTS         ENGINE             REQ/S FAILED/MIN │
+│▶ gpu2         cooldown 26s ■···· 1/8     SGLang 1 run 0 …     1.5         33 │
+│  agent-lab-6  ok           ■■■■■ 24/24   vLLM 6 run 20 w…     6.1         11 │
+│  ollama1      ok           ■■■·· 2/4     Ollama 2 loaded…     3.7          0 │
+│  gpu1         ok           ■■··· 14/32   vLLM 14 run 0 w…      11          0 │
+│  edge2        ok           ■···· 1/16    no metrics           1.6          0 │
 │                                                                              │
 │                                                                              │
 │                                                                              │

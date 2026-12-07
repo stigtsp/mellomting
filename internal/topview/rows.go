@@ -40,6 +40,7 @@ type cell struct {
 	segs  []seg     // text in several styles, drawn in place of text
 	gtop  float64   // the graph's scale; 0 scales to its own peak
 	color term.Color
+	words bool // cut at a word, not mid-word, when it does not fit
 }
 
 func txt(s string) cell                   { return cell{text: s, meter: -1} }
@@ -56,6 +57,9 @@ type col struct {
 	// group sections a wide table: a rule is drawn between two kept
 	// columns of different groups, both named.
 	group string
+	// grow sizes the column by its content: w is its least, and spare
+	// width widens it toward its longest cell (see layout).
+	grow bool
 }
 
 var (
@@ -70,16 +74,16 @@ var (
 func columns(v View) []col {
 	switch v {
 	case Keys:
-		return []col{{title: "KEY", w: 14, flex: true}, {title: "INFLIGHT", w: 13}, {title: "REQ/S", w: 9, right: true},
+		return []col{{title: "KEY", w: 14, grow: true}, {title: "INFLIGHT", w: 13}, {title: "REQ/S", w: 9, right: true},
 			{title: "REFUSED/MIN", w: 22}, {title: "TOK/S", w: 7, right: true}, {title: "P50", w: 6, right: true, drop: 3},
 			{title: "QUOTA", w: 11, drop: 2}, {title: "AT LIMIT", w: 8, right: true, drop: 4}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Models:
-		return []col{{title: "MODEL", w: 16, flex: true}, {title: "REQ/S", w: 7, right: true}, {title: "TOK/S", w: 7, right: true},
+		return []col{{title: "MODEL", w: 14, grow: true}, {title: "REQ/S", w: 7, right: true}, {title: "TOK/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
-			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 16, drop: 5}, {title: "LAST 5M", w: 16, drop: 1}}
+			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 12, drop: 5, grow: true}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Servers:
-		return []col{{title: "SERVER", w: 16}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 13}, {title: "GPU", w: 20, drop: 6}, {title: "SLOTS", w: 13},
-			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 22, flex: true, drop: 7}, {title: "REQ/S", w: 7, right: true},
+		return []col{{title: "SERVER", w: 12, grow: true}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 12, grow: true}, {title: "GPU", w: 14, drop: 6, grow: true}, {title: "SLOTS", w: 13},
+			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 14, drop: 7, grow: true}, {title: "REQ/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
@@ -87,7 +91,7 @@ func columns(v View) []col {
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
 		// The kinds of tokens outlast the request counts and the hour.
-		return []col{{title: "NAME", w: 14, flex: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true, drop: 5},
+		return []col{{title: "NAME", w: 14, grow: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true, drop: 5},
 			{title: "REQ 24H", w: 8, right: true, drop: 3}, {title: "TOK 24H", w: 8, right: true}, {title: "REQ 7D", w: 7, right: true, drop: 2},
 			{title: "TOK 7D", w: 7, right: true}, {title: "IN 7D", w: 7, right: true, drop: 8}, {title: "OUT 7D", w: 7, right: true, drop: 9},
 			{title: "CACHED 7D", w: 9, right: true, drop: 6}, {title: "REASONING 7D", w: 12, right: true, drop: 7},

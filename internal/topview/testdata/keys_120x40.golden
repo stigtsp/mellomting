@@ -6,12 +6,12 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys · 5 · sort refused├─────────────────────────────────────────────────────────────────────────────────────────────╮
-│  KEY             INFLIGHT          REQ/S REFUSED/MIN              TOK/S    P50 QUOTA       AT LIMIT LAST 5M          │
-│▶ coding_agents   ■■■■■ 8/8        9.3/10 162 concurrent_reques…   22.6k    21s –               100%  ▃▄▄▃▄▅▄▆▅▃▂▃▃▂▃ │
-│  batch_jobs      2                 3.9/2 50 requests_per_second    9.6k    20s –                  –  ▁▁▁▁▂▂▂▂▂▁▁▁▁▁▁ │
-│  doc_indexer     ■■■·· 5/8        6.3/10 3 backend queue          14.2k    21s –                 4%  ▁▂▂▂▂▂▂▃▂▁▁▁▁▁▁ │
-│  dashboard       0                   2.9 0                         6.0k    21s ■■■■·  80%         –  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ │
-│  notebooks       ■···· 1/4           1.8 0                         3.4k    21s –                 0%  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ │
+│  KEY            INFLIGHT          REQ/S REFUSED/MIN              TOK/S    P50 QUOTA       AT LIMIT LAST 5M           │
+│▶ coding_agents  ■■■■■ 8/8        9.3/10 162 concurrent_reques…   22.6k    21s –               100%   ▃▄▄▃▄▅▄▆▅▃▂▃▃▂▃ │
+│  batch_jobs     2                 3.9/2 50 requests_per_second    9.6k    20s –                  –   ▁▁▁▁▂▂▂▂▂▁▁▁▁▁▁ │
+│  doc_indexer    ■■■·· 5/8        6.3/10 3 backend queue          14.2k    21s –                 4%   ▁▂▂▂▂▂▂▃▂▁▁▁▁▁▁ │
+│  dashboard      0                   2.9 0                         6.0k    21s ■■■■·  80%         –   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ │
+│  notebooks      ■···· 1/4           1.8 0                         3.4k    21s –                 0%   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

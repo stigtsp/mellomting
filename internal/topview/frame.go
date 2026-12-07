@@ -374,7 +374,7 @@ func (f *frame) overview(top int) {
 			srows = append(srows, r)
 		}
 	}
-	f.grid(1, y+1, f.w-2, th-2, fitNames(servingColumns(m.anyGPUs()), srows, f.w-2), srows, ssel)
+	f.grid(1, y+1, f.w-2, th-2, servingColumns(m.anyGPUs()), srows, ssel)
 	y += th
 
 	if f.ui.Detail && len(rows) > 0 {
@@ -593,7 +593,7 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 	for i, c := range cols {
 		idx[c.title] = i
 	}
-	keep, ws := layout(cols, w)
+	keep, ws := layoutFor(cols, w, contentWidths(f.m, f.ui, cols, rows))
 	shareScale(f.m, keep, ws, idx, rows)
 	// rules are the gaps that start a new group: " │ " for " ".
 	rules := make([]bool, len(keep))
@@ -719,7 +719,23 @@ func (f *frame) cell(x, y, w int, c cell, row term.Style, right bool) {
 			x, w = x+mw+1, w-mw-1
 		}
 	}
-	f.put(x, y, w, c.text, base, right)
+	text := c.text
+	if c.words && term.Width(text) > w {
+		text = cutWords(text, w)
+	}
+	f.put(x, y, w, text, base, right)
+}
+
+// cutWords cuts s to the words that fit w cells with an ellipsis, or
+// leaves it to put's cut when even the first word does not fit.
+func cutWords(s string, w int) string {
+	fs := strings.Fields(s)
+	for n := len(fs) - 1; n > 0; n-- {
+		if t := strings.Join(fs[:n], " ") + "…"; term.Width(t) <= w {
+			return t
+		}
+	}
+	return s
 }
 
 // hbar is frac of w cells as a bar in eighths of a cell, at least one
@@ -755,3 +771,143 @@ func countKind(rows []row, kind string) int {
 
 // ruleSt draws the rules between a table's sections.
 var ruleSt = term.Style{FG: term.Ansi256(238)}
+
+// contentWidths is each column's longest cell and title, as drawn, for
+// the columns that grow; 0 for the rest.
+func contentWidths(m *Model, ui *UIState, cols []col, rows []row) []int {
+	want := make([]int, len(cols))
+	for j, c := range cols {
+		if !c.grow {
+			continue
+		}
+		want[j] = term.Width(c.title)
+		for _, r := range rows {
+			if j >= len(r.cells) {
+				continue
+			}
+			n := term.Width(m.show(ui, r.cells[j].text))
+			for _, s := range r.cells[j].segs {
+				n += term.Width(m.show(ui, s.text))
+			}
+			want[j] = max(want[j], n)
+		}
+	}
+	return want
+}
+
+// yieldToNames is the drop priority at or below which a column gives
+// way to whole names in layoutFor: in Serving, PWR, the GPU model,
+// PREFILL and HIT, each in a detail.
+const yieldToNames = 4
+
+// layoutFor is layout, or for a table with content-sized columns, a
+// fit that spends the width where it shows most:
+//  1. drop columns, least needed first, until the rest fit at their
+//     least widths;
+//  2. widen the first column toward its longest name, dropping columns
+//     at or below yieldToNames for it: a name cut short is worse than
+//     a figure left out;
+//  3. take back dropped columns, most needed first, that now fit;
+//  4. widen the other growing columns toward their longest cells;
+//  5. give what is left to the last column.
+//
+// A narrow terminal gets the same steps, so it keeps the columns that
+// matter at their least widths rather than every column cut.
+func layoutFor(cols []col, w int, want []int) ([]col, []int) {
+	if !slices.ContainsFunc(cols, func(c col) bool { return c.grow }) {
+		return layout(cols, w)
+	}
+	in := make([]bool, len(cols))
+	for i := range in {
+		in[i] = true
+	}
+	wd := make([]int, len(cols))
+	for i, c := range cols {
+		wd[i] = c.w
+	}
+	kept := func() ([]col, []int) {
+		var ks []col
+		var ws []int
+		for i, c := range cols {
+			if in[i] {
+				c.w = wd[i]
+				ks = append(ks, c)
+				ws = append(ws, wd[i])
+			}
+		}
+		return ks, ws
+	}
+	used := func() int { ks, _ := kept(); return colsWidth(ks) }
+	var dropped []int
+	for used() > w {
+		worst := -1
+		for i, c := range cols {
+			if in[i] && c.drop > 0 && (worst < 0 || c.drop < cols[worst].drop) {
+				worst = i
+			}
+		}
+		if worst < 0 {
+			break
+		}
+		in[worst] = false
+		dropped = append(dropped, worst)
+	}
+	widen := func(i int) {
+		if spare := w - used(); spare > 0 && want[i] > wd[i] {
+			wd[i] += min(spare, want[i]-wd[i])
+		}
+	}
+	if cols[0].grow {
+		// The least needed columns also yield to whole names.
+		for used()+want[0]-wd[0] > w {
+			worst := -1
+			for i, c := range cols {
+				if in[i] && c.drop > 0 && c.drop <= yieldToNames && (worst < 0 || c.drop < cols[worst].drop) {
+					worst = i
+				}
+			}
+			if worst < 0 {
+				break
+			}
+			in[worst] = false
+			dropped = append(dropped, worst)
+		}
+		widen(0)
+	}
+	for k := len(dropped) - 1; k >= 0; k-- {
+		i := dropped[k]
+		in[i] = true
+		if used() > w {
+			in[i] = false
+		}
+	}
+	for i, c := range cols[1:] {
+		if c.grow && in[i+1] {
+			widen(i + 1)
+		}
+	}
+	if spare := w - used(); spare > 0 {
+		for i := len(cols) - 1; i >= 0; i-- {
+			if in[i] {
+				wd[i] += spare
+				break
+			}
+		}
+	}
+	ks, ws := kept()
+	// Still too wide (no droppable columns left): shrink from the right.
+	for over := colsWidth(ks) - w; over > 0; {
+		shrunk := false
+		for i := len(ws) - 1; i >= 0 && over > 0; i-- {
+			if ws[i] > 4 {
+				ws[i]--
+				over--
+				shrunk = true
+			}
+		}
+		if !shrunk {
+			break
+		}
+	}
+	return ks, ws
+}

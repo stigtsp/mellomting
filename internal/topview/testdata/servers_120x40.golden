@@ -6,12 +6,12 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Servers · 5 · sort load├─────────────────────────────────────────────────────────────────────────────────────────────╮
-│  SERVER           STATE         GPU                  SLOTS           QUEUE ENGINE                   REQ/S FAILED/MIN │
-│▶ gpu2             cooldown 26s                       ■···· 1/8        0/16 SGLang 1 run 0 wait K…     1.5         33 │
-│  agent-lab-6      ok            8 GPU 87% 84°C       ■■■■■ 24/24         – vLLM 6 run 20 wait KV…     6.1         11 │
-│  ollama1          ok                                 ■■■·· 2/4        0/16 Ollama 2 loaded 19.6 …     3.7          0 │
-│  gpu1             ok                                 ■■··· 14/32      0/64 vLLM 14 run 0 wait KV…      11          0 │
-│  edge2            ok                                 ■···· 1/16       0/64 no metrics                 1.6          0 │
+│  SERVER       KIND   STATE        GPU            SLOTS           QUEUE ENGINE                REQ/S FAILED/MIN    P50 │
+│▶ gpu2         config cooldown 26s                ■···· 1/8        0/16 SGLang 1 run 0 wai…     1.5         33    21s │
+│  agent-lab-6  agent  ok           8 GPU 87% 84°C ■■■■■ 24/24         – vLLM 6 run 20 wait…     6.1         11    21s │
+│  ollama1      config ok                          ■■■·· 2/4        0/16 Ollama 2 loaded 19…     3.7          0    21s │
+│  gpu1         config ok                          ■■··· 14/32      0/64 vLLM 14 run 0 wait…      11          0    21s │
+│  edge2        config ok                          ■···· 1/16       0/64 no metrics              1.6          0    21s │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

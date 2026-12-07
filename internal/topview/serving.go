@@ -231,17 +231,17 @@ func (m *Model) replicaName(s server) string {
 // Rules section it: traffic, the server, its host's GPUs.
 func servingColumns(gpu bool) []col {
 	const tr, sv, hw = "traffic", "server", "gpu"
-	cols := []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true, group: tr},
+	cols := []col{{title: "MODEL / SERVER", w: 14, grow: true}, {title: "REQ/S", w: 5, right: true, group: tr},
 		{title: "TTFB", w: 5, right: true, drop: 6, group: tr},
 		{title: "DECODE", w: 6, right: true, drop: 9, group: tr}, {title: "PREFILL", w: 7, right: true, drop: 3, group: tr},
 		{title: "SLOTS", w: 12, group: sv}, {title: "ENGINE", w: 9, drop: 5, group: sv}, {title: "KV", w: 5, group: sv},
 		{title: "HIT", w: 4, right: true, drop: 4, group: sv}}
 	if gpu {
-		cols = append(cols, col{title: "GPU", w: 12, drop: 2, group: hw}, col{title: "BUSY TEMP", w: 10, drop: 7, group: hw},
+		cols = append(cols, col{title: "GPU", w: 8, drop: 2, group: hw, grow: true}, col{title: "BUSY TEMP", w: 10, drop: 7, group: hw},
 			col{title: "PWR", w: 5, right: true, drop: 1, group: hw})
 	}
 	// STATE is the row's verdict, not a section: no rule before it.
-	return append(cols, col{title: "STATE", w: 11, drop: 8})
+	return append(cols, col{title: "STATE", w: 11, drop: 8, grow: true})
 }
 
 // gpuCells puts a server's GPU cells (name, busy and temperature,
@@ -252,33 +252,6 @@ func (m *Model) gpuCells(cells []cell, name, gpu, pwr cell) []cell {
 	}
 	last := len(cells) - 1
 	return append(cells[:last:last], name, gpu, pwr, cells[last])
-}
-
-// fitNames sizes a tree's name column to its longest name and gives the
-// rest of the width to STATE at the right edge, so the figures sit next
-// to the names instead of across a gap. When the names do not fit, the
-// name column stays flexible and takes what there is.
-func fitNames(cols []col, rows []row, w int) []col {
-	need := cols[0].w
-	for _, r := range rows {
-		n := term.Width(r.cells[0].text)
-		for _, s := range r.cells[0].segs {
-			n += term.Width(s.text)
-		}
-		need = max(need, n)
-	}
-	// Names come before the optional columns (drop 1 and 2: PWR and the
-	// GPU model, both in the detail). The names' width is claimed when
-	// it fits without those; layout then drops them, lowest first. The
-	// columns stay in the list: the grid finds cells by their place.
-	essential := slices.DeleteFunc(slices.Clone(cols), func(c col) bool { return c.drop > 0 && c.drop <= 2 })
-	if colsWidth(essential)-cols[0].w+need > w {
-		return cols
-	}
-	cols = slices.Clone(cols)
-	cols[0].w, cols[0].flex = need, false
-	cols[len(cols)-1].flex = true
-	return cols
 }
 
 func (m *Model) ttfbCell(h *hist) cell {
