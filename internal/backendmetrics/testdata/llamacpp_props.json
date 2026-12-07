@@ -1,0 +1,34 @@
+{
+  "default_generation_settings": {
+    "params": {
+      "seed": 4294967295,
+      "temperature": 0.8
+    },
+    "n_ctx": 32768
+  },
+  "total_slots": 4,
+  "model_alias": "qwen3.8-9b",
+  "model_ftype": "Q8_0",
+  "model_path": "/home/robot/models/qwen3.8-9b-Q8_0.gguf",
+  "modalities": {
+    "vision": false,
+    "video": false,
+    "audio": false
+  },
+  "media_marker": "<__media__>",
+  "endpoint_slots": true,
+  "endpoint_props": false,
+  "endpoint_metrics": true,
+  "ui": true,
+  "ui_settings": {},
+  "chat_template": "{% for message in messages %}{{ message.content }}{% endfor %}",
+  "chat_template_caps": {
+    "supports_tools": true
+  },
+  "bos_token": "<s>",
+  "eos_token": "</s>",
+  "build_info": "b7311-2ed8d09",
+  "is_sleeping": false,
+  "cors_proxy_enabled": false,
+  "ui_agent": false
+}

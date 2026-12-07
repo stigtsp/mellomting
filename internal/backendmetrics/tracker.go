@@ -181,6 +181,19 @@ func readInfo(ctx context.Context, fetch Fetch, engine string) Detail {
 				d.KVDtype = *v.KVDtype
 			}
 		}
+	case "llamacpp":
+		// /props also carries the model path and chat template; only
+		// these two are decoded. total_slots is --parallel.
+		var v struct {
+			BuildInfo  string   `json:"build_info"`
+			TotalSlots *float64 `json:"total_slots"`
+		}
+		if get("/props", &v) {
+			d.Version = v.BuildInfo
+			if v.TotalSlots != nil {
+				d.MaxRunning = *v.TotalSlots
+			}
+		}
 	case "ollama":
 		var v struct {
 			Version string `json:"version"`

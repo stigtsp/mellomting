@@ -104,7 +104,8 @@ func (p *Poller) pollOne(ctx context.Context, name string) time.Duration {
 	return Interval
 }
 
-// Read takes one server's report: /metrics for vLLM and SGLang, else
+// Read takes one server's report: /metrics for vLLM, SGLang and
+// llama.cpp, else
 // /api/ps for Ollama. ok is false when it publishes neither.
 func Read(ctx context.Context, fetch Fetch) (Reading, bool, error) {
 	status, body, err := fetch(ctx, "/metrics", MaxBody+1)

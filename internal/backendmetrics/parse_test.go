@@ -1,6 +1,7 @@
 package backendmetrics
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -49,6 +50,36 @@ func TestParseSGLang(t *testing.T) {
 	if r.Engine != "sglang" || !r.HasQueue || r.Running != 6 || r.Waiting != 18 || r.KVPercent != 50 ||
 		r.PromptTokens != 8.6e6 || r.GenerationTokens != 1.1e6 {
 		t.Fatalf("reading %+v", r)
+	}
+}
+
+// llama-server's page, as to_metrics renders it: the prompt counter
+// counts cached tokens too, as vLLM's and SGLang's do.
+func TestParseLlamaCpp(t *testing.T) {
+	r, ok, err := Parse(open(t, "llamacpp.txt"))
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if r.Engine != "llamacpp" || !r.HasQueue || r.Running != 3 || r.Waiting != 2 ||
+		r.PromptTokens != 41200+8800 || r.GenerationTokens != 9100 || r.KVPercent != 0 {
+		t.Fatalf("reading %+v", r)
+	}
+	if err := Sanitize(&r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without --metrics llama-server answers 501 with a JSON error, and the
+// server is not taken for one that reports.
+func TestReadLlamaCppWithoutMetrics(t *testing.T) {
+	fetch := func(_ context.Context, path string, _ int64) (int, []byte, error) {
+		if path == "/metrics" {
+			return 501, []byte(`{"error":{"code":501,"message":"This server does not support metrics endpoint. Start it with ` + "`--metrics`" + `","type":"not_supported_error"}}`), nil
+		}
+		return 404, []byte(`{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}`), nil
+	}
+	if _, ok, err := Read(context.Background(), fetch); ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 }
 

@@ -1,13 +1,13 @@
 // Package backendmetrics reads load figures inference servers publish
-// about themselves — vLLM and SGLang on /metrics, Ollama on /api/ps —
-// so `mellomting top` can show whether a server is running or queueing
-// what the edge sent it (PLAN §43.2).
+// about themselves — vLLM, SGLang and llama.cpp on /metrics, Ollama on
+// /api/ps — so `mellomting top` can show whether a server is running or
+// queueing what the edge sent it (PLAN §43.2).
 package backendmetrics
 
 import "time"
 
-// Reading is one server's latest report. Engine is "vllm", "sglang" or
-// "ollama". HasQueue is false for an engine that reports no queue
+// Reading is one server's latest report. Engine is "vllm", "sglang",
+// "llamacpp" or "ollama". HasQueue is false for an engine that reports no queue
 // (Ollama), so the view shows its loaded models instead of zeros.
 type Reading struct {
 	Engine           string        `json:"engine"`

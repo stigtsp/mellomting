@@ -67,6 +67,14 @@ var allow = map[string]metric{
 	"sglang:prompt_tokens_total":     {"sglang", prompt},
 	"sglang:generation_tokens_total": {"sglang", generation},
 	"sglang:max_total_num_tokens":    {"sglang", kvTokens},
+	// llama-server with --metrics. Its prompt counter leaves out tokens
+	// reused from the cache, which vLLM's and SGLang's include, so the
+	// two are summed.
+	"llamacpp:requests_processing":        {"llamacpp", running},
+	"llamacpp:requests_deferred":          {"llamacpp", waiting},
+	"llamacpp:prompt_tokens_total":        {"llamacpp", prompt},
+	"llamacpp:prompt_tokens_cached_total": {"llamacpp", prompt},
+	"llamacpp:tokens_predicted_total":     {"llamacpp", generation},
 
 	"vllm:cache_config_info":                    {"vllm", kvInfo},
 	"vllm:time_to_first_token_seconds_bucket":   {"vllm", ttftBucket},
@@ -76,7 +84,7 @@ var allow = map[string]metric{
 // maxBuckets bounds the distinct bucket bounds kept of one histogram.
 const maxBuckets = 64
 
-// Parse reads a Prometheus text page from vLLM or SGLang. ok is false
+// Parse reads a Prometheus text page from vLLM, SGLang or llama.cpp. ok is false
 // when the page has no running or waiting series: another Mellomting,
 // a non-inference server, or an engine started without metrics.
 // Values that are not finite and non-negative are dropped.

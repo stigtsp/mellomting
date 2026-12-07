@@ -96,6 +96,8 @@ func engineName(e string) string {
 		return "vLLM"
 	case "sglang":
 		return "SGLang"
+	case "llamacpp":
+		return "llama.cpp"
 	case "ollama":
 		return "Ollama"
 	}

@@ -155,6 +155,14 @@ than breaking anything. The allow-list is in `internal/backendmetrics/parse.go`.
 - SGLang `/metrics`, only when started with `--enable-metrics`:
   `sglang:num_running_reqs`, `sglang:num_queue_reqs`, `sglang:token_usage`,
   token counters.
+- llama.cpp `/metrics`, only when `llama-server` is started with
+  `--metrics` (otherwise a 501): `llamacpp:requests_processing`,
+  `llamacpp:requests_deferred`, token counters (cached prompt tokens
+  included, as the others count them); `/props` gives the build and
+  `total_slots`. It reports no cache use. Its throughput gauges average
+  over the time between two reads of the page, so Mellomting's reads every
+  5 seconds also shorten them for any other scraper. A router-mode server
+  answers `/metrics` only per model and shows "no metrics".
 - Ollama has no `/metrics`; `/api/ps` gives loaded models, their VRAM and
   when each unloads. It reports no queue.
 

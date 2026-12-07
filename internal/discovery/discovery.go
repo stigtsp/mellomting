@@ -62,8 +62,9 @@ const maxContextLength = 1 << 31
 // must be one JSON object with object "list" and a data array of at
 // most maxModels entries with object "model", unique and valid IDs (D7).
 // A card's window comes from max_model_len (vLLM), else context_length
-// (OpenRouter, LiteLLM); present but not a JSON integer in [1, 2^31) is
-// a malformed response, not a value to coerce, and absent is unknown.
+// (OpenRouter, LiteLLM), else for llama.cpp meta.n_ctx; present but not
+// a JSON integer in [1, 2^31) is a malformed response, not a value to
+// coerce, and absent is unknown.
 func ParseModelCards(r io.Reader, maxBytes int64, maxModels int) ([]Model, error) {
 	if maxBytes <= 0 {
 		return nil, errors.New("discovery response: maxBytes must be > 0")
@@ -95,13 +96,19 @@ type modelEntry struct {
 	ContextLength json.RawMessage `json:"context_length"`
 	Parameters    json.RawMessage `json:"supported_parameters"`
 	Architecture  json.RawMessage `json:"architecture"`
+	OwnedBy       json.RawMessage `json:"owned_by"`
+	Meta          json.RawMessage `json:"meta"`
 }
 
 // contextWindow reads a card's window, 0 when absent.
 func contextWindow(e modelEntry) (int, error) {
 	raw := bytes.TrimSpace(e.MaxModelLen)
 	if len(raw) == 0 || string(raw) == "null" {
-		raw = bytes.TrimSpace(e.ContextLength)
+		if string(bytes.TrimSpace(e.OwnedBy)) == `"llamacpp"` {
+			raw = llamaCppWindow(e.Meta)
+		} else {
+			raw = bytes.TrimSpace(e.ContextLength)
+		}
 	}
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, nil
@@ -116,6 +123,24 @@ func contextWindow(e modelEntry) (int, error) {
 		return 0, errors.New("discovery response: context window is out of range")
 	}
 	return int(n), nil
+}
+
+// llamaCppWindow is llama-server's meta.n_ctx: the context one slot, and
+// so one request, can use, capped at the trained length. A router's list has no meta, and
+// its context_length is the trained length, which overstates any model
+// started with a smaller -c or several slots, so it is not read: the
+// window is unknown. 0 is unset, not a window.
+func llamaCppWindow(meta json.RawMessage) json.RawMessage {
+	var m struct {
+		NCtx json.RawMessage `json:"n_ctx"`
+	}
+	if t := bytes.TrimSpace(meta); len(t) == 0 || t[0] != '{' || json.Unmarshal(t, &m) != nil {
+		return nil
+	}
+	if n := bytes.TrimSpace(m.NCtx); string(n) != "0" {
+		return n
+	}
+	return nil
 }
 
 func parseModelList(r io.Reader, maxModels int) ([]Model, error) {

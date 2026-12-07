@@ -221,8 +221,8 @@ deliberately off the ingress; `mellomting top` renders it. The completed
 directory is missing or not writable); with it disabled or given up the
 registry is not created and nothing is tracked.
 `internal/stats` adds the per-second window behind `GET /stats` (throughput,
-refusals by limit, gauges), `internal/backendmetrics` reads vLLM, SGLang and
-Ollama load reports (agents relay theirs on demand), `internal/usagehist`
+refusals by limit, gauges), `internal/backendmetrics` reads vLLM, SGLang,
+llama.cpp and Ollama load reports (agents relay theirs on demand), `internal/usagehist`
 reads the accounting log for the Usage view, and `internal/topview` is the
 interactive viewer (`term` beneath it, `sim` for `--simulate` and golden
 frames).

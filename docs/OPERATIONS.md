@@ -320,9 +320,11 @@ is omitted when unknown:
 The edge reads its configured servers at startup and every minute, and
 agents report their own server's. vLLM and SGLang report the window; for
 Ollama it is the model's `num_ctx`, else the window it is loaded with,
-never the larger trained maximum. Capabilities come from SGLang and Ollama;
-vLLM reports none, and nothing is guessed. A server with `metrics: false`
-is not read.
+never the larger trained maximum; for llama.cpp it is what one slot can
+use. A llama.cpp router lists only trained maximums, so its models have
+no window. Capabilities come from SGLang and Ollama, and input modalities
+from llama.cpp; vLLM reports none, and nothing is guessed. A server with
+`metrics: false` is not read.
 
 `server.models_compat: vllm` is for opencode v2's vLLM provider, which
 discovers models only from cards that claim `owned_by: "vllm"`: generation
@@ -419,7 +421,8 @@ explains the terms.
 | Logs | the last 2000 log records the daemon holds |
 
 - Server load reports come from `/metrics` (vLLM; SGLang started with
-  `--enable-metrics`) or `/api/ps` (Ollama); a server that publishes
+  `--enable-metrics`; `llama-server` started with `--metrics`) or
+  `/api/ps` (Ollama); a server that publishes
   neither shows "no metrics". `metrics: false` on a server stops the
   reads, and an agent's operator can refuse with `attach.metrics: false`.
 - The Usage view reads the accounting log and its rotations directly, so

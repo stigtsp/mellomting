@@ -102,6 +102,8 @@ func TestTrackerInfo(t *testing.T) {
 			Detail{Version: "0.1.dev21830+g8244d1c44.d20261101", KVTokens: 959138, KVDtype: "fp8"}},
 		{"sglang", fakeServer{"/metrics": {200, "sglang_detail.txt"}, "/get_server_info": {200, "sglang_server_info.json"}},
 			Detail{Version: "0.5.21", KVTokens: 384896, MaxRunning: 8}},
+		{"llamacpp", fakeServer{"/metrics": {200, "llamacpp.txt"}, "/props": {200, "llamacpp_props.json"}},
+			Detail{Version: "b7311-2ed8d09", MaxRunning: 4}},
 		{"ollama", fakeServer{"/api/ps": {200, "ollama_ps_details.json"}, "/api/version": {200, "ollama_version.json"}},
 			Detail{Version: "0.40.16"}},
 	} {

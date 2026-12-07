@@ -16,7 +16,7 @@ const MaxValue = 1e12
 // 100 %, at most MaxLoaded models with clean names.
 func Sanitize(r *Reading) error {
 	switch r.Engine {
-	case "vllm", "sglang", "ollama":
+	case "vllm", "sglang", "llamacpp", "ollama":
 	default:
 		return errors.New("unknown engine")
 	}
