@@ -35,7 +35,7 @@ type cell struct {
 	text  string
 	st    term.Style
 	meter float64   // fraction 0..1 drawn as a bar before text; <0 none
-	graph []float64 // drawn as one row of braille when set
+	graph []float64 // drawn as one row of block characters when set
 	hbar  float64   // fraction 0..1 drawn as a bar across the cell; 0 none
 	segs  []seg     // text in several styles, drawn in place of text
 	gtop  float64   // the graph's scale; 0 scales to its own peak

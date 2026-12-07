@@ -180,21 +180,25 @@ func (f *frame) header() int {
 
 	g := &m.global
 	pw := (f.w - 2) / 2
+	// One graph width for all four, from the narrower half, so they share
+	// a time axis: the same second sits in the same column of each, and
+	// they scroll together.
+	gw := graphWidth(min(pw, f.w-2-pw))
 	reason, _ := m.refusalReason(g, 10)
 	compRate, offRate := m.rate(g, succeeded), m.rate(g, offered)
 	// Failures are on the summary line below; the subtitle has room for
 	// one figure.
-	f.panel(1, 1, pw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", m.spark(g, succeeded), 0, num)
+	f.panel(1, 1, pw, gw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", m.spark(g, succeeded), 0, num)
 	// Tokens are prompt and output together, as in every table; a
 	// surge of long prompts loads a server as much as long answers do.
-	f.panel(1+pw, 1, f.w-2-pw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), m.spark(g, tokAll), term.Ansi256(141), num)
-	f.panel(1, 1+gh, pw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+num(m.rate(g, bytesIn))+" · out "+num(m.rate(g, bytesOut)),
-		m.spark(g, func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), size)
+	f.panel(1+pw, 1, f.w-2-pw, gw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), m.spark(g, tokAll), term.Ansi256(141), num)
+	f.panel(1, 1+gh, pw, gw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+num(m.rate(g, bytesIn))+" · out "+num(m.rate(g, bytesOut)),
+		m.spark(g, func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), sizeShort)
 	refSub := "nothing refused"
 	if reason != "" {
 		refSub = "← " + limitName(reason)
 	}
-	f.panel(1+pw, 1+gh, f.w-2-pw, gh, "refused/s", num(m.rate(g, refused)), refSub, m.spark(g, refused), term.Ansi256(203), num)
+	f.panel(1+pw, 1+gh, f.w-2-pw, gw, gh, "refused/s", num(m.rate(g, refused)), refSub, m.spark(g, refused), term.Ansi256(203), num)
 
 	// The summary line names what the graphs cannot.
 	var b strings.Builder
@@ -212,61 +216,52 @@ func (f *frame) header() int {
 	return hh
 }
 
-// panel is one header graph: label and current value on the left, the
-// last five minutes as braille on the right. color 0 uses the load
-// gradient by height.
-func (f *frame) panel(x, y, w, gh int, label, value, sub string, vals []float64, color term.Color, peakFmt func(float64) string) {
-	lw := 24
+// Header panels: the label column, and the scale's field to the right
+// of the graph. The field is fixed, so the graph's width, and with it
+// the seconds a column covers, never moves with the data; a scale that
+// grew a digit used to re-bin the whole graph.
+const (
+	panelLabelW = 24
+	panelScaleW = 6 // "↑200k", "↑1.5MB"
+)
+
+func panelLabel(w int) int {
 	if w < 56 {
-		lw = 19
+		return 19
 	}
+	return panelLabelW
+}
+
+// graphWidth is the cells a header graph gets in a panel w wide.
+func graphWidth(w int) int { return w - panelLabel(w) - 2 - panelScaleW }
+
+// panel is one header graph: label and current value on the left, the
+// last five minutes as braille gw cells wide, and its scale. color 0
+// uses the load gradient by height.
+func (f *frame) panel(x, y, w, gw, gh int, label, value, sub string, vals []float64, color term.Color, peakFmt func(float64) string) {
+	lw := panelLabel(w)
 	f.put(x+1, y, lw-2-term.Width(value), label, term.Style{Bold: true}, false)
 	f.put(x+lw-1-term.Width(value), y, term.Width(value), value, term.Style{Bold: true, FG: term.Ansi256(231)}, true)
 	if gh >= 2 {
 		f.put(x+1, y+1, lw-2, sub, dim, false)
 	}
-	// The label is the scale, the top of the graph; it has its own
-	// cells, since drawn over the graph it hid the newest seconds. The
-	// scale is taken from the bins drawn, which depend on the width the
-	// label leaves, so a label that comes out wider is fitted once more.
-	scaleLabel := func(top float64) string {
-		if top > 0 {
-			return "↑" + peakFmt(top)
-		}
-		return ""
-	}
-	width := func(l string) int {
-		if l == "" {
-			return w - lw - 1
-		}
-		return w - lw - 2 - term.Width(l)
-	}
-	p := scaleLabel(niceCeil(maxOf(vals)))
-	gw := width(p)
 	if gw < 4 {
 		return
 	}
 	binned := bin(vals, f.m.seq, 2*gw)
-	top := niceCeil(maxOf(binned))
-	if l := scaleLabel(top); term.Width(l) > term.Width(p) {
-		gw = width(l)
-		if gw < 4 {
-			return
-		}
-		binned = bin(vals, f.m.seq, 2*gw)
-		top = niceCeil(maxOf(binned))
-	}
-	p = scaleLabel(top)
+	top := scaleTop(binned)
 	lines := term.Braille(binned, gw, gh, top)
 	for r, line := range lines {
 		c := color
 		if c == 0 {
 			c = term.Gradient(0.15 + 0.6*float64(gh-r-1)/float64(max(gh, 1)))
 		}
+		// Right-aligned: a window that bins short of the width leaves
+		// the left, the oldest end, empty.
 		f.s.Text(x+lw, y+r, line, term.Style{FG: c})
 	}
-	if p != "" {
-		f.s.Text(x+lw+gw+1, y, p, dim)
+	if top > 0 {
+		f.put(x+lw+gw+1, y, panelScaleW, "↑"+peakFmt(top), dim, false)
 	}
 }
 
@@ -592,6 +587,7 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 		idx[c.title] = i
 	}
 	keep, ws := layout(cols, w)
+	shareScale(f.m, keep, ws, idx, rows)
 	cx := x + 2
 	for i, c := range keep {
 		f.put(cx, y, ws[i], c.title, headSt, c.right)
@@ -629,6 +625,30 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 			msg = "nothing matches the filter"
 		}
 		f.put(x+2, y+1, w-4, msg, dim, false)
+	}
+}
+
+// shareScale gives a graph column one scale for every row, so a row's
+// sparkline reads against the others: scaled each to its own peak, a
+// quiet row looked as busy as the busiest.
+func shareScale(m *Model, keep []col, ws []int, idx map[string]int, rows []row) {
+	for k, c := range keep {
+		j := idx[c.title]
+		var all []float64
+		for _, r := range rows {
+			if j < len(r.cells) && r.cells[j].graph != nil && r.cells[j].gtop == 0 {
+				all = append(all, maxOf(bin(r.cells[j].graph, m.seq, ws[k])))
+			}
+		}
+		if all == nil {
+			continue
+		}
+		top := scaleTop(all)
+		for _, r := range rows {
+			if j < len(r.cells) && r.cells[j].graph != nil && r.cells[j].gtop == 0 {
+				r.cells[j].gtop = top
+			}
+		}
 	}
 }
 

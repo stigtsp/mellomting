@@ -943,3 +943,92 @@ func TestServerDetailShowsEngine(t *testing.T) {
 		}
 	}
 }
+
+// The newest column is the mean of the last step seconds, whatever the
+// second within its bin: a burst moves it by its share, not by itself.
+func TestBinTrailingNewest(t *testing.T) {
+	v := make([]float64, 300)
+	v[299] = 60 // one busy second, just after a boundary
+	for end := int64(1000); end < 1006; end++ {
+		got := bin(v, end, 60)
+		if last := got[len(got)-1]; last != 12 {
+			t.Fatalf("end %d: newest column %v, want 60/5", end, last)
+		}
+	}
+}
+
+// A column covers a divisor of the window, so every graph spans the
+// whole five minutes on round boundaries.
+func TestStepFor(t *testing.T) {
+	for n, want := range map[int]int{300: 1, 150: 2, 60: 5, 54: 6, 50: 6, 24: 15, 20: 15, 16: 20, 15: 20} {
+		if got := stepFor(300, n); got != want {
+			t.Errorf("stepFor(300, %d) = %d, want %d", n, got, want)
+		}
+		if got := len(bin(make([]float64, 300), 1007, n)); got != 300/stepFor(300, n) {
+			t.Errorf("%d columns: %d bins", n, got)
+		}
+	}
+	if got := stepFor(31, 4); got != 8 {
+		t.Errorf("prime span: step %d", got)
+	}
+}
+
+// A gauge's column is its peak, and seconds without a sample are left
+// out rather than averaged in as zero.
+func TestBinPeak(t *testing.T) {
+	v := make([]float64, 300)
+	for i := range v {
+		v[i] = math.NaN()
+	}
+	v[297], v[298] = 8, 1
+	got := binPeak(v, 1004, 60)
+	if got[len(got)-1] != 8 || got[0] != 0 {
+		t.Fatalf("peaks %v", got)
+	}
+}
+
+// The scale is at least 1: a single request in a quiet window draws a
+// low column, not a full one.
+func TestScaleTop(t *testing.T) {
+	for _, c := range []struct{ in, want float64 }{{0, 0}, {0.2, 1}, {1.2, 1.5}, {73, 80}} {
+		if got := scaleTop([]float64{c.in}); got != c.want {
+			t.Errorf("scaleTop(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// Polls fall just after the daemon's second, so each brings one.
+func TestPollDelay(t *testing.T) {
+	if d := pollDelay(time.Second, 1_800_000_000_250); d != 850*time.Millisecond {
+		t.Fatalf("delay %v", d)
+	}
+	if d := pollDelay(2*time.Second, 1_800_000_000_250); d != 2*time.Second {
+		t.Fatalf("other interval: %v", d)
+	}
+	if d := pollDelay(time.Second, 0); d != time.Second {
+		t.Fatalf("no clock: %v", d)
+	}
+}
+
+// The four header graphs share a time axis: one width, so each scale
+// sits the same distance into its half, however wide the label.
+func TestHeaderGraphsAligned(t *testing.T) {
+	m, _ := simModel(t)
+	lines := strings.Split(Frame(m, NewUI(Options{}), 120, 40).String(), "\n")
+	pw := (120 - 2) / 2
+	for _, row := range []int{1, 3} { // completed/s and tok/s; net and refused/s
+		r := []rune(lines[row])
+		var at []int
+		for i, c := range r {
+			if c == '↑' {
+				at = append(at, i)
+			}
+		}
+		if len(at) != 2 || at[1]-at[0] != pw {
+			t.Fatalf("line %d: scales at %v, want %d apart:\n%s", row, at, pw, lines[row])
+		}
+	}
+	if gw := graphWidth(pw); stepFor(300, 2*gw) != 6 {
+		t.Fatalf("120 columns: %d s a column", stepFor(300, 2*gw))
+	}
+}

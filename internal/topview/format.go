@@ -39,6 +39,9 @@ func size(v float64) string {
 	return trimZero(fmt.Sprintf("%.1f", v/1e9)) + " GB"
 }
 
+// sizeShort is size without the space, for a graph's scale: 1.5MB.
+func sizeShort(v float64) string { return strings.Replace(size(v), " ", "", 1) }
+
 // dur prints a duration in its two largest units: 850ms, 41s, 2m31s,
 // 17h09m.
 func dur(d time.Duration) string {

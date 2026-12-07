@@ -35,11 +35,17 @@ type graph struct {
 	span  string    // what the graph covers, named in its label unless the label does
 	axis  [2]string // when set, a line under the graph naming its oldest and newest ends
 	fill  bool      // widen each value to fill the width, for a few values each worth reading
+	gauge bool      // a once-a-second sample: columns show their peak, not their mean
 }
 
 // graph5m is the stats window of one series as a detail graph.
 func (m *Model) graph5m(label string, h *hist, f func(*stats.BucketExport) float64, color uint8) graph {
 	return graph{label: label, vals: m.spark(h, f), color: term.Ansi256(color), end: m.seq, span: "last 5m"}
+}
+
+// gauge5m is graph5m for a gauge, such as admitted or waiting.
+func (m *Model) gauge5m(label string, h *hist, f func(*stats.BucketExport) float64, color uint8) graph {
+	return graph{label: label, vals: m.gaugeSpark(h, f), color: term.Ansi256(color), end: m.seq, span: "last 5m, peaks", gauge: true}
 }
 
 // detail draws the selected item's box: what limits it, what it is
@@ -136,10 +142,13 @@ func (f *frame) graphs(x, y, w, h int, gs []graph) {
 		g := gs[i]
 		gy := y + i*each
 		binned := bin(g.vals, g.end, 2*w)
+		if g.gauge {
+			binned = binPeak(g.vals, g.end, 2*w)
+		}
 		if g.fill && len(binned) > 0 {
 			binned = widen(binned, 2*w/len(binned))
 		}
-		top := niceCeil(maxOf(binned))
+		top := scaleTop(binned)
 		head := g.label
 		if g.span != "" {
 			head += " · " + g.span
@@ -466,9 +475,9 @@ func (f *frame) serverDetail(name string) ([]line, []graph) {
 		}
 	}
 	out = append(out, line{{"live keys ", dim}, {counted(keys), term.Style{}}})
-	gs := []graph{m.graph5m("admitted", h, gAdmitted, 114)}
+	gs := []graph{m.gauge5m("admitted", h, gAdmitted, 114)}
 	if s.metrics != nil && s.metrics.HasQueue {
-		gs = append(gs, m.graph5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214))
+		gs = append(gs, m.gauge5m(engineName(s.metrics.Engine)+" waiting", h, gWaiting, 214))
 	} else {
 		gs = append(gs, m.graph5m("req/s", h, attempted, 75))
 	}
@@ -623,8 +632,8 @@ func (f *frame) usageDetail(name string) ([]line, []graph) {
 			days[i] = float64(d.Charged)
 		}
 		return lines, []graph{
-			{"tokens charged per hour", vals, term.Ansi256(141), f.m.now().Unix() / 3600, "", [2]string{"7 days ago", "now"}, false},
-			{"tokens charged per day", days, term.Ansi256(141), dayIndex(f.m.now()), "", [2]string{fmt.Sprintf("%d days ago", usagehist.Days-1), "today"}, true},
+			{"tokens charged per hour", vals, term.Ansi256(141), f.m.now().Unix() / 3600, "", [2]string{"7 days ago", "now"}, false, false},
+			{"tokens charged per day", days, term.Ansi256(141), dayIndex(f.m.now()), "", [2]string{fmt.Sprintf("%d days ago", usagehist.Days-1), "today"}, true, false},
 		}
 	}
 	return []line{plain("no history")}, nil

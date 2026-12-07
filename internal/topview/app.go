@@ -51,8 +51,8 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 	results := make(chan result, 1)
 	resize := make(chan os.Signal, 1)
 	term.NotifyResize(resize)
-	ticker := time.NewTicker(opt.Interval)
-	defer ticker.Stop()
+	next := time.NewTimer(opt.Interval)
+	defer next.Stop()
 	usageTick := time.NewTicker(usageEvery)
 	defer usageTick.Stop()
 
@@ -135,11 +135,15 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				}
 				if r.err != nil {
 					m.Fail(r.err)
+					next.Reset(opt.Interval)
 				} else if m.Apply(r.st) {
 					startPoll() // the daemon restarted: fetch its whole window
+				} else {
+					next.Reset(pollDelay(opt.Interval, r.st.NowMillis))
 				}
 				draw()
-			case <-ticker.C:
+			case <-next.C:
+				next.Reset(opt.Interval) // a poll still out, or paused
 				if !ui.Paused {
 					startPoll()
 				}
@@ -163,6 +167,22 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 	})
 	return nil
 }
+
+// pollDelay is when to poll next after a reply sent at the daemon's
+// nowMillis. Once a second, polls fall just after the daemon completes a
+// second, so each brings exactly one new one; a free-running ticker
+// drifted against the daemon's clock and now and then brought none, then
+// two, and the graphs stalled and jumped. Any other interval is kept.
+func pollDelay(interval time.Duration, nowMillis int64) time.Duration {
+	if interval != time.Second || nowMillis <= 0 {
+		return interval
+	}
+	return time.Duration(1000-nowMillis%1000)*time.Millisecond + pollMargin
+}
+
+// pollMargin is how long after the daemon's second boundary to poll:
+// past it by more than the clock's jitter and the reply's travel.
+const pollMargin = 100 * time.Millisecond
 
 func describeFile(err error) string {
 	switch {

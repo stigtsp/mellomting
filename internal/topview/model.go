@@ -315,43 +315,101 @@ func (m *Model) spark(h *hist, f func(*stats.BucketExport) float64) []float64 {
 	return h.values(m.seq, window, f)
 }
 
-// bin reduces per-second values ending at second end to at most n, each
-// the mean of a whole number of seconds. The bins are aligned to the
-// daemon's clock rather than to the window's edge, so as time passes the
-// graph scrolls by one column every step seconds and only the newest
-// column changes in between, as btop's graphs do; re-dividing the window
-// on every poll moved every boundary and made the whole graph shimmer.
-// The step rounds up, so the graph always covers the whole window and
-// may leave a few columns at its left empty; the oldest bin is dropped
-// when it would be partial.
-func bin(v []float64, end int64, n int) []float64 {
+// gaugeSpark is spark for a gauge sampled once a second: a second with
+// no sample is NaN, which binPeak leaves out, not zero.
+func (m *Model) gaugeSpark(h *hist, f func(*stats.BucketExport) float64) []float64 {
+	out := make([]float64, window)
+	for i := range out {
+		out[i] = math.NaN()
+		if b := h.at(m.seq - int64(window-1-i)); b != nil && b.Gauged {
+			out[i] = f(b)
+		}
+	}
+	return out
+}
+
+// bin reduces per-second values ending at second end to at most n
+// columns, each the mean of step seconds (see stepFor). Every column but
+// the newest is aligned to the daemon's clock, so as time passes the
+// graph scrolls by one column every step seconds and older columns never
+// change, as btop's graphs do. The newest column is the mean of the last
+// step seconds, a trailing window: the same measure as its neighbours,
+// moving a little each second, and equal to the column it becomes when
+// it scrolls. A partial column made of the seconds since the last
+// boundary jumped after every scroll, a single second beside means of
+// many. The oldest seconds before the first boundary are not drawn.
+func bin(v []float64, end int64, n int) []float64 { return binBy(v, end, n, mean) }
+
+// binPeak is bin for a gauge: each column is the highest sample in it,
+// so a short spike is not averaged away, and seconds with no sample
+// (NaN) are left out rather than read as zero.
+func binPeak(v []float64, end int64, n int) []float64 { return binBy(v, end, n, peak) }
+
+func binBy(v []float64, end int64, n int, agg func([]float64) float64) []float64 {
 	if n <= 0 {
 		return nil
 	}
 	if len(v) <= n {
-		return v
-	}
-	step := (len(v) + n - 1) / n
-	first := end - int64(len(v)) + 1
-	var out []float64
-	var sum float64
-	cnt := 0
-	key := floorDiv(first, step)
-	full := mod(first, step) == 0
-	for i, x := range v {
-		if k := floorDiv(first+int64(i), step); k != key {
-			if full {
-				out = append(out, sum/float64(cnt))
-			}
-			key, sum, cnt, full = k, 0, 0, true
+		out := make([]float64, len(v))
+		for i := range v {
+			out[i] = agg(v[i : i+1])
 		}
-		sum += x
-		cnt++
+		return out
 	}
-	// The newest bin is partial too, but it is the present: show the
-	// mean of the seconds it has.
-	out = append(out, sum/float64(cnt))
+	step := stepFor(len(v), n)
+	first := end - int64(len(v)) + 1
+	i := int(mod(-first, step)) // the first second on a boundary
+	var out []float64
+	for ; i+step < len(v); i += step {
+		out = append(out, agg(v[i:i+step]))
+	}
+	out = append(out, agg(v[len(v)-step:]))
 	return out[max(0, len(out)-n):]
+}
+
+// stepFor is the seconds a column covers when len seconds are drawn in
+// at most n columns: the smallest divisor of len that fits, so the graph
+// always spans the whole window on round boundaries (5 minutes in 50
+// columns of 6 s, or 15 of 20 s). Without a divisor near the even split,
+// as for a prime span, it is that split rounded up.
+func stepFor(length, n int) int {
+	even := (length + n - 1) / n
+	for d := even; d <= 2*even; d++ {
+		if length%d == 0 {
+			return d
+		}
+	}
+	return even
+}
+
+func mean(v []float64) float64 {
+	var sum float64
+	for _, x := range v {
+		sum += x
+	}
+	return sum / float64(len(v))
+}
+
+// peak is the largest sample, ignoring NaN; zero with none.
+func peak(v []float64) float64 {
+	var top float64
+	for _, x := range v {
+		if !math.IsNaN(x) {
+			top = max(top, x)
+		}
+	}
+	return top
+}
+
+// scaleTop is the scale for drawn values: niceCeil of their peak, but at
+// least 1, so one request in a quiet window draws a low column rather
+// than a full one. Zero when there is nothing to draw.
+func scaleTop(v []float64) float64 {
+	top := maxOf(v)
+	if top <= 0 {
+		return 0
+	}
+	return niceCeil(max(top, 1))
 }
 
 // niceCeil is the scale a graph is drawn to: the smallest round number
