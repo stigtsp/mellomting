@@ -283,16 +283,16 @@ func (m *Model) modelLine(g serving) row {
 	name := styled(m.modelT(g.model), bold)
 	switch len(g.reps) {
 	case 0:
-		r.cells = []cell{name, txt(num(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
+		r.cells = []cell{name, txt(rateNum(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
 	case 1:
 		rep := g.reps[0]
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
 		dec, pre := m.modelTokCells(g.model)
-		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
+		r.cells = []cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
 	default:
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {fmt.Sprintf(" ×%d", len(g.reps)), dim}}, meter: -1}
 		dec, pre := m.modelTokCells(g.model)
-		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), dec, pre, g.slots(), txt(""), txt(""), txt(""), g.state(m)}
+		r.cells = []cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, g.slots(), txt(""), txt(""), txt(""), g.state(m)}
 	}
 	return r
 }
@@ -349,7 +349,7 @@ func (g serving) state(m *Model) cell {
 func (m *Model) treeRows(g serving) []row {
 	h := m.get("model", g.model)
 	out := []row{{id: "model:" + g.model, name: g.model, shown: m.modelT(g.model), kind: "model",
-		cells: append([]cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h)}, append(cellPair(m.modelTokCells(g.model)), g.slots())...)}}
+		cells: append([]cell{styled(m.modelT(g.model), bold), txt(rateNum(g.rps)), m.ttfbCell(h)}, append(cellPair(m.modelTokCells(g.model)), g.slots())...)}}
 	for i, rep := range g.reps {
 		// Indented one cell, so the branches hang under the model's name
 		// rather than beside it.
@@ -360,7 +360,7 @@ func (m *Model) treeRows(g serving) []row {
 		rh := rep.hist(m)
 		name := cell{segs: []seg{{branch, dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
 		out = append(out, row{id: "replica:" + g.model + "\x00" + rep.s.name, name: rep.s.name, shown: m.serverT(rep.s.name), kind: "replica",
-			cells: append([]cell{name, txt(num(m.rate(rh, attempted))), m.ttfbCell(rh)}, append(cellPair(m.serverTokCells(rep.s.name)),
+			cells: append([]cell{name, txt(rateNum(m.rate(rh, attempted))), m.ttfbCell(rh)}, append(cellPair(m.serverTokCells(rep.s.name)),
 				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state)...)})
 	}
 	return out

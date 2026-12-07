@@ -299,9 +299,9 @@ func (m *Model) streamSpeeds(h *hist) (p50, p95, slowest float64, n int) {
 // estimate.
 func tokNum(v float64, estimated bool) string {
 	if estimated {
-		return "≈" + num(v)
+		return "≈" + rateNum(v)
 	}
-	return num(v)
+	return rateNum(v)
 }
 
 // speedLine is a series' per-stream decode speed, or nil without

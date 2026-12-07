@@ -1,14 +1,14 @@
 ╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────────┤ 1-7 2 Keys ├─╮
 │ completed/s    24   ⣠⣤⣤⣤⣴⣦⣀⣀⣀⣀ ↑80     decode       4.3k   ⣤⣤⣤⣴⣶⣷⣤⣤⣤⣤ ↑8k    │
 │ net    294.7 KB/s   ⣤⣤⣴⣶⣾⣧⣄⣤⣀⣀ ↑800KB  prefill     12.5k   ⣤⣀⣀⣤⣴⣶⣶⣶⣦⣤ ↑25k   │
-│ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
+│ refused 5.0/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys · 5 · sort refused├─────────────────────────────────────────────────────╮
 │  KEY                  INFLIGHT          REQ/S REFUSED/MIN              TOK/S │
 │▶ coding_agents        ■■■■■ 8/8        9.3/10 162 concurrent_reques…   22.6k │
 │  batch_jobs           2                 3.9/2 50 requests_per_second    9.6k │
 │  doc_indexer          ■■■·· 5/8        6.3/10 3 backend queue          14.2k │
-│  dashboard            0                   2.9 0                           6k │
+│  dashboard            0                   2.9 0                         6.0k │
 │  notebooks            ■···· 1/4           1.8 0                         3.4k │
 │                                                                              │
 │                                                                              │

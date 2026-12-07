@@ -250,7 +250,7 @@ func keyRows(m *Model) []row {
 			f := float64(inflightN) / float64(conc)
 			meterCell = cell{text: fmt.Sprintf("%d/%d", inflightN, conc), meter: f}
 		}
-		rateText := num(rps)
+		rateText := rateNum(rps)
 		if k != nil && k.RequestsPerSecond > 0 {
 			rateText += "/" + num(k.RequestsPerSecond)
 		}
@@ -271,7 +271,7 @@ func keyRows(m *Model) []row {
 			}
 			lim = styled(fmt.Sprintf("%.0f%%", 100*f), st)
 		}
-		r.cells = []cell{txt(r.shown), meterCell, txt(rateText), refCell, txt(num(tok)), p50, quota, lim,
+		r.cells = []cell{txt(r.shown), meterCell, txt(rateText), refCell, txt(rateNum(tok)), p50, quota, lim,
 			{graph: m.spark(h, offered), color: term.Ansi256(75), meter: -1}}
 		r.sortv = []float64{refMin, float64(inflightN), rps, tok, 0}
 		rows = append(rows, r)
@@ -344,7 +344,7 @@ func modelRows(m *Model) []row {
 			srv[i] = m.serverT(srv[i])
 		}
 		rows = append(rows, row{id: name, name: name, shown: m.modelT(name), kind: "model",
-			cells: []cell{txt(m.modelT(name)), txt(num(rps)), txt(num(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
+			cells: []cell{txt(m.modelT(name)), txt(rateNum(rps)), txt(rateNum(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
 				{graph: m.spark(h, attempted), color: term.Ansi256(141), meter: -1}},
 			sortv: []float64{rps, tok, errMin, 0}})
 	}
@@ -478,7 +478,7 @@ func serverRows(m *Model) []row {
 			p50 = txt(dur(ms(v)))
 		}
 		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "server",
-			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), m.serverGPUCell(&s), slots, queue, styled(eng, est), txt(num(rps)), errCell, p50,
+			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), m.serverGPUCell(&s), slots, queue, styled(eng, est), txt(rateNum(rps)), errCell, p50,
 				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
 	}

@@ -166,7 +166,7 @@ func hostRow(m *Model, h host, members []row) row {
 	n := strconv.Itoa(len(h.servers)) + " servers"
 	return row{id: h.id, name: h.label, shown: m.hostT(h.label), kind: "host",
 		cells: []cell{styled(m.hostT(h.label), bold), styled("host", dim), state, styled(gpu, gst), slots, styled(strconv.Itoa(queued), dim),
-			styled(n, dim), txt(num(rps)), errCell, styled("–", dim), {graph: spark, color: term.Ansi256(114), meter: -1}},
+			styled(n, dim), txt(rateNum(rps)), errCell, styled("–", dim), {graph: spark, color: term.Ansi256(114), meter: -1}},
 		sortv: sortv}
 }
 
@@ -255,7 +255,7 @@ func (f *frame) hostDetail(id string) ([]section, []graph) {
 		eng, est := engine(s.metrics)
 		state, sst, _ := serverState(*s, now)
 		rows = append(rows, []seg{{m.serverT(name), term.Style{}}, {slotsCell(*s).text, term.Style{}}, {eng, est},
-			{num(m.rate(sh, attempted)), term.Style{}}, {d.text, d.st}, {strings.Join(modelsT(m, s.models), ", "), dim}, {state, sst}})
+			{rateNum(m.rate(sh, attempted)), term.Style{}}, {d.text, d.st}, {strings.Join(modelsT(m, s.models), ", "), dim}, {state, sst}})
 	}
 	secs := []section{{title: "SERVERS", lines: tableLines(rows), wide: true}}
 	if g := gpuSection(&backendmetrics.Reading{GPUs: h.gpus}); g.lines != nil {

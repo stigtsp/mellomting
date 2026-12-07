@@ -470,9 +470,9 @@ func problemLines(h *hist) []line {
 
 // trafficLine is the rates every detail starts its traffic with.
 func trafficLine(m *Model, h *hist) line {
-	return line{{"req/s ", dim}, {num(m.rate(h, attempted)), term.Style{Bold: true}},
-		{" · tok/s ", dim}, {num(m.rate(h, tokAll)), term.Style{Bold: true}},
-		{fmt.Sprintf(" (in %s, out %s)", num(m.rate(h, tokIn)), num(m.rate(h, tokOut))), dim}}
+	return line{{"req/s ", dim}, {rateNum(m.rate(h, attempted)), term.Style{Bold: true}},
+		{" · tok/s ", dim}, {rateNum(m.rate(h, tokAll)), term.Style{Bold: true}},
+		{fmt.Sprintf(" (in %s, out %s)", rateNum(m.rate(h, tokIn)), rateNum(m.rate(h, tokOut))), dim}}
 }
 
 // failLine is the failures and refusals a minute, coloured when any.
@@ -688,7 +688,7 @@ func (m *Model) modelServers(name string) []line {
 		kv, hit := kvCell(m, rep.s), hitCell(m, rep.s)
 		eng := engineCell(rep.s)
 		dec, _ := m.serverTokCells(rep.s.name)
-		rows = append(rows, []seg{{m.replicaName(rep.s), term.Style{}}, {num(m.rate(rh, attempted)), term.Style{}}, {ttfb.text, ttfb.st},
+		rows = append(rows, []seg{{m.replicaName(rep.s), term.Style{}}, {rateNum(m.rate(rh, attempted)), term.Style{}}, {ttfb.text, ttfb.st},
 			{dec.text, dec.st}, {slotsCell(rep.s).text, term.Style{}}, {eng.text, eng.st}, {kv.text, kv.st}, {hit.text, hit.st}, {rep.state.text, rep.state.st}})
 	}
 	return tableLines(rows)

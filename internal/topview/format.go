@@ -24,6 +24,31 @@ func num(v float64) string {
 	return trimZero(fmt.Sprintf("%.1f", v/1e9)) + "G"
 }
 
+// rateNum prints a rate for a column or a figure that updates every
+// second: one decimal below 10 and on the k and M scales, kept when it
+// is 0, so 1.0 becoming 0.1 or 1.5k becoming 1.0k does not change the
+// width. A count is num's: "5 in 5m", not "5.0".
+func rateNum(v float64) string {
+	// Each scale is chosen by the value as it would print, so 9.96 is
+	// 10, not 10.0.
+	r1 := func(x float64) float64 { return math.Abs(math.Round(x*10) / 10) }
+	switch {
+	case v == 0:
+		return "0"
+	case r1(v) == 0:
+		return "<0.1"
+	case r1(v) < 10:
+		return fmt.Sprintf("%.1f", v)
+	case math.Abs(math.Round(v)) < 1000:
+		return fmt.Sprintf("%.0f", v)
+	case r1(v/1e3) < 1000:
+		return fmt.Sprintf("%.1fk", v/1e3)
+	case r1(v/1e6) < 1000:
+		return fmt.Sprintf("%.1fM", v/1e6)
+	}
+	return fmt.Sprintf("%.1fG", v/1e9)
+}
+
 func trimZero(s string) string { return strings.TrimSuffix(s, ".0") }
 
 // size prints bytes: 512 B, 12 KB, 3.4 MB.

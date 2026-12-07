@@ -1,13 +1,13 @@
 ╭┤ mellomting 13:23:34 up 17h09m ├────────────────────────────┤ 1-7 3 Models ├─╮
 │ completed/s    24   ⣠⣤⣤⣤⣴⣦⣀⣀⣀⣀ ↑80     decode       4.3k   ⣤⣤⣤⣴⣶⣷⣤⣤⣤⣤ ↑8k    │
 │ net    294.7 KB/s   ⣤⣤⣴⣶⣾⣧⣄⣤⣀⣀ ↑800KB  prefill     12.5k   ⣤⣀⣀⣤⣴⣶⣶⣶⣦⣤ ↑25k   │
-│ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
+│ refused 5.0/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Models · 4 · sort req/s├─────────────────────────────────────────────────────╮
 │  MODEL                      REQ/S   TOK/S FAILED/MIN   TTFB SERVERS          │
 │▶ chat-large                    10   24.4k         11   1.1s agent-lab-6, gp… │
-│  chat-fast                      7   16.7k          0   1.1s gpu1             │
-│  local-30b                    3.7      9k          0   1.1s ollama1          │
+│  chat-fast                    7.0   16.7k          0   1.1s gpu1             │
+│  local-30b                    3.7    9.0k          0   1.1s ollama1          │
 │  embed-small                  3.1    5.6k         33   1.1s edge2, gpu2      │
 │                                                                              │
 │                                                                              │

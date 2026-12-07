@@ -3,13 +3,13 @@
 │ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.4k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
 │ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    12.5k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │
 │ in 214.1k · out 80.5k    ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤         66% cached · 1m 15.3k    ⣿⣿⣶⣶⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        │
-│ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
+│ refused 5.0/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · f… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Models · 4 · sort req/s├─────────────────────────────────────────────────────────────────────────────────────────────╮
 │  MODEL                          REQ/S   TOK/S FAILED/MIN REFUSED/MIN    P50   TTFB SERVERS          LAST 5M          │
 │▶ chat-large                        10   24.4k         11           3    21s   1.1s agent-lab-6, gp…  ▃▄▄▄▆▅▅█▅▃▂▃▃▂▃ │
-│  chat-fast                          7   16.7k          0           0    21s   1.1s gpu1              ▂▃▂▃▄▄▃▅▄▃▂▂▂▂▂ │
-│  local-30b                        3.7      9k          0           0    21s   1.1s ollama1           ▁▁▁▁▁▂▂▂▂▁▁▁▁▁▁ │
+│  chat-fast                        7.0   16.7k          0           0    21s   1.1s gpu1              ▂▃▂▃▄▄▃▅▄▃▂▂▂▂▂ │
+│  local-30b                        3.7    9.0k          0           0    21s   1.1s ollama1           ▁▁▁▁▁▂▂▂▂▁▁▁▁▁▁ │
 │  embed-small                      3.1    5.6k         33           0    21s   1.1s edge2, gpu2       ▁▁▁▁▂▁▁▂▂▁▁▁▁▁▁ │
 │                                                                                                                      │
 │                                                                                                                      │
