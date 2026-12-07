@@ -14,3 +14,11 @@ func TestRateNum(t *testing.T) {
 		t.Errorf("num(5) = %q", num(5))
 	}
 }
+
+func TestWholeRate(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 0.3: "<1", 4.6: "5", 42.4: "42", 999.6: "1.0k", 1500: "1.5k"} {
+		if got := wholeRate(v); got != want {
+			t.Errorf("wholeRate(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

@@ -196,27 +196,27 @@ func (f *frame) header() int {
 	dec, pre := m.totalTokens()
 	df, pf := figures(dec), figures(pre)
 	// 15m is in a server's detail: the label column fits two figures.
-	decSub := "1m " + rateNum(df.m1) + " · peak " + rateNum(df.peak)
+	decSub := "1m " + wholeRate(df.m1) + " · peak " + wholeRate(df.peak)
 	decLabel, preLabel := "decode tok/s", "prefill tok/s"
 	if panelLabel(f.w-2-pw) < panelLabelW {
 		decLabel, preLabel = "decode", "prefill"
 	}
-	f.panel(1+pw, 1, f.w-2-pw, gw, gh, decLabel, rateNum(df.now), decSub, dec, term.Ansi256(141), num)
-	f.panel(1, 1+gh, pw, gw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+rateNum(m.rate(g, bytesIn))+" · out "+rateNum(m.rate(g, bytesOut)),
+	f.panel(1+pw, 1, f.w-2-pw, gw, gh, decLabel, wholeRate(df.now), decSub, dec, term.Ansi256(141), num)
+	f.panel(1, 1+gh, pw, gw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+wholeRate(m.rate(g, bytesIn))+" · out "+wholeRate(m.rate(g, bytesOut)),
 		m.spark(g, func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), sizeShort)
-	preSub := "1m " + rateNum(pf.m1)
+	preSub := "1m " + wholeRate(pf.m1)
 	if hit, q := m.cacheTotals(); q > 0 {
 		preSub = fmt.Sprintf("%.0f%% cached · ", 100*hit/q) + preSub
 	}
-	f.panel(1+pw, 1+gh, f.w-2-pw, gw, gh, preLabel, rateNum(pf.now), preSub, pre, term.Ansi256(177), num)
+	f.panel(1+pw, 1+gh, f.w-2-pw, gw, gh, preLabel, wholeRate(pf.now), preSub, pre, term.Ansi256(177), num)
 
 	// The summary line names what the graphs cannot.
 	var b strings.Builder
 	if n := m.sumWindow(g, refused); n > 0 {
-		fmt.Fprintf(&b, "refused %s/s · %s in 5m, mostly by %s · ", rateNum(m.rate(g, refused)), num(n), limitName(reason))
+		fmt.Fprintf(&b, "refused %s/s · %s in 5m, mostly by %s · ", num(m.rate(g, refused)), num(n), limitName(reason))
 	}
 	fmt.Fprintf(&b, "in flight %d of %d · offered %s/s · completed %s/s · failed %s/s",
-		m.St.Global.Inflight, m.St.Global.MaxInflight, rateNum(offRate), rateNum(compRate), rateNum(m.rate(g, failed)))
+		m.St.Global.Inflight, m.St.Global.MaxInflight, num(offRate), num(compRate), num(m.rate(g, failed)))
 	if m.have && !m.St.Global.Accounting.Enabled {
 		b.WriteString(" · accounting off")
 	}

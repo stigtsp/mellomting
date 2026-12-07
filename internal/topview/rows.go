@@ -271,7 +271,7 @@ func keyRows(m *Model) []row {
 			}
 			lim = styled(fmt.Sprintf("%.0f%%", 100*f), st)
 		}
-		r.cells = []cell{txt(r.shown), meterCell, txt(rateText), refCell, txt(rateNum(tok)), p50, quota, lim,
+		r.cells = []cell{txt(r.shown), meterCell, txt(rateText), refCell, txt(wholeRate(tok)), p50, quota, lim,
 			{graph: m.spark(h, offered), color: term.Ansi256(75), meter: -1}}
 		r.sortv = []float64{refMin, float64(inflightN), rps, tok, 0}
 		rows = append(rows, r)
@@ -344,7 +344,7 @@ func modelRows(m *Model) []row {
 			srv[i] = m.serverT(srv[i])
 		}
 		rows = append(rows, row{id: name, name: name, shown: m.modelT(name), kind: "model",
-			cells: []cell{txt(m.modelT(name)), txt(rateNum(rps)), txt(rateNum(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
+			cells: []cell{txt(m.modelT(name)), txt(rateNum(rps)), txt(wholeRate(tok)), errCell, refCell, p50, ttfb, txt(strings.Join(srv, ", ")),
 				{graph: m.spark(h, attempted), color: term.Ansi256(141), meter: -1}},
 			sortv: []float64{rps, tok, errMin, 0}})
 	}

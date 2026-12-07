@@ -471,8 +471,8 @@ func problemLines(h *hist) []line {
 // trafficLine is the rates every detail starts its traffic with.
 func trafficLine(m *Model, h *hist) line {
 	return line{{"req/s ", dim}, {rateNum(m.rate(h, attempted)), term.Style{Bold: true}},
-		{" · tok/s ", dim}, {rateNum(m.rate(h, tokAll)), term.Style{Bold: true}},
-		{fmt.Sprintf(" (in %s, out %s)", rateNum(m.rate(h, tokIn)), rateNum(m.rate(h, tokOut))), dim}}
+		{" · tok/s ", dim}, {wholeRate(m.rate(h, tokAll)), term.Style{Bold: true}},
+		{fmt.Sprintf(" (in %s, out %s)", wholeRate(m.rate(h, tokIn)), wholeRate(m.rate(h, tokOut))), dim}}
 }
 
 // failLine is the failures and refusals a minute, coloured when any.

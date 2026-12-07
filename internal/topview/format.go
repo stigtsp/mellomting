@@ -49,6 +49,21 @@ func rateNum(v float64) string {
 	return fmt.Sprintf("%.1fG", v/1e9)
 }
 
+// wholeRate prints a rate where a fraction says nothing, tokens or
+// bytes a second: whole numbers, <1 for a trickle, and rateNum's fixed
+// decimal on the k and M scales.
+func wholeRate(v float64) string {
+	switch a := math.Abs(v); {
+	case v == 0:
+		return "0"
+	case math.Round(a) == 0:
+		return "<1"
+	case math.Round(a) < 1000:
+		return fmt.Sprintf("%.0f", v)
+	}
+	return rateNum(v)
+}
+
 func trimZero(s string) string { return strings.TrimSuffix(s, ".0") }
 
 // size prints bytes: 512 B, 12 KB, 3.4 MB.
