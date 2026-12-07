@@ -5,14 +5,180 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/topview/term"
 )
 
 // gpuHot is the core temperature drawn as a warning, °C: most data
-// centre GPUs start slowing down between 85 and 90.
-const gpuHot = 83
+// centre GPUs start slowing down between 85 and 90. gpuCool is where it
+// stops, so a GPU at the threshold does not flicker.
+const (
+	gpuHot  = 83
+	gpuCool = 80
+)
+
+// gpuHeldFor is how long a throttled GPU stays marked after it was last
+// seen held: the driver's reasons flap from read to read.
+const gpuHeldFor = 30 * time.Second
+
+// gpuLatch is a server's GPUs as the Overview shows them, kept across
+// polls for the hysteresis and the hold.
+type gpuLatch struct {
+	hot       bool
+	heldUntil time.Time
+	held      string // "GPU 5 clocks held down by power cap, 84°C"
+	ecc       string // "GPU 2 has 3 uncorrected ECC errors since the driver loaded"
+}
+
+// serverGPUs are the GPUs of a server's host, and whether the host runs
+// other servers too.
+func (m *Model) serverGPUs(s *server) ([]backendmetrics.GPU, bool) {
+	if h := m.hostOf(s); h != nil {
+		return h.gpus, len(h.servers) > 1
+	}
+	if s.metrics != nil {
+		return s.metrics.GPUs, false
+	}
+	return nil, false
+}
+
+// anyGPUs reports whether some server reports GPUs: the Serving panel
+// has GPU columns only then.
+func (m *Model) anyGPUs() bool {
+	for i := range m.St.Agents {
+		if r := m.St.Agents[i].Metrics; r != nil && len(r.GPUs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// noteGPUs updates each server's latch from the latest reply.
+func (m *Model) noteGPUs() {
+	now := m.now()
+	seen := map[string]bool{}
+	for _, s := range servers(m) {
+		gs, _ := m.serverGPUs(&s)
+		if len(gs) == 0 {
+			continue
+		}
+		if m.gpu == nil {
+			m.gpu = map[string]*gpuLatch{}
+		}
+		l := m.gpu[s.name]
+		if l == nil {
+			l = &gpuLatch{}
+			m.gpu[s.name] = l
+		}
+		seen[s.name] = true
+		hottest, ecc := 0.0, ""
+		for _, g := range gs {
+			if g.TempC != nil {
+				hottest = max(hottest, *g.TempC)
+			}
+			if why := throttleWhy(g.Throttle); why != "" {
+				l.heldUntil = now.Add(gpuHeldFor)
+				l.held = fmt.Sprintf("GPU %d clocks held down by %s", g.Index, why)
+				if g.TempC != nil {
+					l.held += fmt.Sprintf(", %.0f°C", *g.TempC)
+				}
+			}
+			if ecc == "" && g.ECCErrors != nil && *g.ECCErrors > 0 {
+				ecc = fmt.Sprintf("GPU %d has %s uncorrected ECC errors since the driver loaded", g.Index, num(*g.ECCErrors))
+			}
+		}
+		l.ecc = ecc
+		switch {
+		case hottest >= gpuHot:
+			l.hot = true
+		case hottest < gpuCool:
+			l.hot = false
+		}
+	}
+	for k := range m.gpu {
+		if !seen[k] {
+			delete(m.gpu, k)
+		}
+	}
+}
+
+// gpuTrouble is what a server's GPUs need said in STATE and Attention:
+// uncorrected ECC errors, else clocks held down in the last
+// gpuHeldFor; "" when neither.
+func (m *Model) gpuTrouble(name string) (text string, st term.Style) {
+	l := m.gpu[name]
+	switch {
+	case l == nil:
+		return "", term.Style{}
+	case l.ecc != "":
+		return l.ecc, bad
+	case m.now().Before(l.heldUntil):
+		return l.held, warn
+	}
+	return "", term.Style{}
+}
+
+// gpuCell is a server's GPUs in Serving, 10 cells below 100°C: mean busy,
+// the hottest's temperature, and ! for trouble or ∘ when the host's
+// other servers share them.
+func (m *Model) gpuCell(s *server) cell {
+	gs, shared := m.serverGPUs(s)
+	if len(gs) == 0 {
+		return styled("–", dim)
+	}
+	var busy, hottest float64
+	nBusy, nTemp := 0, 0
+	for _, g := range gs {
+		if g.Util != nil {
+			busy += *g.Util
+			nBusy++
+		}
+		if g.TempC != nil {
+			hottest = max(hottest, *g.TempC)
+			nTemp++
+		}
+	}
+	b, t := "   –", "   –"
+	if nBusy > 0 {
+		b = fmt.Sprintf("%3.0f%%", busy/float64(nBusy))
+	}
+	if nTemp > 0 {
+		t = fmt.Sprintf("%2.0f°C", hottest)
+	}
+	mark, st := " ", term.Style{}
+	if shared {
+		mark = "∘"
+	}
+	if l := m.gpu[s.name]; l != nil && l.hot {
+		st = warn
+	}
+	if trouble, tst := m.gpuTrouble(s.name); trouble != "" {
+		mark, st = "!", tst
+	}
+	return styled(b+" "+t+mark, st)
+}
+
+// powerCell is the power a server's host's GPUs draw together.
+func (m *Model) powerCell(s *server) cell {
+	gs, _ := m.serverGPUs(s)
+	var w float64
+	n := 0
+	for _, g := range gs {
+		if g.PowerW != nil {
+			w += *g.PowerW
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return styled("–", dim)
+	case w < 1000:
+		return txt(fmt.Sprintf("%.0fW", w))
+	}
+	return txt(fmt.Sprintf("%.1fkW", w/1000))
+}
 
 // gpuSection is an agent's host's GPUs as a table across the pane,
 // the model and driver in its heading when every GPU shares them, then

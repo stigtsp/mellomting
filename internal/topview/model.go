@@ -86,6 +86,8 @@ type sid struct{ dim, id string }
 // Model is everything received from the daemon, merged across polls.
 type Model struct {
 	Loc *time.Location
+	// gpu is each server's GPU state held between polls (gpu.go).
+	gpu map[string]*gpuLatch
 	// St is the latest reply; its series have been merged into the
 	// history below.
 	St   adminapi.Stats
@@ -204,6 +206,7 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	if len(st.Stats.HistEdgesMs) > 0 {
 		m.edges = st.Stats.HistEdgesMs
 	}
+	m.noteGPUs()
 	return false
 }
 

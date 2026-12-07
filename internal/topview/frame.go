@@ -374,7 +374,7 @@ func (f *frame) overview(top int) {
 			srows = append(srows, r)
 		}
 	}
-	f.grid(1, y+1, f.w-2, th-2, fitNames(servingColumns(), srows, f.w-2), srows, ssel)
+	f.grid(1, y+1, f.w-2, th-2, fitNames(servingColumns(m.anyGPUs()), srows, f.w-2), srows, ssel)
 	y += th
 
 	if f.ui.Detail && len(rows) > 0 {

@@ -117,6 +117,15 @@ func replicaState(m *Model, r replica) (cell, int, string) {
 	case s.max > 0 && s.admitted >= s.max:
 		return styled("full", warn), sev, "load"
 	}
+	// Only in place of ok: a row never reads green while Attention has a
+	// line about its GPUs, and their trouble outranks nothing above.
+	if t, st := m.gpuTrouble(s.name); t != "" {
+		word := "gpu held"
+		if st == bad {
+			word = "gpu ecc"
+		}
+		return styled(word, st), max(sev, sevWarn), "gpu"
+	}
 	return styled("ok", good), sev, "ok"
 }
 
@@ -214,11 +223,28 @@ func (m *Model) replicaName(s server) string {
 
 // servingColumns are the panel's columns: a model's line, then a line
 // for each of its servers.
-func servingColumns() []col {
-	return []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 3},
-		{title: "DECODE", w: 6, right: true, drop: 6}, {title: "PREFILL", w: 7, right: true, drop: 1},
-		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 9, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
-		{title: "STATE", w: 11, drop: 5}}
+//
+// GPU and PWR are there only when some server reports GPUs. Narrow, the
+// engine's name goes before TTFB and the GPUs: it never changes and is
+// in the detail.
+func servingColumns(gpu bool) []col {
+	cols := []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 5},
+		{title: "DECODE", w: 6, right: true, drop: 8}, {title: "PREFILL", w: 7, right: true, drop: 2},
+		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 9, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 3}}
+	if gpu {
+		cols = append(cols, col{title: "GPU", w: 10, drop: 6}, col{title: "PWR", w: 5, right: true, drop: 1})
+	}
+	return append(cols, col{title: "STATE", w: 11, drop: 7})
+}
+
+// gpuCells puts a server's GPU and PWR cells before STATE, the last of
+// cells, when the panel has those columns.
+func (m *Model) gpuCells(cells []cell, gpu, pwr cell) []cell {
+	if !m.anyGPUs() {
+		return cells
+	}
+	last := len(cells) - 1
+	return append(cells[:last:last], gpu, pwr, cells[last])
 }
 
 // fitNames sizes a tree's name column to its longest name and gives the
@@ -283,16 +309,17 @@ func (m *Model) modelLine(g serving) row {
 	name := styled(m.modelT(g.model), bold)
 	switch len(g.reps) {
 	case 0:
-		r.cells = []cell{name, txt(rateNum(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
+		r.cells = m.gpuCells([]cell{name, txt(rateNum(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}, txt(""), txt(""))
 	case 1:
 		rep := g.reps[0]
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
 		dec, pre := m.modelTokCells(g.model)
-		r.cells = []cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
+		r.cells = m.gpuCells([]cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state},
+			m.gpuCell(&rep.s), m.powerCell(&rep.s))
 	default:
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {fmt.Sprintf(" ×%d", len(g.reps)), dim}}, meter: -1}
 		dec, pre := m.modelTokCells(g.model)
-		r.cells = []cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, g.slots(), txt(""), txt(""), txt(""), g.state(m)}
+		r.cells = m.gpuCells([]cell{line, txt(rateNum(g.rps)), m.ttfbCell(h), dec, pre, g.slots(), txt(""), txt(""), txt(""), g.state(m)}, txt(""), txt(""))
 	}
 	return r
 }
@@ -310,7 +337,7 @@ func (g serving) state(m *Model) cell {
 		switch r.kind {
 		case "cool":
 			cooling++
-		case "agent":
+		case "agent", "gpu":
 			agents[r.state.text]++
 		case "load":
 			busy++
@@ -360,8 +387,8 @@ func (m *Model) treeRows(g serving) []row {
 		rh := rep.hist(m)
 		name := cell{segs: []seg{{branch, dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
 		out = append(out, row{id: "replica:" + g.model + "\x00" + rep.s.name, name: rep.s.name, shown: m.serverT(rep.s.name), kind: "replica",
-			cells: append([]cell{name, txt(rateNum(m.rate(rh, attempted))), m.ttfbCell(rh)}, append(cellPair(m.serverTokCells(rep.s.name)),
-				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state)...)})
+			cells: m.gpuCells(append([]cell{name, txt(rateNum(m.rate(rh, attempted))), m.ttfbCell(rh)}, append(cellPair(m.serverTokCells(rep.s.name)),
+				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state)...), m.gpuCell(&rep.s), m.powerCell(&rep.s))})
 	}
 	return out
 }

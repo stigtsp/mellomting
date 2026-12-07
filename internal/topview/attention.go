@@ -31,8 +31,27 @@ func attention(m *Model) []attn {
 		add(1e7, bad, "accounting", "accounting dropped %d records since start: the disk did not keep up", d)
 	}
 	now := m.now()
+	gpuSaid := map[string]bool{}
 	for _, s := range servers(m) {
 		sn := m.serverT(s.name)
+		// A host's GPUs once, under its server or, running several,
+		// its own name. ECC errors rank just below a server out of
+		// rotation; held clocks above an engine queue of 25: the
+		// queue is often the throttle's doing.
+		if t, st := m.gpuTrouble(s.name); t != "" {
+			who, key := sn, s.name
+			if h := m.hostOf(&s); h != nil && len(h.servers) > 1 {
+				who, key = m.hostT(h.label), h.id
+			}
+			if !gpuSaid[key] {
+				gpuSaid[key] = true
+				score := 50.0
+				if st == bad {
+					score = 5e5
+				}
+				add(score, st, "server:"+s.name, "%s: %s", who, t)
+			}
+		}
 		if d, model := cooldown(s, now); d > 0 {
 			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), dur(d))
 		}

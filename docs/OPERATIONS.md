@@ -434,7 +434,12 @@ explains the terms.
   one or more servers, each serving one or more models. Servers' `GPU`
   column sums a host's GPUs on its server's row; a host running several
   servers gets a row of its own above them, its GPUs in that row's
-  detail. Only agents say which machine they are on.
+  detail. Only agents say which machine they are on. When any server
+  reports GPUs, Serving adds `GPU` (mean busy, the hottest GPU, `!` for
+  clocks held down or ECC errors) and `PWR`; a held GPU stays marked for
+  30 seconds, as the driver's reasons flap, and is an Attention line, as
+  are ECC errors. VRAM is left to the detail: vLLM takes its share at
+  start, so a full GPU is normal, and `KV` is the pressure that matters.
 - Serving puts each model over the servers that serve it, both by name,
   so rows stay put as traffic moves; colour, `STATE` and Attention mark
   what is wrong. A model's line sums its servers' slots. A server row

@@ -5,23 +5,23 @@
 │ in 214.1k · out 80.5k    ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤         66% cached · 1m 15.9k    ⣿⣿⣶⣶⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        │
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭┤Attention · 4 more · a shows more├───────────────────────────────────────────────────────────────────────────────────╮
+╭┤Attention · 5 more · a shows more├───────────────────────────────────────────────────────────────────────────────────╮
 │▶● accounting dropped 105 records since start: the disk did not keep up                                               │
 │ ● gpu2: embed-small in cooldown, not routed there for 26s more                                                       │
 │ ● coding_agents refused 162/min by concurrent_requests (8)                                                           │
+│ ● agent-lab-6: GPU 5 clocks held down by power cap, 84°C                                                             │
 │ ● batch_jobs refused 50/min by requests_per_second (2)                                                               │
-│ ● agent-lab-6 vLLM queueing 20 (6 running, KV 94%)                                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Serving · 4 models · 5 servers · 1 cooling├──────────────────────────────────────────────────────────────────────────╮
-│  MODEL / SERVER      REQ/S  TTFB DECODE PREFILL SLOTS        ENGINE    KV     HIT STATE                              │
-│  chat-fast → gpu1 ∘    7.0  1.1s    817    5.5k ■■··· 14/32  vLLM      23%↓   71% ok                                 │
+│  MODEL / SERVER      REQ/S  TTFB DECODE PREFILL SLOTS        ENGINE    KV     HIT GPU          PWR STATE             │
+│  chat-fast → gpu1 ∘    7.0  1.1s    817    5.5k ■■··· 14/32  vLLM      23%↓   71% –              – ok                │
 │  chat-large             10  1.1s   1.2k    9.6k ■■■·· 38/56                                                          │
-│   ├ agent-lab-6 ⇄      6.1  1.1s    562    5.4k ■■■■■ 24/24  vLLM      94%!   58% 11 fail/m                          │
-│   └ gpu1 ∘             4.3  1.1s   1.4k    9.6k ■■··· 14/32  vLLM      23%↓   71% ok                                 │
+│   ├ agent-lab-6 ⇄      6.1  1.1s    562    5.4k ■■■■■ 24/24  vLLM      94%!   58%  87% 84°C! 4.0kW 11 fail/m         │
+│   └ gpu1 ∘             4.3  1.1s   1.4k    9.6k ■■··· 14/32  vLLM      23%↓   71% –              – ok                │
 │  embed-small           3.1  1.1s      0     795 ■···· 2/24                                                           │
-│   ├ edge2              1.6  1.1s      0       – ■···· 1/16   –         –        – ok                                 │
-│   └ gpu2               1.5  1.1s      0     795 ■···· 1/8    SGLang    12%    64% cool 26s                           │
-│  local-30b → ollama1   3.7  1.1s  ≈1.8k       – ■■■·· 2/4    Ollama    –        – ok                                 │
+│   ├ edge2              1.6  1.1s      0       – ■···· 1/16   –         –        – –              – ok                │
+│   └ gpu2               1.5  1.1s      0     795 ■···· 1/8    SGLang    12%    64% –              – cool 26s          │
+│  local-30b → ollama1   3.7  1.1s  ≈1.8k       – ■■■·· 2/4    Ollama    –        – –              – ok                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · oldest 55s (coding_agents)                  │
