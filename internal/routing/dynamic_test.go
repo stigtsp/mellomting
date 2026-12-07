@@ -2,6 +2,7 @@ package routing
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -94,5 +95,29 @@ func TestDynamicCannotShadowStatic(t *testing.T) {
 func TestNoModelsWithoutAgents(t *testing.T) {
 	if _, err := New(&config.Config{}, nil); err == nil {
 		t.Fatal("a router with no models and agents disabled must be refused")
+	}
+}
+
+// A model that leaves takes its tie-break history with it, so an agent
+// registering and dropping names cannot grow the router.
+func TestRemoveDynamicForgetsPicks(t *testing.T) {
+	r := agentsOnlyRouter(t)
+	for i := range 50 {
+		name := fmt.Sprintf("lab/m%d", i)
+		for _, b := range []string{"agent-a", "agent-b"} {
+			if err := r.AddDynamic(name, b, discovery.Model{ID: "m"}, "k1", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := r.Select(name, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		r.RemoveDynamic("agent-a")
+		r.RemoveDynamic("agent-b")
+	}
+	r.rrMu.Lock()
+	defer r.rrMu.Unlock()
+	if len(r.picked) != 0 {
+		t.Fatalf("%d models' picks kept after they left", len(r.picked))
 	}
 }

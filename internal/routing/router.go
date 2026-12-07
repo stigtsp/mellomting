@@ -252,6 +252,12 @@ func (r *Router) RemoveDynamic(backendName string) {
 		}
 		if len(m.replicas) == 1 {
 			delete(r.dyn, name)
+			// Its pick history goes with it, or names an agent
+			// registered and dropped would pile up.
+			r.rrMu.Lock()
+			delete(r.picked, name)
+			delete(r.rr, name)
+			r.rrMu.Unlock()
 		} else {
 			m.replicas = slices.Concat(m.replicas[:i], m.replicas[i+1:])
 			r.dyn[name] = m
