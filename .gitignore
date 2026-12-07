@@ -14,3 +14,6 @@ coverage.*
 
 # local test credentials (never commit)
 opencode-for-testing-dont-commit.json
+
+# scripts/make_deploy_deb.sh's host list
+/hosts.txt

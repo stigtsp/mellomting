@@ -11,7 +11,8 @@
 #   gpu1.lan        amd64
 #   admin@spark-1   arm64
 #
-# Each host runs sudo, over ssh -t so it can ask for a password. Hosts
+# Every make, ssh and scp command is printed before it runs. Each host
+# runs sudo, over ssh -t so it can ask for a password. Hosts
 # are done one at a time; a failed host is reported and the rest go on.
 #
 # The install passes --reinstall, as a rebuilt dirty tree keeps its
@@ -46,8 +47,22 @@ while read -r host arch rest || [ -n "${host:-}" ]; do
 done <"$hosts_file"
 [ ${#hosts[@]} -gt 0 ] || { echo "$hosts_file: no hosts" >&2; exit 2; }
 
+# run prints a command to stderr, single-quoting the words that need
+# it, then runs it.
+run() {
+	local line=+ a q="'"
+	for a in "$@"; do
+		case $a in
+		*[!A-Za-z0-9_@%+=:,./-]* | '') a="'${a//$q/$q\\$q$q}'" ;;
+		esac
+		line+=" $a"
+	done
+	echo "$line" >&2
+	"$@"
+}
+
 need=$(printf '%s\n' "${arches[@]}" | sort -u | tr '\n' ' ')
-make deb DEB_ARCHES="$need"
+run make deb DEB_ARCHES="$need"
 debv=$(make -s --no-print-directory deb-version)
 
 failed=()
@@ -55,9 +70,10 @@ for i in "${!hosts[@]}"; do
 	host=${hosts[$i]}
 	deb=mellomting_${debv}_${arches[$i]}.deb
 	echo "==> $host: $deb"
-	if dir=$(ssh "$host" 'mktemp -d') &&
-		scp -q "dist/$deb" "$host:$dir/" &&
-		ssh -t "$host" "sudo apt-get install -y --reinstall --allow-downgrades '$dir/$deb'; rc=\$?; rm -rf '$dir'; exit \$rc"; then
+	# The path goes unquoted into the remote command below.
+	if dir=$(run ssh "$host" 'mktemp -d') && [[ $dir =~ ^/[A-Za-z0-9._/-]+$ ]] &&
+		run scp "dist/$deb" "$host:$dir/" &&
+		run ssh -t "$host" "sudo apt-get install -y --reinstall --allow-downgrades $dir/$deb; rc=\$?; rm -rf $dir; exit \$rc"; then
 		echo "==> $host: installed $debv"
 	else
 		echo "==> $host: FAILED" >&2
