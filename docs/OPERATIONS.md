@@ -118,6 +118,35 @@ An upgrade restarts a running service. Removing the package keeps
 `/etc/mellomting`; purging deletes the configuration, auth files, state,
 and accounting log, but keeps the service account.
 
+### An edge for agents, from the Debian package
+
+An edge with a public name and an ACME certificate, which inference
+servers elsewhere attach to as [agents](#agents). As root on the edge,
+with ports 80 and 443 reachable from the internet:
+
+```sh
+apt-get install ./mellomting_<version>_<arch>.deb
+mellomting init --agents --host edge.example.org --acme
+systemctl enable --now mellomting
+mellomting key create gpu_lab --agent lab      # prints the agent key
+mellomting key create alice --models 'lab/*'   # a client key for its models
+```
+
+As root next to the inference server, here vLLM on port 8000:
+
+```sh
+apt-get install ./mellomting_<version>_<arch>.deb
+echo "$AGENT_KEY" | mellomting init --edge https://edge.example.org \
+  --server http://127.0.0.1:8000
+systemctl enable --now mellomting
+```
+
+`init --edge` checks the key with the edge before it writes
+`/etc/mellomting/agent.key`. A model the server calls `qwen3` appears on
+the edge as `lab/qwen3`; `mellomting top` on the edge shows the
+attachment. To change the key, replace `agent.key` and restart the
+service.
+
 ## API keys
 
 ```sh

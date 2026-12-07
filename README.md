@@ -57,7 +57,8 @@ client, with that key and a model returned by `/v1/models`.
 - Serve HTTPS with [your own certificate](docs/CONFIGURATION.md#listener-and-tls)
   or [Let's Encrypt](docs/OPERATIONS.md#acme-certificates).
 - Attach inference servers the proxy cannot dial, such as a GPU instance
-  behind NAT: [Agents](docs/OPERATIONS.md#agents).
+  behind NAT: [Agents](docs/OPERATIONS.md#agents), or step by step from
+  the Debian package: [An edge for agents](docs/OPERATIONS.md#an-edge-for-agents-from-the-debian-package).
 - Use it from opencode, pi or maki:
   [Coding agent integrations](contrib/README.md).
 
