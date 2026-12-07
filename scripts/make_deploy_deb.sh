@@ -2,8 +2,9 @@
 # Development deploy: build the Debian package (make deb) for the
 # architectures a hosts file names, and install it on each host with
 # one ssh command as root: the package goes over ssh's stdin into a
-# temporary file that apt-get installs. postinst restarts a running
-# service on an upgrade.
+# temporary file that is checked against the local SHA-256, then
+# installed with apt-get. postinst restarts a running service on an
+# upgrade.
 #
 #   scripts/make_deploy_deb.sh HOSTS_FILE
 #
@@ -63,16 +64,22 @@ show() {
 	echo "$line" >&2
 }
 
-# install is run on each host, the package on its stdin. The .deb
-# suffix is what makes apt-get read the argument as a file.
+# install is run on each host, the package on its stdin and its
+# SHA-256 in $sum, set before it. The .deb suffix is what makes apt-get
+# read the argument as a file.
 install='f=$(mktemp --suffix=.deb) || exit
 cat >"$f" &&
+echo "$sum  $f" | sha256sum -c --quiet &&
 DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --allow-downgrades \
 	-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$f"
 rc=$?
 rm -f "$f"
 exit $rc'
 
+
+sha256() {
+	if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
 
 need=$(printf '%s\n' "${arches[@]}" | sort -u | tr '\n' ' ')
 show make deb DEB_ARCHES="$need"
@@ -84,8 +91,10 @@ for i in "${!hosts[@]}"; do
 	host=${hosts[$i]}
 	deb=mellomting_${debv}_${arches[$i]}.deb
 	echo "==> $host: $deb"
-	show ssh "$host" "$install" "<" "dist/$deb"
-	if ssh "$host" "$install" <"dist/$deb"; then
+	sum=$(sha256 "dist/$deb")
+	[[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "dist/$deb: no SHA-256" >&2; exit 1; }
+	show ssh "$host" "sum=$sum; $install" "<" "dist/$deb"
+	if ssh "$host" "sum=$sum; $install" <"dist/$deb"; then
 		echo "==> $host: installed $debv"
 	else
 		echo "==> $host: FAILED" >&2
