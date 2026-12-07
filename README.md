@@ -49,6 +49,36 @@ curl http://127.0.0.1:8080/v1/models \
 Use `http://127.0.0.1:8080/v1` as the base URL in your OpenAI-compatible
 client, with that key and a model returned by `/v1/models`.
 
+## Quick start with agents
+
+An edge with a public name and a Let's Encrypt certificate, which
+inference servers elsewhere attach to as [agents](docs/OPERATIONS.md#agents),
+from the [Debian package](docs/OPERATIONS.md#debian-package). As root on
+the edge, with ports 80 and 443 reachable from the internet:
+
+```sh
+apt-get install ./mellomting_<version>_<arch>.deb
+mellomting init --agents --host edge.example.org --acme
+systemctl enable --now mellomting
+mellomting key create gpu_lab --agent lab      # prints the agent key
+mellomting key create alice --models 'lab/*'   # a client key for its models
+```
+
+As root next to the inference server, here vLLM on port 8000:
+
+```sh
+apt-get install ./mellomting_<version>_<arch>.deb
+echo "$AGENT_KEY" | mellomting init --edge https://edge.example.org \
+  --server http://127.0.0.1:8000
+systemctl enable --now mellomting
+```
+
+`init --edge` checks the key with the edge before it writes
+`/etc/mellomting/agent.key`. A model the server calls `qwen3` appears on
+the edge as `lab/qwen3`; `mellomting top` on the edge shows the
+attachment. To change the key, replace `agent.key` and restart the
+service.
+
 ## Next steps
 
 - Run it as a service: [systemd](docs/OPERATIONS.md#systemd),
@@ -57,8 +87,7 @@ client, with that key and a model returned by `/v1/models`.
 - Serve HTTPS with [your own certificate](docs/CONFIGURATION.md#listener-and-tls)
   or [Let's Encrypt](docs/OPERATIONS.md#acme-certificates).
 - Attach inference servers the proxy cannot dial, such as a GPU instance
-  behind NAT: [Agents](docs/OPERATIONS.md#agents), or step by step from
-  the Debian package: [An edge for agents](docs/OPERATIONS.md#an-edge-for-agents-from-the-debian-package).
+  behind NAT: [Agents](docs/OPERATIONS.md#agents).
 - Use it from opencode, pi or maki:
   [Coding agent integrations](contrib/README.md).
 
