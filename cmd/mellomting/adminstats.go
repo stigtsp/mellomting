@@ -210,6 +210,9 @@ func addMetrics(sg *stats.ServerGauge, r *backendmetrics.Reading) {
 	// vLLM, SGLang and llama.cpp, the engines with a queue, all count
 	// their prompt and generated tokens.
 	sg.HasTokens = true
+	if !r.At.IsZero() {
+		sg.ReadAt = r.At.UnixMilli()
+	}
 	sg.HasCache, sg.CacheHits, sg.CacheQueries, sg.CacheHitRate = r.HasCache, r.CacheHits, r.CacheQueries, r.CacheHitRate
 }
 

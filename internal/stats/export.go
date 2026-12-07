@@ -57,6 +57,7 @@ type BucketExport struct {
 	HasTokens bool                   `json:"has_tokens,omitempty"`
 	Prefill   uint32                 `json:"prefill,omitempty"`
 	Decode    uint32                 `json:"decode,omitempty"`
+	TokSpan   uint16                 `json:"tok_span,omitempty"`
 	Speed     *[speedBuckets]uint16  `json:"speed,omitempty"`
 	Home      uint32                 `json:"home,omitempty"`
 	Spill     uint32                 `json:"spill,omitempty"`
@@ -212,7 +213,7 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 			Running: b.running, Waiting: b.waiting, KV: b.kv, HasKV: b.hasKV,
 			Preempted: b.preempted, HasCache: b.hasCache, CacheHit: b.cacheHit, CacheQry: b.cacheQuery,
 			Home: b.home, Spill: b.spill,
-			HasTokens: b.hasTok, Prefill: b.prefill, Decode: b.decode,
+			HasTokens: b.hasTok, Prefill: b.prefill, Decode: b.decode, TokSpan: b.tokSpan,
 		}
 		if b.speed != ([speedBuckets]uint16{}) {
 			sp := b.speed
@@ -245,7 +246,7 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 	if dim == dimNames[dimServer] {
 		nowMin := now / 60
 		for k := int64(minuteSlots - 1); k >= 0; k-- {
-			if m := se.minutes[(nowMin-k)%minuteSlots]; m.min == nowMin-k && (m.prefill|m.decode|m.out != 0 || m.engine) {
+			if m := se.minutes[(nowMin-k)%minuteSlots]; m.min == nowMin-k {
 				out.Minutes = append(out.Minutes, MinuteExport{Minute: m.min, Prefill: m.prefill, Decode: m.decode, Out: m.out, Engine: m.engine})
 			}
 		}

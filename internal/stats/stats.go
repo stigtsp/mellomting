@@ -143,7 +143,11 @@ type ServerGauge struct {
 	GenerationTokens float64
 	// HasTokens is an engine that counts its prompt and generated
 	// tokens, so their per-second deltas are its prefill and decode.
-	HasTokens               bool
+	HasTokens bool
+	// ReadAt is when the engine was read, Unix milliseconds: a sample
+	// repeating a reading adds nothing, and a new one's deltas cover the
+	// time since the last. Zero takes each sample as a new reading.
+	ReadAt                  int64
 	HasCache                bool
 	CacheHits, CacheQueries float64
 	CacheHitRate            float64
@@ -224,6 +228,9 @@ type bucket struct {
 	cacheHit, cacheQuery uint32
 	hasTok               bool
 	prefill, decode      uint32
+	// tokSpan is the seconds prefill and decode cover: engines are read
+	// every few seconds, or later after a failed read.
+	tokSpan uint16
 	// speed counts streamed requests by decode speed, on speedEdges.
 	speed [speedBuckets]uint16
 	// Session affinity's placements, on the request's final server.
@@ -249,7 +256,11 @@ type series struct {
 	minutes [minuteSlots]minute
 }
 
-type counters struct{ preempt, prompt, gen, hits, queries float64 }
+type counters struct {
+	preempt, prompt, gen, hits, queries float64
+	// readAt and sec are when the reading was taken and sampled.
+	readAt, sec int64
+}
 
 // minuteSlots is how many minutes of token totals a server keeps: the
 // longest average top shows is 15 minutes.
@@ -556,6 +567,9 @@ func (s *Store) Sample(g Gauges) {
 			}
 			b.gauged = true
 			b.admitted, b.queued = clampU32(sg.Admitted), clampU32(sg.Queued)
+			// A minute a server existed counts toward its 15-minute
+			// mean, tokens or not.
+			se.minuteAt(sec)
 			if sg.HasMetrics {
 				b.metrics = true
 				b.running, b.waiting = clampU32(sg.Running), clampU32(sg.Waiting)
@@ -577,36 +591,50 @@ func (s *Store) Sample(g Gauges) {
 // sample. The first sample only sets the baseline, and a counter that
 // went back (the engine restarted) adds nothing that second.
 func (se *series) addCounters(b *bucket, sg ServerGauge) {
-	cur := counters{sg.Preemptions, sg.PromptTokens, sg.GenerationTokens, sg.CacheHits, sg.CacheQueries}
-	prev := se.prev
-	se.prev = &cur
 	b.hasCache = sg.HasCache
+	b.hasTok = b.hasTok || sg.HasTokens
+	prev := se.prev
+	if prev != nil && sg.ReadAt != 0 && sg.ReadAt == prev.readAt {
+		return
+	}
+	cur := counters{sg.Preemptions, sg.PromptTokens, sg.GenerationTokens, sg.CacheHits, sg.CacheQueries, sg.ReadAt, b.sec}
+	se.prev = &cur
 	if prev == nil {
 		return
 	}
+	span := cur.sec - prev.sec
+	if cur.readAt != 0 && prev.readAt != 0 {
+		span = (cur.readAt - prev.readAt + 500) / 1000
+	}
+	// Deltas add up: two samples can fall in one second.
+	add := func(dst *uint32, v uint32) { *dst = clampU32(int(*dst) + int(v)) }
 	delta := func(now, before float64) uint32 {
 		if now < before {
 			return 0
 		}
 		return clampU32(int(min(now-before, 1<<31)))
 	}
-	b.preempted = delta(cur.preempt, prev.preempt)
+	add(&b.preempted, delta(cur.preempt, prev.preempt))
 	if sg.HasTokens {
-		b.hasTok = true
-		b.prefill, b.decode = delta(cur.prompt, prev.prompt), delta(cur.gen, prev.gen)
+		p, d := delta(cur.prompt, prev.prompt), delta(cur.gen, prev.gen)
+		add(&b.prefill, p)
+		add(&b.decode, d)
+		b.tokSpan = uint16(min(int64(b.tokSpan)+max(span, 1), 1<<16-1))
 		m := se.minuteAt(b.sec)
 		m.engine = true
-		m.prefill += int64(b.prefill)
-		m.decode += int64(b.decode)
+		m.prefill += int64(p)
+		m.decode += int64(d)
 	}
 	if !sg.HasCache {
 		return
 	}
 	if cur.queries > 0 || prev.queries > 0 {
-		b.cacheHit, b.cacheQuery = delta(cur.hits, prev.hits), delta(cur.queries, prev.queries)
+		add(&b.cacheHit, delta(cur.hits, prev.hits))
+		add(&b.cacheQuery, delta(cur.queries, prev.queries))
 	} else {
 		q := delta(cur.prompt, prev.prompt)
-		b.cacheQuery, b.cacheHit = q, uint32(float64(q)*min(max(sg.CacheHitRate, 0), 1))
+		add(&b.cacheQuery, q)
+		add(&b.cacheHit, uint32(float64(q)*min(max(sg.CacheHitRate, 0), 1)))
 	}
 	b.cacheHit = min(b.cacheHit, b.cacheQuery)
 }

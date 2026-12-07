@@ -287,7 +287,7 @@ func (m *Model) modelLine(g serving) row {
 	case 1:
 		rep := g.reps[0]
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
-		dec, pre := m.serverTokCells(rep.s.name)
+		dec, pre := m.modelTokCells(g.model)
 		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
 	default:
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {fmt.Sprintf(" ×%d", len(g.reps)), dim}}, meter: -1}

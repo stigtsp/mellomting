@@ -499,3 +499,40 @@ func TestTokensAndStreamSpeed(t *testing.T) {
 		t.Fatal("minutes on a model series")
 	}
 }
+
+// A reading sampled again adds nothing; a new one covers the seconds
+// since the last, however late it comes, and two in one second add up.
+func TestTokenSpan(t *testing.T) {
+	s, c := newTestStore()
+	at := c.t.UnixMilli()
+	read := func(ms int64, gen float64) {
+		s.Sample(Gauges{Servers: map[string]ServerGauge{"gpu": {HasMetrics: true, HasTokens: true, GenerationTokens: gen, ReadAt: at + ms}}})
+	}
+	// The second just sampled, once complete.
+	bucket := func() BucketExport {
+		sec := c.t.Unix()
+		c.add(time.Second)
+		for _, b := range find(s.Since(0, 1<<20), "server", "gpu").Buckets {
+			if b.Seq == sec {
+				return b
+			}
+		}
+		t.Fatal("no bucket")
+		return BucketExport{}
+	}
+	read(0, 100)
+	c.add(time.Second)
+	read(0, 100)
+	if b := bucket(); !b.HasTokens || b.Decode != 0 || b.TokSpan != 0 {
+		t.Fatalf("repeated reading %+v", b)
+	}
+	read(5000, 600)
+	read(10000, 700)
+	if b := bucket(); b.Decode != 600 || b.TokSpan != 10 {
+		t.Fatalf("two readings in a second %+v", b)
+	}
+	read(40000, 3700)
+	if b := bucket(); b.Decode != 3000 || b.TokSpan != 30 {
+		t.Fatalf("after a gap %+v", b)
+	}
+}

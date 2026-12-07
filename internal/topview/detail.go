@@ -632,7 +632,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	if !m.engineTokens(h) {
 		dlabel = "output tok/s, at request end"
 	}
-	gs = append(gs, m.graph5m(dlabel, h, decodeEst, 141))
+	gs = append(gs, graph{label: dlabel, vals: m.tokSeries(h, true), color: term.Ansi256(141), end: m.seq, span: "last 5m"})
 	d := m.serverDecode(name)
 	p, hasPre := m.serverPrefill(name)
 	toks := tokenTable(d, p, hasPre)

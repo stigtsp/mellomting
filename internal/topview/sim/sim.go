@@ -217,6 +217,9 @@ func tokens(rate, t, p float64) float64 {
 func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 	l := load(s.now)
 	t := float64(s.now.Unix() - s.started.Unix())
+	// Engines are read every 5 seconds, as backendmetrics does.
+	t = math.Floor(t/5) * 5
+	readAt := s.started.UnixMilli() + int64(t)*1000
 	cpan := min(8, 4+int(l/18)+r.IntN(2))
 	return stats.Gauges{
 		GlobalInflight: s.inflight(),
@@ -229,12 +232,12 @@ func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 		Servers: map[string]stats.ServerGauge{
 			"gpu1": {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37), HasKV: true,
 				HasCache: true, CacheQueries: 5000 * t, CacheHits: 3550 * t,
-				HasTokens: true, PromptTokens: tokens(9800, t, 41), GenerationTokens: tokens(1400, t, 23)},
+				HasTokens: true, PromptTokens: tokens(9800, t, 41), GenerationTokens: tokens(1400, t, 23), ReadAt: readAt},
 			"agent-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94, HasKV: true,
 				Preemptions: s.preemptions(), HasCache: true, CacheQueries: 3000 * t, CacheHits: 1740 * t,
-				HasTokens: true, PromptTokens: tokens(4100, t, 53), GenerationTokens: tokens(690, t, 29)},
+				HasTokens: true, PromptTokens: tokens(4100, t, 53), GenerationTokens: tokens(690, t, 29), ReadAt: readAt},
 			"gpu2": {Admitted: 1, HasMetrics: true, Running: 1, KVPercent: 12, HasKV: true,
-				PromptTokens: 800 * t, HasCache: true, CacheHitRate: 0.64, HasTokens: true},
+				PromptTokens: 800 * t, HasCache: true, CacheHitRate: 0.64, HasTokens: true, ReadAt: readAt},
 			"ollama1": {Admitted: 2 + r.IntN(2)},
 			"edge2":   {Admitted: r.IntN(3)},
 		},

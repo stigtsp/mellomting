@@ -3,27 +3,60 @@ package topview
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"mellomting/internal/stats"
 	"mellomting/internal/topview/term"
 )
 
 // Token throughput. An engine that counts its tokens (vLLM, SGLang,
-// llama.cpp) gives prefill and decode as they happen: the per-second
-// deltas of its prompt and generated totals. One that does not (Ollama,
-// or a server without metrics) has only what the edge counts as each
-// request ends, so a long stream lands at once; that stands in for its
-// decode, marked ≈, and it has no prefill.
+// llama.cpp) gives prefill and decode as they happen: the deltas of its
+// prompt and generated totals, each covering the seconds since it was
+// last read. One that does not (Ollama, or a server without metrics)
+// has only what the edge counts as each request ends, so a long stream
+// lands at once; that stands in for its decode, marked ≈, and it has no
+// prefill. Which of the two a server's figures are is decided for the
+// server, never a second at a time: mixing them across a failed read
+// would count its tokens twice.
 
-func prefill(b *stats.BucketExport) float64 { return float64(b.Prefill) }
-
-// decodeEst is the engine's decode, or the edge's count of output
-// tokens for a server whose engine counts none.
-func decodeEst(b *stats.BucketExport) float64 {
-	if b.HasTokens {
-		return float64(b.Decode)
+// tokSeries is a server's decode or prefill each second of the window.
+// An engine's delta is spread over the seconds it covers, and its last
+// rate held until the next read is due, so a 10-second mean is not
+// three reads one time and one the next.
+func (m *Model) tokSeries(h *hist, decode bool) []float64 {
+	v := make([]float64, window)
+	if h == nil {
+		return v
 	}
-	return float64(b.TokensOut)
+	if !m.engineTokens(h) {
+		if decode {
+			return m.spark(h, tokOut)
+		}
+		return v
+	}
+	last, lastSpan, lastRate := -1, 0, 0.0
+	for i := range window {
+		b := h.at(m.seq - int64(window-1-i))
+		if b == nil || !b.HasTokens || b.TokSpan == 0 {
+			continue
+		}
+		d := float64(b.Prefill)
+		if decode {
+			d = float64(b.Decode)
+		}
+		span := int(b.TokSpan)
+		r := d / float64(span)
+		for j := max(0, i-span+1); j <= i; j++ {
+			v[j] = r
+		}
+		last, lastSpan, lastRate = i, span, r
+	}
+	if last >= 0 {
+		for j := last + 1; j < window && j <= last+lastSpan; j++ {
+			v[j] = lastRate
+		}
+	}
+	return v
 }
 
 // tokFigures are one throughput over several spans, tokens a second:
@@ -69,12 +102,12 @@ func figures(v []float64) tokFigures {
 const peakSpan = 10
 
 // engineTokens reports whether a server's engine counted its tokens in
-// the last minute.
+// the window.
 func (m *Model) engineTokens(h *hist) bool {
 	if h == nil {
 		return false
 	}
-	for k := range 60 {
+	for k := range window {
 		if b := h.at(m.seq - int64(k)); b != nil && b.HasTokens {
 			return true
 		}
@@ -91,6 +124,12 @@ func (m *Model) minutes15(h *hist, decode bool) float64 {
 	nowMin := m.seq / 60
 	var sum float64
 	oldest := int64(math.MaxInt64)
+	engine := false
+	for _, mn := range h.minutes {
+		if mn.Minute >= nowMin-14 && mn.Minute <= nowMin {
+			engine = engine || mn.Engine
+		}
+	}
 	for _, mn := range h.minutes {
 		if mn.Minute < nowMin-14 || mn.Minute > nowMin {
 			continue
@@ -99,7 +138,7 @@ func (m *Model) minutes15(h *hist, decode bool) float64 {
 		switch {
 		case !decode:
 			sum += float64(mn.Prefill)
-		case mn.Engine:
+		case engine:
 			sum += float64(mn.Decode)
 		default:
 			sum += float64(mn.Out)
@@ -115,7 +154,7 @@ func (m *Model) minutes15(h *hist, decode bool) float64 {
 // serverDecode and serverPrefill are a server's throughput.
 func (m *Model) serverDecode(name string) tokFigures {
 	h := m.get("server", name)
-	f := figures(m.spark(h, decodeEst))
+	f := figures(m.tokSeries(h, true))
 	f.m15 = m.minutes15(h, true)
 	f.estimated = !m.engineTokens(h)
 	return f
@@ -126,7 +165,7 @@ func (m *Model) serverPrefill(name string) (tokFigures, bool) {
 	if !m.engineTokens(h) {
 		return tokFigures{}, false
 	}
-	f := figures(m.spark(h, prefill))
+	f := figures(m.tokSeries(h, false))
 	f.m15 = m.minutes15(h, false)
 	return f, true
 }
@@ -137,10 +176,10 @@ func (m *Model) totalTokens() (decode, pre []float64) {
 	decode, pre = make([]float64, window), make([]float64, window)
 	for _, id := range m.ids("server") {
 		h := m.get("server", id)
-		for i, x := range m.spark(h, decodeEst) {
+		for i, x := range m.tokSeries(h, true) {
 			decode[i] += x
 		}
-		for i, x := range m.spark(h, prefill) {
+		for i, x := range m.tokSeries(h, false) {
 			pre[i] += x
 		}
 	}
@@ -164,18 +203,14 @@ func (m *Model) modelTokens(model string, decode bool) (tokFigures, bool) {
 		if share == 0 {
 			continue
 		}
-		f := decodeEst
-		if !decode {
-			if !m.engineTokens(sh) {
-				continue
-			}
-			f = prefill
+		if !decode && !m.engineTokens(sh) {
+			continue
 		}
 		any = true
 		if decode && !m.engineTokens(sh) {
 			estimated = true
 		}
-		for i, x := range m.spark(sh, f) {
+		for i, x := range m.tokSeries(sh, decode) {
 			sum[i] += share * x
 		}
 		f15 += share * m.minutes15(sh, decode)
@@ -198,11 +233,18 @@ func (m *Model) tokenShare(model, srv string, decode bool) float64 {
 	if !decode {
 		f = tokIn
 	}
-	all := m.sumWindow(m.get("server", srv), f)
-	if all <= 0 {
-		return 0
+	sh, rh := m.get("server", srv), m.get("replica", model+"\x00"+srv)
+	// Before any request has finished there (a long stream, or just
+	// after start), the requests sent there divide it instead.
+	for _, f := range []func(*stats.BucketExport) float64{f, attempted} {
+		if all := m.sumWindow(sh, f); all > 0 {
+			return min(m.sumWindow(rh, f)/all, 1)
+		}
 	}
-	return min(m.sumWindow(m.get("replica", model+"\x00"+srv), f)/all, 1)
+	if s != nil && len(s.models) > 0 {
+		return 1 / float64(len(s.models))
+	}
+	return 0
 }
 
 // streamSpeeds are the decode speeds of a series' streamed requests over
@@ -245,15 +287,10 @@ func (m *Model) streamSpeeds(h *hist) (p50, p95, slowest float64, n int) {
 		}
 		return edges[len(edges)-1]
 	}
-	for i, c := range counts {
-		if c > 0 {
-			if i < len(edges) {
-				slowest = edges[i]
-			} else {
-				slowest = edges[len(edges)-1]
-			}
-			break
-		}
+	i := slices.IndexFunc(counts, func(c float64) bool { return c > 0 })
+	slowest = math.Inf(1) // every stream in the open bucket
+	if i < len(edges) {
+		slowest = edges[i]
 	}
 	return at(0.5), at(0.95), slowest, n
 }
@@ -274,8 +311,12 @@ func (m *Model) speedLine(h *hist) line {
 	if n == 0 {
 		return nil
 	}
+	slow := "slowest <" + num(slowest)
+	if math.IsInf(slowest, 1) {
+		slow = "all ≥" + num(m.speedEdges[len(m.speedEdges)-1])
+	}
 	return line{{"per stream ", dim}, {fmt.Sprintf("p50 %s · p95 %s tok/s", num(p50), num(p95)), term.Style{}},
-		{fmt.Sprintf(" · slowest <%s · %s in 5m", num(slowest), num(float64(n))), dim}}
+		{fmt.Sprintf(" · %s · %s in 5m", slow, num(float64(n))), dim}}
 }
 
 // cacheTotals are the prompt tokens every server looked up in its prefix
@@ -290,7 +331,8 @@ func (m *Model) cacheTotals() (hit, query float64) {
 }
 
 // serverTokCells are a server's DECODE and PREFILL in Serving: the last
-// minute's mean, the whole server's as SLOTS is.
+// minute's mean, the whole server's as SLOTS is. A model row shows its
+// share instead (modelTokCells).
 func (m *Model) serverTokCells(name string) (cell, cell) {
 	d := m.serverDecode(name)
 	dec := tokCell(d.m1, d.estimated)
