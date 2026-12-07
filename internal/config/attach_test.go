@@ -207,3 +207,24 @@ func TestAttachMaxConcurrency(t *testing.T) {
 		}
 	}
 }
+
+// GPU figures are on by default and ride with the load reports: off with
+// them, and refused when asked for without them.
+func TestAttachGPUsKey(t *testing.T) {
+	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/agent.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
+	for _, c := range []struct {
+		extra string
+		on    bool
+	}{{"", true}, {"  gpus: false\n", false}, {"  metrics: false\n", false}, {"  gpus: false\n  metrics: false\n", false}} {
+		cfg, err := Parse([]byte(fmt.Sprintf(base, c.extra)))
+		if err != nil {
+			t.Fatalf("%q: %v", c.extra, err)
+		}
+		if cfg.Attach.GPUsEnabled() != c.on {
+			t.Errorf("%q: gpus %v", c.extra, !c.on)
+		}
+	}
+	if _, err := Parse([]byte(fmt.Sprintf(base, "  gpus: true\n  metrics: false\n"))); err == nil || !strings.Contains(err.Error(), "attach.gpus") {
+		t.Fatalf("gpus without metrics: %v", err)
+	}
+}

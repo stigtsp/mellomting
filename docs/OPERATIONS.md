@@ -429,6 +429,8 @@ explains the terms.
   `/api/ps` (Ollama); a server that publishes
   neither shows "no metrics". `metrics: false` on a server stops the
   reads, and an agent's operator can refuse with `attach.metrics: false`.
+  An agent's server detail adds its host's GPUs (`attach.gpus`), one row
+  each, with any GPU whose clocks are held down named below.
 - Serving puts each model over the servers that serve it, both by name,
   so rows stay put as traffic moves; colour, `STATE` and Attention mark
   what is wrong. A model's line sums its servers' slots. A server row

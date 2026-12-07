@@ -282,6 +282,7 @@ attach:
   # ca_file: /etc/mellomting/edge-ca.pem            # CAs for the edge (default: system roots)
   # insecure_edge: true                             # allow plain http off loopback
   # metrics: false                                  # refuse the edge's reads of the servers' load
+  # gpus: false                                     # keep the host's GPU figures out of them
   # max_concurrency: 1                              # requests each server takes at once (default: ask it)
 ```
 
@@ -293,6 +294,19 @@ the agent asks each server when it attaches: SGLang reports
 Ollama report nothing usable (`--max-num-seqs` and `OLLAMA_NUM_PARALLEL`
 are not exposed), so their servers get the edge's setting unless this is
 set. With `metrics: false` the server is not asked.
+
+`gpus` (on unless `metrics: false`) sends the host's GPU figures with the
+servers' load reports: busy, memory, temperature, power, clocks, why
+clocks are held down, ECC errors and the driver's version, read from
+`nvidia-smi` when it is on `PATH`. The agent starts it once, before the
+sandbox, and reads its loop output; a host without it logs nothing above
+debug, and a broken one (a driver upgraded without a reboot reports
+"Driver/library version mismatch") is one warning at startup. A child
+that exits is not started again until the agent restarts. Under the
+shipped systemd unit, `PrivateDevices=yes` hides `/dev/nvidia*`; an agent
+that should report its GPUs needs a drop-in (`systemctl edit mellomting`)
+with `PrivateDevices=no`. The unit's other settings leave `nvidia-smi`
+working.
 
 Run as anyone but root, `init --edge` writes these files under
 `~/.config/mellomting` instead; see [Operations](OPERATIONS.md#without-root).

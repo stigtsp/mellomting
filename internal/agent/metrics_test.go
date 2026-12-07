@@ -29,7 +29,7 @@ func TestAgentServesMetricsOnDemand(t *testing.T) {
 		}
 		return 404, nil, nil
 	}
-	h := metricsHandler(true, fetch)
+	h := metricsHandler(true, fetch, nil)
 	for _, path := range []string{MetricsPath, MetricsPath + "?" + metricsDetailQuery} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -53,7 +53,7 @@ func TestAgentMetricsRefused(t *testing.T) {
 	h := metricsHandler(false, func(context.Context, string, int64) (int, []byte, error) {
 		t.Fatal("read the local server although the operator refused")
 		return 0, nil, nil
-	})
+	}, nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, MetricsPath, nil))
 	if w.Code != http.StatusNotFound {

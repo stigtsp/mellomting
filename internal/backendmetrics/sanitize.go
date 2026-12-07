@@ -34,6 +34,7 @@ func Sanitize(r *Reading) error {
 		r.Loaded[i].ParameterSize = cleanShort(r.Loaded[i].ParameterSize)
 		r.Loaded[i].Quantization = cleanShort(r.Loaded[i].Quantization)
 	}
+	r.GPUs = sanitizeGPUs(r.GPUs)
 	if d := r.Detail; d != nil {
 		clamp(&d.KVTokens, &d.MaxRunning, &d.TTFTP50, &d.TTFTP95)
 		d.Version = cleanShort(d.Version)

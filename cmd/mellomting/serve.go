@@ -483,6 +483,16 @@ func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 	}
 	// Before the sandbox, which grants no state directory.
 	setInstances(attach, system, os.Getenv, log)
+	// Before the sandbox too, which grants no running of programs.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if cfg.Attach.GPUsEnabled() {
+		if w := agent.StartGPUWatch(ctx, log.With("component", "gpu")); w != nil {
+			for i := range attach {
+				attach[i].GPUs = w.Snapshot
+			}
+		}
+	}
 	err = dropLeftoverCapabilities(log)
 	if err == nil {
 		err = applySandbox(cfg, nil, log)

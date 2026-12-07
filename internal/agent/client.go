@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"mellomting/internal/backend"
+	"mellomting/internal/backendmetrics"
 	"mellomting/internal/discovery"
 	"mellomting/internal/modelinfo"
 )
@@ -56,6 +57,9 @@ type Options struct {
 	// Metrics lets the edge read the local server's load report
 	// (attach.metrics, default on).
 	Metrics bool
+	// GPUs is the host's latest GPU figures, sent with the server's
+	// report (attach.gpus); nil collects none.
+	GPUs func() []backendmetrics.GPU
 	// MaxConcurrency is attach.max_concurrency: sent to the edge as
 	// ConcurrencyHeader. 0 asks the server, and sends nothing when it
 	// does not say.
@@ -911,7 +915,7 @@ func backendHandler(o Options, st *stats) http.Handler {
 			_, _ = w.Write([]byte(`{"error":{"message":"agent backend unavailable","type":"api_error","code":"backend_unavailable"}}`))
 		},
 	}
-	metrics := metricsHandler(o.Metrics, localFetch(o))
+	metrics := metricsHandler(o.Metrics, localFetch(o), o.GPUs)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == MetricsPath {
 			metrics.ServeHTTP(w, r)

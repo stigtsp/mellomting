@@ -641,7 +641,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 		toks = append(toks, l)
 	}
 	return []section{{title: "LOAD", lines: load}, {title: "ENGINE", lines: engLines}, {title: "TOKENS", lines: toks},
-		{title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
+		gpuSection(s.metrics), {title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
 }
 
 func (f *frame) modelDetail(name string) ([]section, []graph) {

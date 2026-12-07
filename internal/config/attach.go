@@ -34,6 +34,9 @@ type Attach struct {
 	// load reports (PLAN §104): the agent's operator may not want the
 	// edge's to see them. Absent means on.
 	Metrics *bool `yaml:"metrics,omitempty"`
+	// GPUs false keeps the host's GPU figures (from nvidia-smi, when it
+	// is on PATH) out of those reports. Absent means on with metrics.
+	GPUs *bool `yaml:"gpus,omitempty"`
 	// MaxConcurrency is the requests each server takes at once, sent to
 	// the edge, which admits no more than that or its own
 	// agents.max_concurrency. 0 asks each server: SGLang and llama.cpp
@@ -44,6 +47,10 @@ type Attach struct {
 // MetricsEnabled reports whether the edge may read the local servers'
 // load reports.
 func (a *Attach) MetricsEnabled() bool { return a.Metrics == nil || *a.Metrics }
+
+// GPUsEnabled reports whether the agent reads its host's GPUs for the
+// edge: they travel with the load reports, so never without them.
+func (a *Attach) GPUsEnabled() bool { return a.MetricsEnabled() && (a.GPUs == nil || *a.GPUs) }
 
 // ServesClients reports whether the daemon runs the proxy: it does
 // unless it attaches, and a daemon that attaches does nothing else.
@@ -142,6 +149,9 @@ func validateAttach(a *Attach) []string {
 		case f.path != "" && !filepath.IsAbs(f.path):
 			errs = append(errs, "attach."+f.name+": must be an absolute path")
 		}
+	}
+	if a.GPUs != nil && *a.GPUs && !a.MetricsEnabled() {
+		errs = append(errs, "attach.gpus: true needs attach.metrics, which carries them")
 	}
 	if a.MaxConcurrency < 0 || a.MaxConcurrency > maxServerConcurrency {
 		errs = append(errs, fmt.Sprintf("attach.max_concurrency: must be between 1 and %d, or 0 to ask the server, got %d", maxServerConcurrency, a.MaxConcurrency))

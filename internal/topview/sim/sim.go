@@ -328,7 +328,8 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 		State: "serving", Models: []agent.Model{{Name: "chat-large", ContextLength: 131072}},
 		Admitted: 24, MaxConcurrency: 24, Streams: 24, Requests: 18342, Failures: 3,
 		Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: 6, Waiting: float64(s.labWaiting()), KVPercent: 94, HasKV: true,
-			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: s.preemptions(), HasCache: true, At: now},
+			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: s.preemptions(), HasCache: true, At: now,
+			GPUs: simGPUs(wave)},
 	}}
 	st.Requests = s.requests(r)
 	// Its own generator, so the frames drawn from r do not move.
@@ -464,4 +465,21 @@ func (s *Sim) WriteUsage(w io.Writer) error {
 		}
 	}
 	return bw.Flush()
+}
+
+// simGPUs is an eight-way H100 host, one GPU held at its power cap.
+func simGPUs(wave float64) []backendmetrics.GPU {
+	f := func(v float64) *float64 { return &v }
+	var gs []backendmetrics.GPU
+	for i := range 8 {
+		load := 88 + 10*math.Sin(wave/17+float64(i))
+		g := backendmetrics.GPU{Index: i, Name: "NVIDIA H100 80GB HBM3", Util: f(math.Round(load)), MemUtil: f(math.Round(load * 0.6)),
+			MemUsed: f(71.2e9), MemTotal: f(85.5e9), TempC: f(float64(64 + i)), PowerW: f(math.Round(5.5 * load)), PowerLimitW: f(700),
+			ClockMHz: f(1980), MaxClockMHz: f(1980), PState: "P0", ECCErrors: f(0), Driver: "580.95.05"}
+		if i == 5 {
+			g.TempC, g.PowerW, g.ClockMHz, g.Throttle = f(84), f(700), f(1755), backendmetrics.ThrottlePowerCap
+		}
+		gs = append(gs, g)
+	}
+	return gs
 }

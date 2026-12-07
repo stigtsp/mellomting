@@ -34,7 +34,10 @@ const (
 // The report's Detail goes only to an edge that asks with
 // metricsDetailQuery: older edges refuse unknown fields, and would
 // otherwise lose the whole report.
-func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
+//
+// GPUs go only to an edge that also sends GPUHeader, for the same
+// reason; gpus is nil when the agent collects none.
+func metricsHandler(enabled bool, fetch backendmetrics.Fetch, gpus func() []backendmetrics.GPU) http.Handler {
 	var mu sync.Mutex
 	var at time.Time
 	var reading *backendmetrics.Reading
@@ -63,6 +66,8 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
 		out := *reading
 		if r.URL.RawQuery != metricsDetailQuery {
 			out = out.Basic()
+		} else if gpus != nil && r.Header.Get(GPUHeader) == "1" {
+			out.GPUs = gpus()
 		}
 		body, err := json.Marshal(out)
 		if err != nil {
@@ -76,6 +81,11 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch) http.Handler {
 
 // metricsDetailQuery is how an edge asks for the report's Detail.
 const metricsDetailQuery = "detail=1"
+
+// GPUHeader, set to 1 beside metricsDetailQuery, is how an edge asks
+// for the host's GPUs. A header, not another query: an older agent
+// matches the query exactly and would drop Detail too.
+const GPUHeader = "Mellomting-GPUs"
 
 // localFetch reads the local server's own endpoints with its bearer
 // token, never the edge's.
@@ -161,6 +171,7 @@ func pollAgentMetrics(ctx context.Context, rt http.RoundTripper, a *attachment) 
 	if err != nil {
 		return backendmetrics.Retry
 	}
+	req.Header.Set(GPUHeader, "1")
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		a.metrics.Store(nil)

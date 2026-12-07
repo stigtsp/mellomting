@@ -4740,7 +4740,13 @@ only.
   relays. The poll bypasses admission and the attachment's counters; the
   reply is size-bounded, strictly decoded and clamped. `attach.metrics:
   false` lets the agent's operator refuse (404), and an older agent's 404
-  means no metrics.
+  means no metrics. An edge that also sends `Mellomting-GPUs: 1` gets the
+  host's GPUs from `nvidia-smi` (`attach.gpus`, on with metrics): a
+  header rather than another query, since an older agent matches the
+  query exactly. The agent starts `nvidia-smi` once in loop mode before
+  the sandbox, with a fixed argument list, no shell and an empty
+  environment, so the sandbox grants no exec, device or driver access;
+  the edge bounds the GPUs a report carries and clamps each figure.
 - An agent may send `Mellomting-Concurrency` when it attaches: the
   requests its server takes at once, from `attach.max_concurrency` or the
   server's own report. The edge gives that attachment the lower of the
