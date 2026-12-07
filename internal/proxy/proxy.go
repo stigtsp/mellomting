@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"strings"
@@ -130,11 +131,14 @@ var (
 
 // Proxy wires configuration, routing, and backend clients together.
 type Proxy struct {
-	router     *routing.Router
-	clients    map[string]*backend.Client
-	cfg        *config.Config
-	log        *slog.Logger
-	affinity   *affinity
+	router   *routing.Router
+	clients  map[string]*backend.Client
+	cfg      *config.Config
+	log      *slog.Logger
+	affinity *affinity
+	// sessionKey keys session digests; nil turns session affinity off
+	// (EnableSessionAffinity).
+	sessionKey []byte
 	budget     *budget
 	quota      *accounting.Quota  // token windows (PLAN §39); nil = disabled
 	acc        *accounting.Writer // JSONL writer (PLAN §42); nil = disabled
@@ -164,6 +168,12 @@ func (p *Proxy) SetAgents(a AgentClients) { p.agents = a }
 // SetStats records finished requests into st for `mellomting top`. It
 // is called once at startup; nil records nothing.
 func (p *Proxy) SetStats(st *stats.Store) { p.stats = st }
+
+// EnableSessionAffinity turns session affinity on, with key keying the
+// session digests: stable across restarts, so sessions keep their
+// replicas, and secret, so their placement cannot be computed from
+// outside (docs/SESSION_AFFINITY.md).
+func (p *Proxy) EnableSessionAffinity(key []byte) { p.sessionKey = key }
 
 // client returns the configured or attached backend client by name.
 func (p *Proxy) client(name string) (*backend.Client, bool) {
@@ -295,6 +305,9 @@ type result struct {
 	usage       accounting.Usage
 	usageStatus accounting.UsageStatus
 	reservation int64
+	// affinity is how the session placed the last attempt: "home",
+	// "spill" or "" (routing.Target.Affinity).
+	affinity string
 	// untrusted is set when the backend that answered is an attached
 	// agent. Recorded at forwarding time: by accounting time the agent
 	// may already be gone.
@@ -385,6 +398,7 @@ func (p *Proxy) finish(q *Req, o operation, start time.Time, out *result, live *
 		"tokens_total", out.usage.Total,
 		"usage_status", string(out.usageStatus),
 		"retry_count", out.retries,
+		"affinity", out.affinity,
 		"queue_ms", out.queued.Milliseconds(),
 		"error_class", out.class,
 	)
@@ -444,9 +458,10 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 		// excluded) a retryable last failure may be repeated in place.
 		backendName := t.backend
 		if backendName == "" {
-			selected, serr := p.router.Select(t.model, tried)
+			selected, serr := p.router.Select(t.model, tried, t.session)
 			if serr == nil {
 				backendName = selected.Backend
+				out.affinity = selected.Affinity
 			} else if lastFailed != "" {
 				// Only retryable failures reach the next selection.
 				backendName = lastFailed
@@ -506,6 +521,13 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 
 		live.Target(t.model, p.serverName(backendName))
 		live.Phase(inflight.PhaseQueued)
+		attemptHeaders := headers
+		if out.untrusted && t.token != "" {
+			// Only to attached agents: a configured server is a third
+			// party, with no use for it.
+			attemptHeaders = maps.Clone(headers)
+			attemptHeaders[backend.AffinityHeader] = []string{t.token}
+		}
 		attemptStart := time.Now()
 		var admittedAt time.Time
 		res, err := client.Forward(uctx, backend.Request{
@@ -513,7 +535,7 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 			Path:       t.path,
 			Body:       bd,
 			RetainBody: reservation.retain,
-			Headers:    headers,
+			Headers:    attemptHeaders,
 			Stream:     t.stream,
 			// The slot is held: what follows is the model thinking,
 			// not this daemon queueing.
@@ -704,6 +726,10 @@ type target struct {
 	body          []byte // raw body, relayed when fields is nil
 	reservation   int64
 	injectedUsage bool
+	// session is the session digest routing ranks replicas by, nil for
+	// none; token is what an attached agent is sent of it.
+	session []byte
+	token   string
 }
 
 // resolveTarget performs the shallow parse, the ACL and model-type
@@ -758,6 +784,15 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 					return t, &errPrevNotFound
 				}
 				t.backend = b
+			}
+		}
+		// Session affinity (docs/SESSION_AFFINITY.md) for generation
+		// only: embeddings and decisions keep no prefix cache across
+		// requests. A pinned continuation needs no placement.
+		if p.sessionKey != nil && o.generative() && t.backend == "" {
+			if id := sessionID(q.R, t.fields); id != "" {
+				t.session = sessionDigest(p.sessionKey, q.Key.ID, id)
+				t.token = agentToken(p.sessionKey, t.session)
 			}
 		}
 		return t, nil

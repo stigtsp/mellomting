@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"mellomting/internal/backend"
 	"mellomting/internal/discovery"
 	"mellomting/internal/modelinfo"
 )
@@ -47,6 +48,10 @@ type Options struct {
 	BackendRootCAs *x509.CertPool
 	// UserAgent identifies the agent in the attach request.
 	UserAgent string
+	// Instance is this machine's stable identity for this server, sent
+	// as InstanceHeader so the edge keeps the agent's sessions across a
+	// reattach; "" sends none.
+	Instance string
 	// Metrics lets the edge read the local server's load report
 	// (attach.metrics, default on).
 	Metrics bool
@@ -715,6 +720,9 @@ func handshake(ctx context.Context, o Options) (net.Conn, *bufio.Reader, error) 
 	if o.UserAgent != "" {
 		req.Header.Set("User-Agent", o.UserAgent)
 	}
+	if o.Instance != "" {
+		req.Header.Set(InstanceHeader, o.Instance)
+	}
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
 		return nil, nil, err
@@ -878,6 +886,9 @@ func backendHandler(o Options, st *stats) http.Handler {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(o.Backend)
 			pr.Out.Header.Del("Authorization")
+			// The edge's session token is for the agent's own placement
+			// across local servers, not for the server.
+			pr.Out.Header.Del(backend.AffinityHeader)
 			if o.BackendKey != "" {
 				pr.Out.Header.Set("Authorization", "Bearer "+o.BackendKey)
 			}

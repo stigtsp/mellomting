@@ -114,7 +114,7 @@ func TestAgentCannotSquatNames(t *testing.T) {
 	e.runAgent(t, "gpu2", counting.URL)
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		tg, err := e.router.Select("lab/m1", nil)
+		tg, err := e.router.Select("lab/m1", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestAgentCannotSquatNames(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	waitFor(t, "gpu2 to attach and be refused", func() bool { return listed.Load() >= 2 })
-	if tg, err := e.router.Select("lab/m1", nil); err != nil || tg.Backend != "agent-gpu-2" {
+	if tg, err := e.router.Select("lab/m1", nil, nil); err != nil || tg.Backend != "agent-gpu-2" {
 		t.Fatalf("lab/m1 routed to %v (%v) after gpu2's attempt", tg.Backend, err)
 	}
 }

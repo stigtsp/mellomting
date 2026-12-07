@@ -8,6 +8,8 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -124,7 +126,7 @@ func serveCmd(args []string) int {
 
 	if cfg.Attach != nil {
 		logs.Disable() // an attach-only daemon has no admin socket
-		return serveAttach(cfg, log)
+		return serveAttach(cfg, log, isSystemConfig(origin, resolved))
 	}
 
 	// Decided before the first bind, the admin socket's included: a cgo
@@ -472,13 +474,15 @@ func defaultSocketUnavailable(err error) bool {
 
 // serveAttach runs a daemon that attaches to an edge (PLAN §104): no
 // listener, keys or accounting, so nothing to reload on SIGHUP.
-func serveAttach(cfg *config.Config, log *slog.Logger) int {
+func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 	attach, err := attachOptions(cfg.Attach, log)
 	if err != nil {
 		log.Error("startup failed", "error_class", "startup")
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
 		return 1
 	}
+	// Before the sandbox, which grants no state directory.
+	setInstances(attach, system, os.Getenv, log)
 	err = dropLeftoverCapabilities(log)
 	if err == nil {
 		err = applySandbox(cfg, nil, log)
@@ -1210,15 +1214,15 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 	}
 
 	var agents *agent.Registry
-	router, err := routing.New(cfg, func(name string) int {
+	router, err := routing.New(cfg, func(name string) routing.Load {
 		c, ok := clients[name]
 		if !ok {
 			if agents != nil {
-				return agents.Inflight(name)
+				return agents.Load(name)
 			}
-			return 0
+			return routing.Load{}
 		}
-		return c.Inflight()
+		return routing.Load{Inflight: c.Inflight(), Admitted: c.Admitted(), Capacity: c.Capacity()}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("routing: %w", err)
@@ -1271,6 +1275,13 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 			_ = writer.Close()
 		}
 		return nil, fmt.Errorf("proxy: %w", err)
+	}
+	if cfg.Routing.SessionAffinityEnabled() {
+		// Derived from the pepper: secret, and stable across restarts,
+		// so a session finds its replica's cache again.
+		m := hmac.New(sha256.New, pepper)
+		m.Write([]byte("session-affinity-v1"))
+		prox.EnableSessionAffinity(m.Sum(nil))
 	}
 	api := httpapi.New(cfg, log, store, router, prox)
 	if cfg.Agents.Enabled {

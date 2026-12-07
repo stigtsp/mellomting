@@ -57,7 +57,7 @@ func TestReserveIsAtomicAtTheCap(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
-			if _, limit := g.Reserve(key, "127.0.0.1"); limit == "" {
+			if _, limit := g.Reserve(key, "127.0.0.1", ""); limit == "" {
 				ok.Add(1)
 			}
 		})

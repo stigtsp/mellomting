@@ -96,6 +96,9 @@ func TestParseMinimalConfigAppliesDefaults(t *testing.T) {
 		!cfg.Retry.JitterEnabled() {
 		t.Fatalf("retry defaults wrong: %+v", cfg.Retry)
 	}
+	if !cfg.Routing.SessionAffinityEnabled() {
+		t.Fatal("session affinity must default on")
+	}
 
 	b := cfg.Backends[defaultBackendName("qwen-coder", "qwen-a")]
 	if b.ConnectTimeout.Duration() != 3*time.Second ||
@@ -2142,5 +2145,18 @@ func TestNonfiniteLimits(t *testing.T) {
 				t.Errorf("%s=%s: %v", field, value, err)
 			}
 		}
+	}
+}
+
+func TestRoutingSessionAffinityOff(t *testing.T) {
+	cfg, err := Parse([]byte(validYAML + "\nrouting:\n  session_affinity: false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Routing.SessionAffinityEnabled() {
+		t.Fatal("session_affinity: false left it on")
+	}
+	if _, err := Parse([]byte(validYAML + "\nrouting:\n  sticky: true\n")); err == nil {
+		t.Fatal("unknown routing key accepted")
 	}
 }

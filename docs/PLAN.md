@@ -1056,6 +1056,10 @@ stickiness:
 
 Use rendezvous hashing rather than an unbounded session map where possible.
 
+Implemented as session affinity for `least-inflight` models, keyed by the
+client's own session ID rather than a configured header
+(`docs/SESSION_AFFINITY.md`, `routing.session_affinity`).
+
 Responses API affinity, described below, takes precedence over generic stickiness.
 
 ---

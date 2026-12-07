@@ -63,17 +63,17 @@ func agentProxy(t *testing.T, routes []string, agents func(*config.Config) fakeA
 	cfg.Agents = config.Agents{Enabled: true, MaxAttachments: 4, MaxAttachmentsPerKey: 4, MaxConcurrency: 4,
 		MaxModels: 4, QueueSize: 4, QueueTimeout: config.Duration(time.Second)}
 	table := agents(cfg)
-	router, err := routing.New(cfg, func(name string) int {
+	router, err := routing.New(cfg, func(name string) routing.Load {
 		if _, ok := table[name]; ok {
-			return 1
+			return routing.Load{Inflight: 1}
 		}
-		return 0
+		return routing.Load{}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range routes {
-		if err := router.AddDynamic("lab/m", name, discovery.Model{ID: "m"}, "AK"); err != nil {
+		if err := router.AddDynamic("lab/m", name, discovery.Model{ID: "m"}, "AK", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

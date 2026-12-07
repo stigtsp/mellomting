@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -68,6 +70,10 @@ func fakeBackend(t *testing.T, ids ...string) *httptest.Server {
 		case "/v1/chat/completions":
 			if r.Header.Get("Authorization") != "" {
 				http.Error(w, "credential leaked to backend", http.StatusBadRequest)
+				return
+			}
+			if r.Header.Get(backend.AffinityHeader) != "" {
+				http.Error(w, "edge session token leaked to backend", http.StatusBadRequest)
 				return
 			}
 			var req struct {
@@ -159,11 +165,11 @@ agents:
 		}
 		clients[name] = c
 	}
-	e.router, err = routing.New(cfg, func(name string) int {
+	e.router, err = routing.New(cfg, func(name string) routing.Load {
 		if c, ok := clients[name]; ok {
-			return c.Inflight()
+			return routing.Load{Inflight: c.Inflight()}
 		}
-		return e.registry.Inflight(name)
+		return e.registry.Load(name)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +178,7 @@ agents:
 	if err != nil {
 		t.Fatal(err)
 	}
+	prox.EnableSessionAffinity([]byte("test-session-key"))
 	api := httpapi.New(cfg, log, store, e.router, prox)
 	e.api = api
 	e.registry = agent.NewRegistry(cfg.Agents, e.router, cfg.Server.MaxResponseBytes, log)
@@ -192,6 +199,13 @@ agents:
 	return e
 }
 
+// instance is a stable instance ID per backend URL, as a real agent
+// derives one from its seed.
+func (e *edge) instance(backendURL string) string {
+	sum := sha256.Sum256([]byte(backendURL))
+	return hex.EncodeToString(sum[:16])
+}
+
 // runAgent attaches backend to the edge with the named key until the
 // test ends or the returned cancel is called.
 func (e *edge) runAgent(t *testing.T, keyName, backendURL string) context.CancelFunc {
@@ -208,7 +222,7 @@ func (e *edge) runAgentVia(t *testing.T, keyName, backendURL string, edgeURL *ur
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		agent.Run(ctx, agent.Options{Edge: edgeURL, Key: e.keys[keyName], Backend: b, Log: testsupport.DiscardLogger()})
+		agent.Run(ctx, agent.Options{Edge: edgeURL, Key: e.keys[keyName], Backend: b, Instance: e.instance(backendURL), Log: testsupport.DiscardLogger()})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return cancel

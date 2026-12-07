@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"mellomting/internal/agent"
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/systemd"
@@ -368,5 +370,60 @@ func TestAttachNextSteps(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The agent's seed is made once and reused, so each server's instance
+// survives a restart; servers get different instances, and a seed that
+// cannot be kept leaves the agents without one.
+func TestSetInstances(t *testing.T) {
+	state := t.TempDir()
+	getenv := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return state
+		}
+		return ""
+	}
+	mk := func() []agent.Options {
+		a, _ := url.Parse("http://127.0.0.1:8000")
+		b, _ := url.Parse("http://127.0.0.1:8001")
+		return []agent.Options{{Backend: a}, {Backend: b}}
+	}
+	first := mk()
+	setInstances(first, false, getenv, testsupport.DiscardLogger())
+	if !agent.ValidInstance(first[0].Instance) || !agent.ValidInstance(first[1].Instance) || first[0].Instance == first[1].Instance {
+		t.Fatalf("instances %q %q", first[0].Instance, first[1].Instance)
+	}
+	seedPath := filepath.Join(state, "mellomting", instanceFile)
+	st, err := os.Stat(seedPath)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("seed %v %v", st, err)
+	}
+	again := mk()
+	setInstances(again, false, getenv, testsupport.DiscardLogger())
+	if again[0].Instance != first[0].Instance || again[1].Instance != first[1].Instance {
+		t.Fatal("instances changed across a restart")
+	}
+
+	// Another machine (another seed) gets other instances for the same URLs.
+	other := t.TempDir()
+	elsewhere := mk()
+	setInstances(elsewhere, false, func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return other
+		}
+		return ""
+	}, testsupport.DiscardLogger())
+	if elsewhere[0].Instance == first[0].Instance {
+		t.Fatal("two machines share an instance")
+	}
+
+	if err := os.WriteFile(seedPath, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := mk()
+	setInstances(broken, false, getenv, testsupport.DiscardLogger())
+	if broken[0].Instance != "" {
+		t.Fatalf("instance %q from a bad seed", broken[0].Instance)
 	}
 }

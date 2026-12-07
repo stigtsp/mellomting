@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -13,6 +19,7 @@ import (
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
 	"mellomting/internal/securefile"
+	"mellomting/internal/systemd"
 	"mellomting/internal/version"
 )
 
@@ -70,6 +77,66 @@ func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]age
 		})
 	}
 	return opts, nil
+}
+
+// instanceFile holds this machine's agent seed in the state directory.
+const instanceFile = "agent-instance"
+
+// setInstances gives each server's agent its instance ID: a hash of a
+// random seed kept in the state directory and the server's URL, so it
+// survives restarts and differs between two machines that run the same
+// key against the same local URL. Without a seed the agents send none and
+// the edge ranks them by attachment, which a reattach changes.
+func setInstances(opts []agent.Options, system bool, getenv func(string) string, log *slog.Logger) {
+	dir := systemd.StateDir
+	if !system {
+		var err error
+		if dir, err = userStateDir(getenv); err != nil {
+			log.Warn("agent instance unavailable; sessions move on reattach", "error", err.Error())
+			return
+		}
+	}
+	seed, err := instanceSeed(filepath.Join(dir, instanceFile))
+	if err != nil {
+		log.Warn("agent instance unavailable; sessions move on reattach", "path", filepath.Join(dir, instanceFile), "error", err.Error())
+		return
+	}
+	for i := range opts {
+		sum := sha256.Sum256([]byte(seed + "\x00" + opts[i].Backend.String()))
+		opts[i].Instance = hex.EncodeToString(sum[:16])
+	}
+}
+
+// instanceSeed reads the seed at path, creating it on first use.
+func instanceSeed(path string) (string, error) {
+	data, err := securefile.Read(path, 256)
+	if err == nil {
+		if s := strings.TrimSpace(string(data)); len(s) >= 32 {
+			return s, nil
+		}
+		return "", errors.New("seed file is too short")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	seed := hex.EncodeToString(b)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return instanceSeed(path) // another agent wrote it first
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(seed + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return seed, err
 }
 
 func readCAFile(path string) (*x509.CertPool, error) {

@@ -130,11 +130,11 @@ func buildEnvWithUsers(t testing.TB, behaviour http.HandlerFunc, mod func(*confi
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := routing.New(cfg, func(name string) int {
+	router, err := routing.New(cfg, func(name string) routing.Load {
 		if name == "b1" {
-			return client.Inflight()
+			return routing.Load{Inflight: client.Inflight()}
 		}
-		return 0
+		return routing.Load{}
 	})
 	if err != nil {
 		t.Fatal(err)

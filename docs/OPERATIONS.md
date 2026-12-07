@@ -366,6 +366,10 @@ sudo journalctl -u mellomting -o cat | jq 'select(.msg == "request")'
   `none` is a request with no usage due.
 - `queue_ms` is the wait for a backend admission slot, summed over
   attempts.
+- `affinity` is `home` when the request reached its session's replica,
+  `spill` when that one was full and the next took it, and empty when it
+  was not placed by session ([Session affinity](SESSION_AFFINITY.md)). A
+  run of `spill` means the session's server is undersized for its share.
 
 Each bound that can expire has its own `error_class`, so a `504` or `503`
 names the setting to look at:

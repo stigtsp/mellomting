@@ -170,6 +170,7 @@ type sourceDoc struct {
 	Shutdown   Shutdown                `yaml:"shutdown"`
 	Responses  Responses               `yaml:"responses"`
 	Retry      Retry                   `yaml:"retry"`
+	Routing    Routing                 `yaml:"routing,omitempty"`
 	Agents     Agents                  `yaml:"agents,omitempty"`
 	Attach     *Attach                 `yaml:"attach,omitempty"`
 	Servers    map[string]sourceServer `yaml:"servers"`
@@ -209,6 +210,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		Shutdown:   doc.Shutdown,
 		Responses:  doc.Responses,
 		Retry:      doc.Retry,
+		Routing:    doc.Routing,
 		Agents:     doc.Agents,
 		Attach:     doc.Attach,
 		Backends:   make(map[string]Backend, len(doc.Servers)),
@@ -347,6 +349,7 @@ type effectiveDoc struct {
 	Shutdown   *Shutdown                  `yaml:"shutdown,omitempty"`
 	Responses  *Responses                 `yaml:"responses,omitempty"`
 	Retry      *Retry                     `yaml:"retry,omitempty"`
+	Routing    *Routing                   `yaml:"routing,omitempty"`
 	Agents     *Agents                    `yaml:"agents,omitempty"`
 	Attach     *Attach                    `yaml:"attach,omitempty"`
 	Servers    map[string]effectiveServer `yaml:"servers,omitempty"`
@@ -412,6 +415,7 @@ func effectiveSource(doc sourceDoc, cfg *Config) effectiveDoc {
 		Shutdown:   &cfg.Shutdown,
 		Responses:  &cfg.Responses,
 		Retry:      &cfg.Retry,
+		Routing:    &cfg.Routing,
 		Agents:     effectiveAgents(cfg.Agents),
 		Servers:    servers,
 		Models:     models,

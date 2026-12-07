@@ -20,15 +20,15 @@ func agentsOnlyRouter(t *testing.T) *Router {
 
 func TestDynamicModelsLifecycle(t *testing.T) {
 	r := agentsOnlyRouter(t)
-	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1"); err != nil {
+	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-b", discovery.Model{ID: "m1"}, "k1"); err != nil {
+	if err := r.AddDynamic("lab/m1", "agent-b", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
 	// Re-adding the same pair is a no-op, not a second replica.
-	_ = r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1")
-	if err := r.AddDynamic("lab/m2", "agent-a", discovery.Model{ID: "m2"}, "k1"); err != nil {
+	_ = r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", "")
+	if err := r.AddDynamic("lab/m2", "agent-a", discovery.Model{ID: "m2"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.List(); !slices.Equal(got, []string{"lab/m1", "lab/m2"}) {
@@ -42,13 +42,13 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for range 4 {
-		tg, err := r.Select("lab/m1", nil)
+		tg, err := r.Select("lab/m1", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		seen[tg.Backend] = true
 	}
-	if tg, err := r.Select("lab/m1", []string{"agent-a"}); err != nil || tg.Backend != "agent-b" {
+	if tg, err := r.Select("lab/m1", []string{"agent-a"}, nil); err != nil || tg.Backend != "agent-b" {
 		t.Fatalf("exclusion: %v %v", tg, err)
 	}
 
@@ -61,14 +61,14 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 	if r.Has("lab/m2") {
 		t.Fatal("a model whose only replica detached must disappear")
 	}
-	if tg, err := r.Select("lab/m1", nil); err != nil || tg.Backend != "agent-b" {
+	if tg, err := r.Select("lab/m1", nil, nil); err != nil || tg.Backend != "agent-b" {
 		t.Fatalf("remaining replica: %v %v", tg, err)
 	}
 	r.RemoveDynamic("agent-b")
 	if len(r.List()) != 0 || r.Has("lab/m1") {
 		t.Fatal("all attached models must be gone")
 	}
-	if _, err := r.Select("lab/m1", nil); !errors.Is(err, ErrUnknownModel) {
+	if _, err := r.Select("lab/m1", nil, nil); !errors.Is(err, ErrUnknownModel) {
 		t.Fatalf("Select after detach: %v", err)
 	}
 }
@@ -83,10 +83,10 @@ func TestDynamicCannotShadowStatic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1"); !errors.Is(err, ErrStaticModel) {
+	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", ""); !errors.Is(err, ErrStaticModel) {
 		t.Fatalf("got %v, want ErrStaticModel", err)
 	}
-	if tg, _ := r.Select("lab/m1", nil); tg.Backend != "b" {
+	if tg, _ := r.Select("lab/m1", nil, nil); tg.Backend != "b" {
 		t.Fatal("the static model must keep routing to its backend")
 	}
 }

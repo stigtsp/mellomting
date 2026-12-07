@@ -31,6 +31,10 @@ This summarizes the threats and limits defined in [the design](docs/PLAN.md).
    headers are bounded, its model names cannot shadow configured models or
    another key's, and attaching never makes the proxy dial out. Per
    deployment, short-lived agent keys are advised (PLAN §104.7).
+   A client's session ID steers which replica of a model it reaches, among
+   those its key may use and only when one has room; the placement is
+   keyed by the pepper, so it cannot be computed from outside to aim
+   sessions at one replica.
 
 5. Local users are untrusted unless they are root or the service account.
    The admin socket that `mellomting top` reads is on by default; it is

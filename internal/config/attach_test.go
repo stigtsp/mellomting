@@ -45,6 +45,7 @@ func TestAttachExcludesClientSections(t *testing.T) {
 		"accounting:\n  enabled: true\n",
 		"limits:\n  global_burst: 5\n",
 		"retry:\n  max_attempts: 2\n",
+		"routing:\n  session_affinity: false\n",
 		"security:\n  backend_network: {mode: any}\n",
 		"servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\n",
 	} {

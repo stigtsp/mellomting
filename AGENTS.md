@@ -287,8 +287,15 @@ has no key in the source schema, so a configuration naming it is refused by
 the strict decoder as an unknown field — that rejection is the whole
 mechanism, and there is no separate runtime check to keep in step with it.
 
-Remaining deferred work (later phases): optional stickiness (PLAN §20);
-defence-in-depth review (PLAN §98). (The §30 SIGHUP users-file reload is
+Session affinity (PLAN §20, `docs/SESSION_AFFINITY.md`): a
+`least-inflight` model places each request by the client's session ID
+(`prompt_cache_key` or a session header) with keyed rendezvous hashing,
+spilling to the next replica when the first has no free slot. Attached
+agents send a seeded instance ID so their sessions survive a reattach, and
+receive an opaque per-session token for spreading over several servers
+later. `routing.session_affinity: false` turns it off.
+
+Remaining deferred work (later phases): defence-in-depth review (PLAN §98). (The §30 SIGHUP users-file reload is
 implemented, and applies under every sandbox mode: the policy grants the
 users file's directory, not the inode a key mutation renames away.)
 

@@ -1,66 +1,85 @@
-# Session affinity for chat completions across replicas (open problem)
+# Session affinity
 
-**Status:** noted 2026-11-16 during the Brev pilot. Nothing is decided or
-implemented, and nothing here amends PLAN.md.
+Inference engines keep their prefix cache per replica. An agentic client
+re-sends the whole growing conversation on every turn, so a turn that
+reaches a different replica from the last one recomputes the prefix. On
+one vLLM replica in the Brev pilot (2026-11-16) 74% of prompt tokens were
+cache hits; with N replicas and no affinity about (N−1)/N of follow-up
+turns miss.
 
-## The problem
+## What is placed
 
-When several backends serve the same public model (for example 8
-data-parallel replicas of one model, each attached by its own agent), the
-proxy may route each request of a multi-turn conversation to a different
-replica.
+A generative request (chat completions, completions, Responses) to a
+`least-inflight` model with two or more eligible replicas is placed by its
+session ID, when it has one. Attached models are always `least-inflight`.
+`round-robin` and `single` keep their order: the operator chose them.
 
-Inference engines keep their **prefix cache per replica**. An agentic
-client (a code-review harness) re-sends the whole growing conversation on
-every turn, so performance depends heavily on the next turn reaching the
-replica that already holds the earlier turns:
+A Responses request with `previous_response_id` is pinned to the replica
+that holds the response (PLAN §21); the session plays no part.
 
-- **Measured on one replica** (vLLM, Ornith 1.5 122B, 2026-11-16): **74%
-  of prompt tokens were prefix-cache hits**. Effective prompt throughput was
-  21.4K tok/s against about 10K uncached, roughly halving prompt cost.
-- **With N replicas and no affinity,** about (N−1)/N of follow-up turns
-  miss the cache (7 in 8 for N = 8). The benefit is mostly lost.
+## The session ID
 
-## What exists today
+The first of these that is present, read from the client's request:
 
-`internal/proxy/affinity.go` (PLAN §21.1, §21.4) pins only **Responses
-API** stored responses: (key ID, response ID) maps to a backend, for
-`previous_response_id` follow-ups and retrieval. **Chat completions carry
-no conversation ID**, so they get no affinity. An attached agent's
-responses are pinned to one attachment, and every reattach is a new one,
-so they are "not found" after the agent reconnects or changes models
-(PLAN §104.2).
+1. the body's `prompt_cache_key`, if it is a non-empty string;
+2. the headers `X-Session-Affinity`, `X-Session-Id`, `Session-Id`,
+   `Agent-Session-Id`, in that order.
 
-## Options
+There is no common standard. `prompt_cache_key` is OpenAI's field and is
+sent by Codex, pi (Responses) and Zed; opencode sends `X-Session-Affinity`
+and `X-Session-Id`, Codex `session-id`, Goose `agent-session-id`. A value
+longer than 256 bytes is no session. The value is never logged, and it is
+scoped by API key: two keys sending the same ID are two sessions.
 
-1. **Client-side pinning, no code:** expose each replica under its own
-   public model name (`ns/model-r0` … `ns/model-r7`) and let the client
-   assign each conversation to one replica, for example by a hash of a work
-   item ID. This works today; the client carries the burden.
-2. **Opt-in affinity header:** the client sends a session identifier (for
-   example `X-Mellomting-Session` or the OpenAI `user` field). The proxy
-   hashes (key ID, session) to a backend among the healthy ones for that
-   model, and falls back when the backend leaves. Design questions:
-   - bounded table or stateless consistent hashing;
-   - behaviour when a backend detaches mid-session;
-   - the session value must never be logged in clear (hash it);
-   - it must never be usable to reach a backend the key may not use.
-3. **Prefix-hash routing:** hash the first N tokens or bytes (system
-   prompt plus first user message) and route on that. Transparent to
-   clients, but it needs body inspection before routing, interacts with
-   body limits and streaming, and can skew load when many conversations
-   share a prefix (they all go to one replica). Probably not worth it.
-4. **Engine-side routing** (for example a vLLM router with KV-aware
-   routing) in front of the replicas, with mellomting seeing a single
-   backend. It moves the problem out of mellomting, at the cost of another
-   component.
+## Placement
 
-Suggested order: use 1 for the pilot's CPAN run if data-parallel replicas
-are chosen. Consider 2 if replicated backends become a normal deployment.
-A single tensor-parallel backend (one replica) does not have the problem.
+The proxy derives a session digest, `HMAC(k, key ID ‖ 0 ‖ session ID)`,
+where `k = HMAC(pepper, "session-affinity-v1")`: stable across restarts,
+and not computable without the pepper. Replicas are ranked by rendezvous
+hashing of the digest with each replica's identity. The request goes to
+the first in that order with a free admission slot: `home` when that is
+the first, `spill` otherwise. With every slot taken it falls back to
+least-inflight.
+
+Rendezvous hashing keeps the effect of a change small: a replica that
+leaves moves only its own sessions, and one that joins takes a share
+without moving sessions between the others. A replica in cooldown, or
+already tried by a retry, is skipped like a full one.
+
+A configured replica's identity is its server name. An attached agent's is
+its instance ID, so its sessions survive a reattach: the agent keeps a
+random seed in its state directory (`agent-instance`) and sends
+`hex(sha256(seed ‖ 0 ‖ server URL)[:16])` as `Mellomting-Instance` when it
+attaches. An agent without a seed, or with an invalid ID, is placed by its
+attachment name and loses its sessions when it reconnects.
+
+The request log's `affinity` field is `home`, `spill`, or empty when the
+request was not placed by session.
+
+## Agents with several servers
+
+An agent relays one local server per attachment, so the edge places each.
+To let a future agent that spreads one attachment over several servers do
+the same, the edge sends attached agents `Mellomting-Affinity`: a token
+equal for the requests of one session, derived from the digest, and
+revealing neither the session ID nor the key. The agent strips it before
+its server; a configured server never receives it.
+
+## Limits
+
+- Placement does not weigh capacity: replicas of unequal size receive about
+  equal shares of sessions, and spill when the smaller fills.
+- A replica that fails enters cooldown, its sessions move to their second
+  choice, and they move back when it recovers: two cache misses per
+  session.
+- The raw `prompt_cache_key` stays in the body the backend receives, as
+  other request fields do. The session headers are read only by the proxy:
+  client headers are not forwarded.
+- `routing.session_affinity: false` turns placement off.
 
 ## How to measure
 
 vLLM exposes `vllm:prefix_cache_queries_total` and
-`vllm:prefix_cache_hits_total` per replica. Compare the hit rate with one
+`vllm:prefix_cache_hits_total` per replica, llama.cpp
+`llamacpp:prompt_tokens_cached_total`. Compare the hit rate with one
 replica against N replicas under the same client load.

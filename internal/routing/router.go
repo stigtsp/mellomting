@@ -7,6 +7,12 @@
 // its selection order is not deterministic across calls. There is no
 // latency learning in v1.
 //
+// Session affinity (docs/SESSION_AFFINITY.md): a least-inflight request
+// that carries a session digest goes to the replica its digest ranks
+// highest by rendezvous hashing, so a conversation's turns find the
+// engine's prefix cache, and to the next in rank while that one has no
+// free admission slot.
+//
 // Passive health (PLAN §70): a backend that fails at the connection
 // level is marked temporarily unavailable with an exponentially growing
 // cooldown that resets on the first observed success. The state is
@@ -14,6 +20,9 @@
 package routing
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -64,12 +73,26 @@ type Target struct {
 	Upstream string
 	// Type is "generation", "embedding", or "decision".
 	Type string
+	// Affinity is how a session digest placed the request: "home" on its
+	// first-ranked replica, "spill" on another, "" when it played no part.
+	Affinity string
+}
+
+// Load is a backend's admission state: Inflight counts queued and
+// admitted requests, Capacity the admission slots (0 when unknown).
+type Load struct {
+	Inflight, Admitted, Capacity int
 }
 
 // replica is one backend behind a public model.
 type replica struct {
 	name     string
 	upstream string
+	// affinity is what session affinity ranks the replica by: a stable
+	// identity, so a session keeps its replica across an agent's
+	// reattach, when its backend name changes. The backend name for
+	// configured replicas, whose names are stable.
+	affinity string
 	// card is what an attached replica's server reports of the model:
 	// its window and capabilities (PLAN §104, MODEL_METADATA_DESIGN §1).
 	// A configured replica's lives in Router.static, since it changes.
@@ -90,8 +113,8 @@ type Router struct {
 	models map[string]modelEntry
 	order  []string
 
-	health   *health
-	inflight func(backendName string) int
+	health *health
+	load   func(backendName string) Load
 
 	rrMu sync.Mutex
 	rr   map[string]uint64 // per-model round-robin counter
@@ -130,8 +153,9 @@ var (
 // serves it as card.ID (PLAN §104). owner is the agent key's ID:
 // attachments of the same key may serve one name, balanced
 // least-inflight; another key cannot join it. card carries what the
-// agent's server reports of the model.
-func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Model, owner string) error {
+// agent's server reports of the model. affinity is the attachment's
+// stable identity for session affinity, "" for the backend name.
+func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Model, owner, affinity string) error {
 	if _, ok := r.models[publicModel]; ok {
 		return ErrStaticModel
 	}
@@ -147,7 +171,7 @@ func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Mode
 	m.owner = owner
 	// Lookups keep their prefix after releasing dynMu. Appending leaves
 	// it intact, and RemoveDynamic copies the survivors on detach.
-	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, card: card})
+	m.replicas = append(m.replicas, replica{name: backendName, upstream: card.ID, card: card, affinity: cmp.Or(affinity, backendName)})
 	r.dyn[publicModel] = m
 	return nil
 }
@@ -251,20 +275,20 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 // New builds a Router from validated configuration (PLAN §93).
 // inflight reports current per-backend load for least-inflight; it may
 // be nil (treated as zero load).
-func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
+func New(cfg *config.Config, load func(string) Load) (*Router, error) {
 	if len(cfg.Models) == 0 && !cfg.Agents.Enabled {
 		return nil, errors.New("routing: at least one public model is required")
 	}
-	if inflight == nil {
-		inflight = func(string) int { return 0 }
+	if load == nil {
+		load = func(string) Load { return Load{} }
 	}
 	r := &Router{
-		models:   make(map[string]modelEntry, len(cfg.Models)),
-		rr:       make(map[string]uint64, len(cfg.Models)),
-		health:   newHealth(time.Now),
-		inflight: inflight,
-		dyn:      make(map[string]dynModel),
-		static:   make(map[string]discovery.Model),
+		models: make(map[string]modelEntry, len(cfg.Models)),
+		rr:     make(map[string]uint64, len(cfg.Models)),
+		health: newHealth(time.Now),
+		load:   load,
+		dyn:    make(map[string]dynModel),
+		static: make(map[string]discovery.Model),
 	}
 	names := make([]string, 0, len(cfg.Models))
 	for name, m := range cfg.Models {
@@ -283,7 +307,7 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 			if b.UpstreamModel == "" {
 				return nil, fmt.Errorf("routing: backend %q has no upstream_model", ref.Name)
 			}
-			reps = append(reps, replica{name: ref.Name, upstream: b.UpstreamModel})
+			reps = append(reps, replica{name: ref.Name, upstream: b.UpstreamModel, affinity: ref.Name})
 		}
 		r.models[name] = modelEntry{typ: m.Type, strategy: m.Strategy, replicas: reps, policy: m.Policy}
 		names = append(names, name)
@@ -295,8 +319,11 @@ func New(cfg *config.Config, inflight func(string) int) (*Router, error) {
 
 // Select picks the backend for one attempt of a request (PLAN §19, §22).
 // exclude removes the backends already tried for this request
-// (fallback never repeats a tried backend while others remain).
-func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
+// (fallback never repeats a tried backend while others remain). session
+// is the request's session digest, nil for none; only least-inflight
+// models use it, since the other strategies are the operator's explicit
+// choice of order.
+func (r *Router) Select(publicModel string, exclude []string, session []byte) (Target, error) {
 	entry, ok := r.lookup(publicModel)
 	if !ok {
 		return Target{}, ErrUnknownModel
@@ -325,11 +352,13 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 			}
 		}
 	case "least-inflight":
-		for i := pick + 1; i < len(entry.replicas); i++ {
-			if eligible(entry.replicas[i]) && r.inflight(entry.replicas[i].name) < r.inflight(entry.replicas[pick].name) {
-				pick = i
+		if len(session) > 0 {
+			if i, placed := r.bySession(entry.replicas, eligible, session); i >= 0 {
+				rep := entry.replicas[i]
+				return Target{PublicModel: publicModel, Backend: rep.name, Upstream: rep.upstream, Type: entry.typ, Affinity: placed}, nil
 			}
 		}
+		pick = r.leastInflight(entry.replicas, eligible, pick)
 	default:
 		// New validates the strategy against config.SupportedStrategies,
 		// but that coupling is one-directional: a name added there but
@@ -345,6 +374,74 @@ func (r *Router) Select(publicModel string, exclude []string) (Target, error) {
 		Upstream:    rep.upstream,
 		Type:        entry.typ,
 	}, nil
+}
+
+// leastInflight returns the eligible replica with the fewest requests,
+// the first in order on a tie; first is the first eligible one.
+func (r *Router) leastInflight(reps []replica, eligible func(replica) bool, first int) int {
+	pick := first
+	for i := first + 1; i < len(reps); i++ {
+		if eligible(reps[i]) && r.load(reps[i].name).Inflight < r.load(reps[pick].name).Inflight {
+			pick = i
+		}
+	}
+	return pick
+}
+
+// bySession ranks the eligible replicas for a session digest by
+// rendezvous hashing and returns the first with a free admission slot:
+// "home" when it is the top-ranked one, else "spill". With every slot
+// taken it returns the least-inflight replica, so a session never waits
+// in one queue while another replica idles. -1 when fewer than two are
+// eligible, where there is nothing to choose.
+//
+// Rendezvous hashing keeps no table and moves only the sessions of a
+// replica that leaves or joins. The digest is keyed, so the ranking
+// cannot be computed without the edge's secret.
+func (r *Router) bySession(reps []replica, eligible func(replica) bool, session []byte) (int, string) {
+	type ranked struct {
+		i     int
+		score uint64
+	}
+	var order []ranked
+	for i, rep := range reps {
+		if eligible(rep) {
+			order = append(order, ranked{i, affinityScore(session, rep.affinity)})
+		}
+	}
+	if len(order) < 2 {
+		return -1, ""
+	}
+	slices.SortFunc(order, func(a, b ranked) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		// Two attachments of one agent share an identity while the old
+		// one drains; the name keeps the order total.
+		return cmp.Or(cmp.Compare(reps[a.i].affinity, reps[b.i].affinity), cmp.Compare(reps[a.i].name, reps[b.i].name))
+	})
+	placed := func(i int) string {
+		if i == order[0].i {
+			return "home"
+		}
+		return "spill"
+	}
+	for _, o := range order {
+		if l := r.load(reps[o.i].name); l.Capacity <= 0 || l.Admitted < l.Capacity {
+			return o.i, placed(o.i)
+		}
+	}
+	i := r.leastInflight(reps, eligible, slices.IndexFunc(reps, eligible))
+	return i, placed(i)
+}
+
+// affinityScore is one replica's rendezvous score for a session digest.
+func affinityScore(session []byte, affinity string) uint64 {
+	h := sha256.New()
+	h.Write(session)
+	h.Write([]byte{0})
+	h.Write([]byte(affinity))
+	return binary.BigEndian.Uint64(h.Sum(nil))
 }
 
 // Has reports whether the public model exists.

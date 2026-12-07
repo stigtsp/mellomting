@@ -73,12 +73,16 @@ type Registry struct {
 }
 
 type attachment struct {
-	name     string
-	key      auth.Key // the record it authenticated with, for re-checks
-	keyID    string
-	keyName  string
-	ns       string
-	remote   string
+	name    string
+	key     auth.Key // the record it authenticated with, for re-checks
+	keyID   string
+	keyName string
+	ns      string
+	remote  string
+	// instance is the agent's stable identity for this server, from its
+	// attach request; "" from an agent that sends none. Session affinity
+	// ranks by it, so a reattach keeps the agent's sessions.
+	instance string
 	since    time.Time
 	conn     *trackedConn
 	tr       *http.Transport
@@ -94,6 +98,28 @@ type attachment struct {
 	reason   atomic.Pointer[string] // why the attachment ended, if it did
 	draining atomic.Bool            // no new requests routed to it
 	ready    chan struct{}          // closed once conn is set
+}
+
+// affinity is the attachment's identity for session affinity. An agent
+// can claim any instance, but only among its own key's attachments: no
+// other key's can serve the same model name (routing.ErrModelOwned).
+func (a *attachment) affinity() string { return a.instance }
+
+// InstanceHeader carries an agent's stable identity for one local server
+// on its attach request.
+const InstanceHeader = "Mellomting-Instance"
+
+// ValidInstance accepts what agents send: 32 lowercase hex characters.
+func ValidInstance(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // counters is what the edge observed on one attachment's transport.
@@ -195,12 +221,12 @@ func (g *Registry) Client(name string) (*backend.Client, bool) {
 	return a.client, true
 }
 
-// Inflight reports an attached agent's admitted plus queued requests.
-func (g *Registry) Inflight(name string) int {
+// Load reports an attached agent's admission state.
+func (g *Registry) Load(name string) routing.Load {
 	if c, ok := g.Client(name); ok {
-		return c.Inflight()
+		return routing.Load{Inflight: c.Inflight(), Admitted: c.Admitted(), Capacity: c.Capacity()}
 	}
-	return 0
+	return routing.Load{}
 }
 
 // Snapshot lists the attachments, oldest first.
@@ -323,8 +349,12 @@ type Reservation struct {
 
 // Reserve claims an attachment slot for key, or names the limit that
 // refuses it. The caps are checked and the slot taken under one lock, so
-// two agents racing for the last slot cannot both be upgraded.
-func (g *Registry) Reserve(key *auth.Key, remote string) (*Reservation, string) {
+// two agents racing for the last slot cannot both be upgraded. instance
+// is the agent's InstanceHeader, kept only when ValidInstance.
+func (g *Registry) Reserve(key *auth.Key, remote, instance string) (*Reservation, string) {
+	if !ValidInstance(instance) {
+		instance = ""
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if limit := g.fullLocked(key.ID); limit != "" {
@@ -338,6 +368,7 @@ func (g *Registry) Reserve(key *auth.Key, remote string) (*Reservation, string) 
 		keyName:  key.Name,
 		ns:       key.Agent,
 		remote:   remote,
+		instance: instance,
 		since:    time.Now(),
 		counters: &counters{},
 		ready:    make(chan struct{}),
@@ -432,7 +463,7 @@ func (g *Registry) serve(a *attachment) {
 		if m.public != "" {
 			// A register entry, validated with the key and again by
 			// filterRegister; the alias is the public name.
-			if err := g.router.AddDynamic(m.public, a.name, m.Model, a.keyID); err != nil {
+			if err := g.router.AddDynamic(m.public, a.name, m.Model, a.keyID, a.affinity()); err != nil {
 				g.log.Warn("agent model ignored", "agent", a.name, "model", m.public, "upstream", m.ID, "error", err)
 				ref.addModel(m.public, routeRefusal(err))
 				continue
@@ -457,7 +488,7 @@ func (g *Registry) serve(a *attachment) {
 			ref.addModel(public, "invalid model name")
 			continue
 		}
-		if err := g.router.AddDynamic(public, a.name, m.Model, a.keyID); err != nil {
+		if err := g.router.AddDynamic(public, a.name, m.Model, a.keyID, a.affinity()); err != nil {
 			g.log.Warn("agent model ignored", "agent", a.name, "model", public, "error", err)
 			ref.addModel(public, routeRefusal(err))
 			continue

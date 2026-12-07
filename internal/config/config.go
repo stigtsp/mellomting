@@ -60,6 +60,7 @@ type Config struct {
 	Shutdown   Shutdown           `yaml:"shutdown"`
 	Responses  Responses          `yaml:"responses"`
 	Retry      Retry              `yaml:"retry"`
+	Routing    Routing            `yaml:"routing,omitempty"`
 	Agents     Agents             `yaml:"agents,omitempty"`
 	Attach     *Attach            `yaml:"attach,omitempty"`
 	Backends   map[string]Backend `yaml:"backends"`
@@ -94,6 +95,20 @@ type Retry struct {
 
 // JitterEnabled reports whether backoff jitter is on (default true).
 func (r Retry) JitterEnabled() bool { return r.Jitter == nil || *r.Jitter }
+
+// Routing holds what steers replica choice beyond a model's strategy.
+type Routing struct {
+	// SessionAffinity keeps a conversation on one replica of a
+	// least-inflight model, by the session ID the client sends
+	// (docs/SESSION_AFFINITY.md). A nil pointer means the default (on);
+	// false is the operator's way to stop client input steering routing.
+	SessionAffinity *bool `yaml:"session_affinity,omitempty"`
+}
+
+// SessionAffinityEnabled reports whether session affinity is on.
+func (r Routing) SessionAffinityEnabled() bool {
+	return r.SessionAffinity == nil || *r.SessionAffinity
+}
 
 // Agents controls self-registering backends (PLAN §104): daemons
 // with an attach section that dial in with an agent key, attach over the

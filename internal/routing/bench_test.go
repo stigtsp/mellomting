@@ -24,13 +24,13 @@ func BenchmarkModelLookup(b *testing.B) {
 			Backends: []config.BackendRef{{Name: fmt.Sprintf("back-%d", i%50)}},
 		}
 	}
-	r, err := New(&config.Config{Backends: backends, Models: models}, func(string) int { return 0 })
+	r, err := New(&config.Config{Backends: backends, Models: models}, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		if _, err := r.Select(fmt.Sprintf("model-%d", i%200), nil); err != nil {
+		if _, err := r.Select(fmt.Sprintf("model-%d", i%200), nil, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -53,13 +53,13 @@ func BenchmarkBackendRouting(b *testing.B) {
 			"hot-model": {Type: "generation", Strategy: "round-robin", Backends: refs},
 		},
 	}
-	r, err := New(cfg, func(string) int { return 0 })
+	r, err := New(cfg, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := r.Select("hot-model", nil); err != nil {
+		if _, err := r.Select("hot-model", nil, nil); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -71,13 +71,13 @@ func BenchmarkAttachedRouting(b *testing.B) {
 		b.Fatal(err)
 	}
 	for i := range 8 {
-		if err := r.AddDynamic("lab/model", fmt.Sprint(i), discovery.Model{ID: "model"}, "owner"); err != nil {
+		if err := r.AddDynamic("lab/model", fmt.Sprint(i), discovery.Model{ID: "model"}, "owner", ""); err != nil {
 			b.Fatal(err)
 		}
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := r.Select("lab/model", nil); err != nil {
+		if _, err := r.Select("lab/model", nil, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

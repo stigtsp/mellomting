@@ -229,6 +229,15 @@ A queued request keeps its global and per-key in-flight slots until it is
 admitted or its client hangs up, so size `server.max_inflight_requests`
 against how long one stalled server can hold them.
 
+A `least-inflight` model keeps each conversation on one server, by the
+session ID its client sends, so the server's prefix cache is reused
+([Session affinity](SESSION_AFFINITY.md)). To route by load alone:
+
+```yaml
+routing:
+  session_affinity: false
+```
+
 ## Agents
 
 An agent attaches an inference server the proxy cannot reach, for example a

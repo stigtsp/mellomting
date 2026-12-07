@@ -78,7 +78,7 @@ func attachExcludes(doc sourceDoc) []string {
 		v    any
 	}{
 		{"server", doc.Server}, {"auth", doc.Auth}, {"accounting", doc.Accounting},
-		{"limits", doc.Limits}, {"responses", doc.Responses}, {"retry", doc.Retry},
+		{"limits", doc.Limits}, {"responses", doc.Responses}, {"retry", doc.Retry}, {"routing", doc.Routing},
 		{"agents", doc.Agents}, {"servers", doc.Servers}, {"models", doc.Models},
 		{"security.backend_network", doc.Security.BackendNetwork},
 	}

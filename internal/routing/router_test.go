@@ -34,19 +34,19 @@ func testConfig() *config.Config {
 
 func TestSelectLeastInflight(t *testing.T) {
 	t.Parallel()
-	r, err := New(testConfig(), func(name string) int {
+	r, err := New(testConfig(), func(name string) Load {
 		switch name {
 		case "back-a":
-			return 7
+			return Load{Inflight: 7}
 		case "back-b":
-			return 2
+			return Load{Inflight: 2}
 		}
-		return 0
+		return Load{}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t1, err := r.Select("qwen-coder", nil)
+	t1, err := r.Select("qwen-coder", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,8 @@ func TestSelectLeastInflight(t *testing.T) {
 	}
 
 	// Ties resolve to the earlier configuration position.
-	r2, _ := New(testConfig(), func(string) int { return 3 })
-	tie, _ := r2.Select("qwen-coder", nil)
+	r2, _ := New(testConfig(), func(string) Load { return Load{Inflight: 3} })
+	tie, _ := r2.Select("qwen-coder", nil, nil)
 	if tie.Backend != "back-a" {
 		t.Fatalf("tie-break = %q, want back-a", tie.Backend)
 	}
@@ -83,7 +83,7 @@ func TestSelectRoundRobin(t *testing.T) {
 	}
 	want := []string{"back-a", "back-b", "back-a", "back-b"}
 	for i, w := range want {
-		t1, err := r.Select("m", nil)
+		t1, err := r.Select("m", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,14 +99,14 @@ func TestSelectExcludeAndNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t1, err := r.Select("qwen-coder", []string{"back-a"})
+	t1, err := r.Select("qwen-coder", []string{"back-a"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if t1.Backend != "back-b" {
 		t.Fatalf("exclude back-a -> %q, want back-b", t1.Backend)
 	}
-	if _, err := r.Select("qwen-coder", []string{"back-a", "back-b"}); err != ErrNoEligibleBackend {
+	if _, err := r.Select("qwen-coder", []string{"back-a", "back-b"}, nil); err != ErrNoEligibleBackend {
 		t.Fatalf("all excluded: err = %v", err)
 	}
 }
@@ -158,7 +158,7 @@ func TestHealthExcludesFromSelection(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r.health = newHealth(func() time.Time { return now })
 
-	t1, err := r.Select("qwen-coder", nil)
+	t1, err := r.Select("qwen-coder", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestHealthExcludesFromSelection(t *testing.T) {
 	}
 
 	r.RecordFailure("back-a")
-	t2, err := r.Select("qwen-coder", nil)
+	t2, err := r.Select("qwen-coder", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,13 +177,13 @@ func TestHealthExcludesFromSelection(t *testing.T) {
 
 	// Both cooling down: nothing selectable.
 	r.RecordFailure("back-b")
-	if _, err := r.Select("qwen-coder", nil); err != ErrNoEligibleBackend {
+	if _, err := r.Select("qwen-coder", nil, nil); err != ErrNoEligibleBackend {
 		t.Fatalf("all cooling: err = %v", err)
 	}
 
 	// Success re-admits.
 	r.RecordSuccess("back-a")
-	t3, _ := r.Select("qwen-coder", []string{"back-b"})
+	t3, _ := r.Select("qwen-coder", []string{"back-b"}, nil)
 	if t3.Backend != "back-a" {
 		t.Fatalf("after success = %q, want back-a", t3.Backend)
 	}
@@ -195,11 +195,11 @@ func TestSelectUnknownAndAccessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Select("nope", nil); err != ErrUnknownModel {
+	if _, err := r.Select("nope", nil, nil); err != ErrUnknownModel {
 		t.Fatalf("err = %v", err)
 	}
 	// provider/model syntax must not implicitly resolve.
-	if _, err := r.Select("provider/qwen-coder", nil); err != ErrUnknownModel {
+	if _, err := r.Select("provider/qwen-coder", nil, nil); err != ErrUnknownModel {
 		t.Fatalf("provider/model syntax accepted: %v", err)
 	}
 	if r.Has("qwen-coder") != true || r.Has("nope") != false {
@@ -310,12 +310,12 @@ func TestRoundRobinFairWhenCandidatesShrink(t *testing.T) {
 	const requests = 600
 	counts := map[string]int{}
 	for range requests {
-		first, err := r.Select("m", nil)
+		first, err := r.Select("m", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		counts[first.Backend]++
-		second, err := r.Select("m", []string{first.Backend})
+		second, err := r.Select("m", []string{first.Backend}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -355,7 +355,7 @@ func TestUnimplementedStrategyIsNotSilent(t *testing.T) {
 	e.strategy = "not-implemented"
 	r.models["m"] = e
 
-	if _, err := r.Select("m", []string{"A"}); err == nil {
+	if _, err := r.Select("m", []string{"A"}, nil); err == nil {
 		t.Fatal("Select accepted an unimplemented strategy instead of failing closed")
 	}
 }

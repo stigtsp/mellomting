@@ -828,6 +828,16 @@ func (c *Client) Inflight() int {
 // Admitted reports the requests holding an admission slot.
 func (c *Client) Admitted() int { return len(c.adm.conc) }
 
+// AffinityHeader carries a relayed request's session token from an edge
+// to an attached agent: equal for requests of one session, and unrelated
+// to the client's session ID and key. An agent placing requests across
+// several local servers can keep a session on one; it strips the header
+// before the server.
+const AffinityHeader = "Mellomting-Affinity"
+
+// Capacity reports the admission slots, max_concurrency.
+func (c *Client) Capacity() int { return cap(c.adm.conc) }
+
 // Queued reports the requests waiting for an admission slot.
 func (c *Client) Queued() int { return len(c.adm.queue) }
 

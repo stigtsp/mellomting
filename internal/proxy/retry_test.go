@@ -95,12 +95,12 @@ func newDualEnvStrategyIdle(t *testing.T, strategy string, maxAttempts int, idle
 		t.Fatal(err)
 	}
 	clients := map[string]*backend.Client{"b1": cl1, "b2": cl2}
-	router, err := routing.New(cfg, func(name string) int {
+	router, err := routing.New(cfg, func(name string) routing.Load {
 		c, ok := clients[name]
 		if !ok {
-			return 0
+			return routing.Load{}
 		}
-		return c.Inflight()
+		return routing.Load{Inflight: c.Inflight()}
 	})
 	if err != nil {
 		t.Fatal(err)

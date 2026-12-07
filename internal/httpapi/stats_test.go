@@ -51,7 +51,7 @@ func refusalEnv(t *testing.T, lim auth.KeyLimits) (*Server, *stats.Store, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := routing.New(cfg, func(string) int { return 0 })
+	router, err := routing.New(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

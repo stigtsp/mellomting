@@ -100,6 +100,14 @@ opens a new one per probe.
 `weighted-round-robin` and `weighted-least-inflight` are refused: servers
 carry no weight. Use `round-robin` and `least-inflight`.
 
+## Session IDs
+
+Session affinity reads `prompt_cache_key` from the body, then the headers
+`X-Session-Affinity`, `X-Session-Id`, `Session-Id` and `Agent-Session-Id`
+(surveyed 2026-12: opencode, Codex, pi, Goose, Zed;
+[SESSION_AFFINITY.md](SESSION_AFFINITY.md)). Claude Code's
+`X-Claude-Code-Session-Id` is sent only to Anthropic's API and is not read.
+
 ## SystemOne decision endpoint
 
 `POST /v1/systemone` serves a decision model (`type: decision` in the

@@ -45,10 +45,10 @@ func TestInfoAggregatesReplicas(t *testing.T) {
 		t.Fatalf("after forgetting b: %+v", got)
 	}
 
-	if err := r.AddDynamic("lab/x", "agent-1", discovery.Model{ID: "x", ContextLength: 16384}, "k"); err != nil {
+	if err := r.AddDynamic("lab/x", "agent-1", discovery.Model{ID: "x", ContextLength: 16384}, "k", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/x", "agent-2", discovery.Model{ID: "x", ContextLength: 32768, Caps: discovery.Capabilities{Known: true, Reasoning: true}}, "k"); err != nil {
+	if err := r.AddDynamic("lab/x", "agent-2", discovery.Model{ID: "x", ContextLength: 32768, Caps: discovery.Capabilities{Known: true, Reasoning: true}}, "k", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.Info("lab/x"); got.ContextLength != 16384 || !got.Caps.Reasoning || got.Type != "" {
