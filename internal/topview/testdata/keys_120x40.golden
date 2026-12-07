@@ -1,9 +1,9 @@
 ╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
-│ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     tok/s            55.7k           ⣀   ⣤⣤⡀           ↑200k  │
-│ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         in 44.3k · out 11.4k     ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣶⣦⣤⣤⣤⣶⣤⣄⣤⣤        │
-│ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    refused/s            5     ⣤        ⡀⣰⣀⡀  ⢀    ⣠   ↑10    │
-│ in 214.1k · out 80.5k    ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤         ← concurrent_requests    ⣿⣶⣿⣿⣶⣤⣀⣶⣠⣤⣰⣧⣿⣿⣿⣿⣦⣾⣄⣠⣀⣴⣿⣶⣿        │
-│ refused 5/s mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · failed 0.6/s       │
+│ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     decode tok/s      4.3k             ⢀⢀⣄⣴⡀⡀          ↑10k   │
+│ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.4k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
+│ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    12.3k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │
+│ in 214.1k · out 80.5k    ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤         66% cached · 1m 15.3k    ⣿⣿⣶⣶⣶⣶⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        │
+│ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Keys · 5 · sort refused├─────────────────────────────────────────────────────────────────────────────────────────────╮
 │  KEY             INFLIGHT          REQ/S REFUSED/MIN              TOK/S    P50 QUOTA       AT LIMIT LAST 5M          │
@@ -31,10 +31,10 @@
 │ refused 5m concurrent_requests 980                                               ⢀⣀⣇⡆⢀⣤ ⣠⣠⣿⣿⣷⣶⣤⣴⣾⣿⣿⣿⣤⡇⣆              │
 │ failed 5m backend_timeout 31                                                  ⢀⣦⣾⣿⣿⣿⣿⣾⣿⣷⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣤⣀⢀⣤⣴⣴⣦⣤⣦⣀⣀⣶⣾ │
 │                                                                               ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ │
-│ LIMITS                                                              refused/s · last 5m · ↑8                         │
-│ concurrent_requests 8/8 in flight (at limit 100% of 5m)                                           ⢀                  │
-│ requests_per_second 10 burst 20                                                ⡄ ⢀ ⡆⡄          ⡀  ⣼⣼⡄⡆⡀            ⣄ │
-│                                                                               ⢀⣿⣶⢸⣷⣷⡇⣀      ⢀  ⣷⣀⣿⣿⣿⣷⣇⣇          ⢀⣶⣿ │
-│ LATENCY                                                                       ⢸⣿⣿⣿⣿⣿⣿⣿⣧⣤   ⢠⢸⡆⣼⣿⣿⣿⣿⣿⣿⣿⣿⣸⣧⡄   ⢀⢰⣼⣠⣼⣿⣿ │
-│ duration   p50 21s · p95 54s · p99 58s                                        ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣸⣶⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣼⣆⣼⣿⣿⣿⣿⣿⣿ │
+│ LIMITS                                                              tok/s · last 5m · ↑80k                           │
+│ concurrent_requests 8/8 in flight (at limit 100% of 5m)                                          ⣰ ⡀                 │
+│ requests_per_second 10 burst 20                                                           ⣰⣀⡄   ⢰⣿⣿⡇                 │
+│                                                                                  ⢀⣠⡆⡀ ⣤ ⣼⣼⣿⣿⣷⣿⣦⣰⣾⣿⣿⣿⣄⡆⣄              │
+│ LATENCY                                                                        ⡀⣼⣼⣿⣿⣷⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣄⢀⢀⣤⣴⣾⣦⣤⣆  ⣤⣠ │
+│ duration   p50 21s · p95 54s · p99 58s                                        ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿ │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  s sort  / filter  r redact  p pause  ? help  q quit ├──────────────────╯

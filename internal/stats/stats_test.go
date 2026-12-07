@@ -448,3 +448,54 @@ func TestEngineCounterDeltas(t *testing.T) {
 		t.Fatalf("ratio engine %+v", b)
 	}
 }
+
+// An engine's token counters become its prefill and decode each second,
+// summed by minute with the edge's own count of output tokens; a
+// streamed request is counted by its decode speed.
+func TestTokensAndStreamSpeed(t *testing.T) {
+	s, c := newTestStore()
+	tok := func(prompt, gen float64) {
+		s.Sample(Gauges{Servers: map[string]ServerGauge{"gpu": {HasMetrics: true, HasTokens: true, PromptTokens: prompt, GenerationTokens: gen}}})
+		c.add(time.Second)
+	}
+	tok(1000, 500)
+	tok(1600, 700)
+	s.Record(Sample{Model: "m", Server: "gpu", Status: 200, TokensOut: 101, Stream: true, TTFB: time.Second, Duration: 3 * time.Second})
+	s.Record(Sample{Model: "m", Server: "gpu", Status: 200, TokensOut: 101, TTFB: time.Second, Duration: 3 * time.Second})
+	c.add(time.Second)
+	e := s.Since(0, 1<<20)
+	gpu := find(e, "server", "gpu")
+	var prefill, decode uint32
+	var streams int
+	for _, b := range gpu.Buckets {
+		prefill += b.Prefill
+		decode += b.Decode
+		if b.Speed != nil {
+			for i, n := range b.Speed {
+				streams += int(n)
+				if n > 0 && speedEdges[i] != 50 {
+					t.Fatalf("100 tokens in 2s counted at %v tok/s", speedEdges[i])
+				}
+			}
+		}
+		if b.Decode > 0 && !b.HasTokens {
+			t.Fatal("tokens without HasTokens")
+		}
+	}
+	if prefill != 600 || decode != 200 || streams != 1 {
+		t.Fatalf("prefill %d decode %d streams %d", prefill, decode, streams)
+	}
+	if len(gpu.Minutes) == 0 {
+		t.Fatal("no minutes")
+	}
+	var mp, md, mo int64
+	for _, m := range gpu.Minutes {
+		mp, md, mo = mp+m.Prefill, md+m.Decode, mo+m.Out
+	}
+	if mp != 600 || md != 200 || mo != 202 || !gpu.Minutes[len(gpu.Minutes)-1].Engine {
+		t.Fatalf("minutes %+v", gpu.Minutes)
+	}
+	if find(e, "model", "m").Minutes != nil {
+		t.Fatal("minutes on a model series")
+	}
+}

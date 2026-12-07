@@ -135,6 +135,9 @@ const (
 type section struct {
 	title string
 	lines []line
+	// wide is drawn across the whole pane below the columns: a table
+	// too wide for one.
+	wide bool
 }
 
 // sections draws a detail's text: in two columns when the pane is wide
@@ -143,6 +146,11 @@ type section struct {
 // shortest.
 func (f *frame) sections(x, y, w, h int, secs []section) {
 	secs = slices.DeleteFunc(slices.Clone(secs), func(s section) bool { return len(s.lines) == 0 })
+	var wide []section
+	if w >= 110 {
+		wide = slices.DeleteFunc(slices.Clone(secs), func(s section) bool { return !s.wide })
+		secs = slices.DeleteFunc(secs, func(s section) bool { return s.wide })
+	}
 	height := func(s section) int {
 		if s.title == "" {
 			return len(s.lines)
@@ -174,15 +182,11 @@ func (f *frame) sections(x, y, w, h int, secs []section) {
 	}
 	const gap = 4
 	cw := (w - gap*(ncol-1)) / ncol
-	col, used := 0, 0
-	for i, s := range secs {
-		if i == split {
-			col, used = 1, 0
-		}
+	col, used, tallest := 0, 0, 0
+	draw := func(cx, cw int, s section) {
 		if used > 0 {
 			used++ // a blank line between sections
 		}
-		cx := x + col*(cw+gap)
 		if s.title != "" {
 			if used < h {
 				f.put(cx, y+used, cw, s.title, term.Style{Bold: true}, false)
@@ -204,6 +208,16 @@ func (f *frame) sections(x, y, w, h int, secs []section) {
 			}
 			used++
 		}
+	}
+	for i, s := range secs {
+		if i == split {
+			tallest, col, used = max(tallest, used), 1, 0
+		}
+		draw(x+col*(cw+gap), cw, s)
+	}
+	used = max(tallest, used)
+	for _, s := range wide {
+		draw(x, w, s)
 	}
 }
 
@@ -519,8 +533,8 @@ func (f *frame) keyDetail(id string) ([]section, []graph) {
 		}
 	}
 	live := []line{{{"models ", dim}, {counted(models), term.Style{}}}, {{"servers ", dim}, {counted(servers), term.Style{}}}}
-	return []section{{"TRAFFIC", traffic}, {"LIMITS", limits}, {"LATENCY", latencyLines(m, h)}, {"IN FLIGHT", live}},
-		[]graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("refused/s", h, refused, 203)}
+	return []section{{title: "TRAFFIC", lines: traffic}, {title: "LIMITS", lines: limits}, {title: "LATENCY", lines: latencyLines(m, h)}, {title: "IN FLIGHT", lines: live}},
+		[]graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("tok/s", h, tokAll, 141)}
 }
 
 func counted(m map[string]int) string {
@@ -614,7 +628,19 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	} else {
 		gs = append(gs, m.graph5m("req/s", h, attempted, 75))
 	}
-	return []section{{"LOAD", load}, {"ENGINE", engLines}, {"LATENCY", latencyLines(m, h)}, {"AGENT", agentLines}, {"SERVES", serves}}, gs
+	dlabel := "decode tok/s"
+	if !m.engineTokens(h) {
+		dlabel = "output tok/s, at request end"
+	}
+	gs = append(gs, m.graph5m(dlabel, h, decodeEst, 141))
+	d := m.serverDecode(name)
+	p, hasPre := m.serverPrefill(name)
+	toks := tokenTable(d, p, hasPre)
+	if l := m.speedLine(h); l != nil {
+		toks = append(toks, l)
+	}
+	return []section{{title: "LOAD", lines: load}, {title: "ENGINE", lines: engLines}, {title: "TOKENS", lines: toks},
+		{title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
 }
 
 func (f *frame) modelDetail(name string) ([]section, []graph) {
@@ -625,8 +651,19 @@ func (f *frame) modelDetail(name string) ([]section, []graph) {
 		traffic = append(traffic, l)
 	}
 	traffic = append(traffic, problemLines(h)...)
-	return []section{{"TRAFFIC", traffic}, {"LATENCY", latencyLines(m, h)}, {"SERVERS", m.modelServers(name)}},
-		[]graph{m.graph5m("req/s", h, attempted, 141), m.graph5m("tok/s", h, tokAll, 177)}
+	dec, _ := m.modelTokens(name, true)
+	pre, hasPre := m.modelTokens(name, false)
+	toks := tokenTable(dec, pre, hasPre)
+	if l := m.speedLine(h); l != nil {
+		toks = append(toks, l)
+	}
+	dlabel := "decode tok/s"
+	if dec.estimated {
+		dlabel = "≈ decode tok/s"
+	}
+	return []section{{title: "TRAFFIC", lines: traffic}, {title: "TOKENS", lines: toks}, {title: "LATENCY", lines: latencyLines(m, h)},
+			{title: "SERVERS", lines: m.modelServers(name), wide: true}},
+		[]graph{m.graph5m("req/s", h, attempted, 141), {label: dlabel, vals: dec.series, color: term.Ansi256(141), end: m.seq, span: "last 5m"}}
 }
 
 // modelServers is a model's servers as a small table: its traffic on
@@ -641,14 +678,15 @@ func (m *Model) modelServers(name string) []line {
 	if len(g.reps) == 0 {
 		return []line{{{"no server serves it now", bad}}}
 	}
-	rows := [][]seg{{{"SERVER", dim}, {"REQ/S", dim}, {"TTFB", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"KV", dim}, {"HIT", dim}, {"STATE", dim}}}
+	rows := [][]seg{{{"SERVER", dim}, {"REQ/S", dim}, {"TTFB", dim}, {"DECODE", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"KV", dim}, {"HIT", dim}, {"STATE", dim}}}
 	for _, rep := range g.reps {
 		rh := rep.hist(m)
 		ttfb := m.ttfbCell(rh)
 		kv, hit := kvCell(m, rep.s), hitCell(m, rep.s)
 		eng := engineCell(rep.s)
+		dec, _ := m.serverTokCells(rep.s.name)
 		rows = append(rows, []seg{{m.replicaName(rep.s), term.Style{}}, {num(m.rate(rh, attempted)), term.Style{}}, {ttfb.text, ttfb.st},
-			{slotsCell(rep.s).text, term.Style{}}, {eng.text, eng.st}, {kv.text, kv.st}, {hit.text, hit.st}, {rep.state.text, rep.state.st}})
+			{dec.text, dec.st}, {slotsCell(rep.s).text, term.Style{}}, {eng.text, eng.st}, {kv.text, kv.st}, {hit.text, hit.st}, {rep.state.text, rep.state.st}})
 	}
 	return tableLines(rows)
 }
@@ -718,7 +756,7 @@ func (f *frame) replicaDetail(model, name string) ([]section, []graph) {
 		share = append(share, line{{"first byte p50 ", dim}, {dur(ms(p)), term.Style{}}})
 	}
 	secs, graphs := f.serverDetail(name)
-	return append([]section{{"FOR " + m.modelT(model), share}}, secs...), graphs
+	return append([]section{{title: "FOR " + m.modelT(model), lines: share}}, secs...), graphs
 }
 
 // finishedDetail is how a request ended.

@@ -216,8 +216,9 @@ func (m *Model) replicaName(s server) string {
 // for each of its servers.
 func servingColumns() []col {
 	return []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 3},
+		{title: "DECODE", w: 6, right: true, drop: 6}, {title: "PREFILL", w: 7, right: true, drop: 1},
 		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 9, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
-		{title: "STATE", w: 11, drop: 1}}
+		{title: "STATE", w: 11, drop: 5}}
 }
 
 // fitNames sizes a tree's name column to its longest name and gives the
@@ -282,14 +283,16 @@ func (m *Model) modelLine(g serving) row {
 	name := styled(m.modelT(g.model), bold)
 	switch len(g.reps) {
 	case 0:
-		r.cells = []cell{name, txt(num(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
+		r.cells = []cell{name, txt(num(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}
 	case 1:
 		rep := g.reps[0]
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
-		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
+		dec, pre := m.serverTokCells(rep.s.name)
+		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), dec, pre, slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}
 	default:
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {fmt.Sprintf(" ×%d", len(g.reps)), dim}}, meter: -1}
-		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), g.slots(), txt(""), txt(""), txt(""), g.state(m)}
+		dec, pre := m.modelTokCells(g.model)
+		r.cells = []cell{line, txt(num(g.rps)), m.ttfbCell(h), dec, pre, g.slots(), txt(""), txt(""), txt(""), g.state(m)}
 	}
 	return r
 }
@@ -346,7 +349,7 @@ func (g serving) state(m *Model) cell {
 func (m *Model) treeRows(g serving) []row {
 	h := m.get("model", g.model)
 	out := []row{{id: "model:" + g.model, name: g.model, shown: m.modelT(g.model), kind: "model",
-		cells: []cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h), g.slots()}}}
+		cells: append([]cell{styled(m.modelT(g.model), bold), txt(num(g.rps)), m.ttfbCell(h)}, append(cellPair(m.modelTokCells(g.model)), g.slots())...)}}
 	for i, rep := range g.reps {
 		// Indented one cell, so the branches hang under the model's name
 		// rather than beside it.
@@ -357,8 +360,8 @@ func (m *Model) treeRows(g serving) []row {
 		rh := rep.hist(m)
 		name := cell{segs: []seg{{branch, dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
 		out = append(out, row{id: "replica:" + g.model + "\x00" + rep.s.name, name: rep.s.name, shown: m.serverT(rep.s.name), kind: "replica",
-			cells: []cell{name, txt(num(m.rate(rh, attempted))), m.ttfbCell(rh),
-				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state}})
+			cells: append([]cell{name, txt(num(m.rate(rh, attempted))), m.ttfbCell(rh)}, append(cellPair(m.serverTokCells(rep.s.name)),
+				slotsCell(rep.s), engineCell(rep.s), kvCell(m, rep.s), hitCell(m, rep.s), rep.state)...)})
 	}
 	return out
 }

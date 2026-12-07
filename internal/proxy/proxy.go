@@ -320,6 +320,8 @@ type result struct {
 	// routed. Decided then: an agent detaching mid-stream must not cost
 	// its model's name in the record.
 	modelKnown bool
+	// stream is a request that asked for a streamed response.
+	stream bool
 }
 
 // dispatch runs the full pipeline for one allow-listed operation.
@@ -364,7 +366,7 @@ func (p *Proxy) dispatch(q *Req, o operation) {
 	live.Phase(inflight.PhaseRouting)
 
 	t, targetErr := p.resolveTarget(q, o, body)
-	out.model, out.modelKnown = t.model, p.router.Has(t.model)
+	out.model, out.modelKnown, out.stream = t.model, p.router.Has(t.model), t.stream
 	if targetErr != nil {
 		fail(*targetErr)
 		return
@@ -1599,7 +1601,7 @@ func (p *Proxy) record(q *Req, out result, dur time.Duration, live *inflight.Req
 		KeyID: q.Key.ID, KeyName: q.Key.Name, Model: model, Server: server, Affinity: out.affinity,
 		Status: out.status, ErrorClass: out.class,
 		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: bytesOut,
-		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur,
+		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur, Stream: out.stream,
 		Retries: max(out.attempts-1, 0), Fallbacks: out.fallbacks,
 		Rescued: out.attempts > 1 && out.status < 300 && out.class == "ok",
 	})

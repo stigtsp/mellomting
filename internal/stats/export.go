@@ -54,6 +54,10 @@ type BucketExport struct {
 	HasCache  bool                   `json:"has_cache,omitempty"`
 	CacheHit  uint32                 `json:"cache_hit,omitempty"`
 	CacheQry  uint32                 `json:"cache_query,omitempty"`
+	HasTokens bool                   `json:"has_tokens,omitempty"`
+	Prefill   uint32                 `json:"prefill,omitempty"`
+	Decode    uint32                 `json:"decode,omitempty"`
+	Speed     *[speedBuckets]uint16  `json:"speed,omitempty"`
 	Home      uint32                 `json:"home,omitempty"`
 	Spill     uint32                 `json:"spill,omitempty"`
 	Refusals  *[len(refusals)]uint32 `json:"refusals,omitempty"`
@@ -73,6 +77,20 @@ type SeriesExport struct {
 	Buckets  []BucketExport   `json:"buckets"`
 	Errors   map[string]int64 `json:"errors,omitempty"`
 	Refusals map[string]int64 `json:"refusals,omitempty"`
+	// Minutes are a server's token totals for each of its last minutes,
+	// the current one included, oldest first.
+	Minutes []MinuteExport `json:"minutes,omitempty"`
+}
+
+// MinuteExport is a server's tokens in one minute: the engine's prefill
+// and decode when Engine, and the output tokens the edge counted as
+// requests ended.
+type MinuteExport struct {
+	Minute  int64 `json:"minute"`
+	Prefill int64 `json:"prefill,omitempty"`
+	Decode  int64 `json:"decode,omitempty"`
+	Out     int64 `json:"out,omitempty"`
+	Engine  bool  `json:"engine,omitempty"`
 }
 
 // Export is the store as `GET /stats` serves it. Seq is the newest
@@ -80,9 +98,12 @@ type SeriesExport struct {
 // is newer. The second still being filled is never exported, so no
 // client keeps a partial count.
 type Export struct {
-	Seq          int64          `json:"seq"`
-	BucketMillis int64          `json:"bucket_ms"`
-	HistEdgesMs  []int64        `json:"hist_edges_ms"`
+	Seq          int64   `json:"seq"`
+	BucketMillis int64   `json:"bucket_ms"`
+	HistEdgesMs  []int64 `json:"hist_edges_ms"`
+	// SpeedEdges are the per-stream decode speed histogram's bounds, in
+	// tokens a second.
+	SpeedEdges   []float64      `json:"speed_edges,omitempty"`
 	RefusalOrder []Refusal      `json:"refusal_order"`
 	Truncated    bool           `json:"truncated,omitempty"`
 	Global       SeriesExport   `json:"global"`
@@ -103,6 +124,7 @@ func (s *Store) Since(seq int64, maxBytes int) Export {
 		Seq:          now - 1,
 		BucketMillis: 1000,
 		HistEdgesMs:  histEdges[:],
+		SpeedEdges:   speedEdges[:],
 		RefusalOrder: refusals[:],
 		Global:       s.global.export("global", seq, now, true),
 	}
@@ -190,6 +212,11 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 			Running: b.running, Waiting: b.waiting, KV: b.kv, HasKV: b.hasKV,
 			Preempted: b.preempted, HasCache: b.hasCache, CacheHit: b.cacheHit, CacheQry: b.cacheQuery,
 			Home: b.home, Spill: b.spill,
+			HasTokens: b.hasTok, Prefill: b.prefill, Decode: b.decode,
+		}
+		if b.speed != ([speedBuckets]uint16{}) {
+			sp := b.speed
+			be.Speed = &sp
 		}
 		if b.ok+b.c4xx+b.c5xx > 0 {
 			h := b.hist
@@ -213,6 +240,14 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 				out.Refusals = make(map[string]int64)
 			}
 			out.Refusals[string(refusals[i])] = n
+		}
+	}
+	if dim == dimNames[dimServer] {
+		nowMin := now / 60
+		for k := int64(minuteSlots - 1); k >= 0; k-- {
+			if m := se.minutes[(nowMin-k)%minuteSlots]; m.min == nowMin-k && (m.prefill|m.decode|m.out != 0 || m.engine) {
+				out.Minutes = append(out.Minutes, MinuteExport{Minute: m.min, Prefill: m.prefill, Decode: m.decode, Out: m.out, Engine: m.engine})
+			}
 		}
 	}
 	for class, r := range se.errors {

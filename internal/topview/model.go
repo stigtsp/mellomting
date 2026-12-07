@@ -29,13 +29,15 @@ type hist struct {
 	requests int64
 	errors   map[string]int64
 	refusals map[string]int64
+	// minutes are a server's token totals a minute, from the daemon.
+	minutes []stats.MinuteExport
 }
 
 func (h *hist) merge(se stats.SeriesExport) {
 	if se.Name != "" {
 		h.name = se.Name
 	}
-	h.requests, h.errors, h.refusals = se.Requests, se.Errors, se.Refusals
+	h.requests, h.errors, h.refusals, h.minutes = se.Requests, se.Errors, se.Refusals, se.Minutes
 	// Null buckets mean the reply was truncated: keep what is here.
 	for _, b := range se.Buckets {
 		if b.Seq > 0 {
@@ -95,6 +97,8 @@ type Model struct {
 	global  hist
 	series  map[sid]*hist
 	edges   []int64
+	// speedEdges bound the daemon's stream speed histogram, tok/s.
+	speedEdges []float64
 
 	err string // why the last poll failed; the banner
 
@@ -193,6 +197,9 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 		if !seen[k] {
 			delete(m.series, k)
 		}
+	}
+	if len(st.Stats.SpeedEdges) > 0 {
+		m.speedEdges = st.Stats.SpeedEdges
 	}
 	if len(st.Stats.HistEdgesMs) > 0 {
 		m.edges = st.Stats.HistEdgesMs

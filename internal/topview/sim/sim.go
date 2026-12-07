@@ -143,6 +143,8 @@ func (s *Sim) second() {
 			smp.TokensOut = int64(80 + r.IntN(900))
 			smp.BytesOut = smp.TokensOut * 6
 			smp.Duration = smp.TTFB + time.Duration(smp.TokensOut*int64(20+r.IntN(40)))*time.Millisecond
+			// Not drawn from r, which would move every number after it.
+			smp.Stream = server != "gpu2" && smp.TokensOut%5 != 0
 			switch {
 			case server == "gpu2" && r.Float64() < 0.35:
 				smp.Status, smp.ErrorClass, smp.TokensIn, smp.TokensOut, smp.BytesOut = 502, "backend_connect", 0, 0, 120
@@ -206,6 +208,12 @@ func (s *Sim) retry(r *rand.Rand, smp *stats.Sample, servers []string) {
 	}
 }
 
+// tokens is an engine's running token total after t seconds at about
+// rate a second, swinging by half over a period of p seconds.
+func tokens(rate, t, p float64) float64 {
+	return rate*t - rate/2*p*math.Cos(t/p)
+}
+
 func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 	l := load(s.now)
 	t := float64(s.now.Unix() - s.started.Unix())
@@ -220,11 +228,13 @@ func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 		},
 		Servers: map[string]stats.ServerGauge{
 			"gpu1": {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37), HasKV: true,
-				HasCache: true, CacheQueries: 5000 * t, CacheHits: 3550 * t},
+				HasCache: true, CacheQueries: 5000 * t, CacheHits: 3550 * t,
+				HasTokens: true, PromptTokens: tokens(9800, t, 41), GenerationTokens: tokens(1400, t, 23)},
 			"agent-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94, HasKV: true,
-				Preemptions: s.preemptions(), HasCache: true, CacheQueries: 3000 * t, CacheHits: 1740 * t},
+				Preemptions: s.preemptions(), HasCache: true, CacheQueries: 3000 * t, CacheHits: 1740 * t,
+				HasTokens: true, PromptTokens: tokens(4100, t, 53), GenerationTokens: tokens(690, t, 29)},
 			"gpu2": {Admitted: 1, HasMetrics: true, Running: 1, KVPercent: 12, HasKV: true,
-				PromptTokens: 800 * t, HasCache: true, CacheHitRate: 0.64},
+				PromptTokens: 800 * t, HasCache: true, CacheHitRate: 0.64, HasTokens: true},
 			"ollama1": {Admitted: 2 + r.IntN(2)},
 			"edge2":   {Admitted: r.IntN(3)},
 		},

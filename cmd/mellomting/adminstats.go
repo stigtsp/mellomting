@@ -206,7 +206,10 @@ func addMetrics(sg *stats.ServerGauge, r *backendmetrics.Reading) {
 	}
 	sg.HasMetrics = true
 	sg.Running, sg.Waiting, sg.KVPercent, sg.HasKV = int(r.Running), int(r.Waiting), r.KVPercent, r.HasKV
-	sg.Preemptions, sg.PromptTokens = r.Preemptions, r.PromptTokens
+	sg.Preemptions, sg.PromptTokens, sg.GenerationTokens = r.Preemptions, r.PromptTokens, r.GenerationTokens
+	// vLLM, SGLang and llama.cpp, the engines with a queue, all count
+	// their prompt and generated tokens.
+	sg.HasTokens = true
 	sg.HasCache, sg.CacheHits, sg.CacheQueries, sg.CacheHitRate = r.HasCache, r.CacheHits, r.CacheQueries, r.CacheHitRate
 }
 

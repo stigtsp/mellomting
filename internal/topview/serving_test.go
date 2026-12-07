@@ -39,7 +39,7 @@ func TestServingBudget(t *testing.T) {
 	if name != "embed-small ×2" {
 		t.Fatalf("collapsed line %q", name)
 	}
-	if st := rows[4].cells[7].text; st != "33 fail/m · 1 cooling" {
+	if st := rows[4].cells[9].text; st != "33 fail/m · 1 cooling" {
 		t.Fatalf("collapsed state %q", st)
 	}
 	if _, more := servingRows(m, servingGroups(m), 3); more != 1 || !strings.Contains(servingTitle(m, servingGroups(m), more), "1 more") {

@@ -101,6 +101,9 @@ type Sample struct {
 	BytesIn, BytesOut             int64
 	TokensIn, TokensOut           int64
 	TTFB, Duration                time.Duration
+	// Stream is a streamed response, whose tokens after the first byte
+	// measure the server's decode speed for one request.
+	Stream bool
 	// Retries is the attempts after the first that reached a backend;
 	// Fallbacks is those of them made on a different backend than the
 	// attempt before. Rescued is a success that needed a retry.
@@ -135,11 +138,41 @@ type ServerGauge struct {
 	KVPercent        float64
 	HasKV            bool
 
-	Preemptions             float64
-	PromptTokens            float64
+	Preemptions      float64
+	PromptTokens     float64
+	GenerationTokens float64
+	// HasTokens is an engine that counts its prompt and generated
+	// tokens, so their per-second deltas are its prefill and decode.
+	HasTokens               bool
 	HasCache                bool
 	CacheHits, CacheQueries float64
 	CacheHitRate            float64
+}
+
+// speedEdges are the per-stream decode speed histogram's upper bounds
+// in tokens a second; the last bucket is open.
+var speedEdges = [...]float64{5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 300}
+
+const speedBuckets = len(speedEdges) + 1
+
+func speedIndex(v float64) int {
+	for i, e := range speedEdges {
+		if v <= e {
+			return i
+		}
+	}
+	return len(speedEdges)
+}
+
+// streamSpeed is a streamed request's decode speed: the tokens after its
+// first, over the time after its first byte. ok is false where that
+// says little: too few tokens, or too short a stream to time.
+func streamSpeed(smp Sample) (float64, bool) {
+	gen := smp.Duration - smp.TTFB
+	if !smp.Stream || smp.TTFB <= 0 || smp.TokensOut < 8 || gen < 250*time.Millisecond {
+		return 0, false
+	}
+	return float64(smp.TokensOut-1) / gen.Seconds(), true
 }
 
 // histEdges are the duration and TTFB histograms' upper bounds in
@@ -189,6 +222,10 @@ type bucket struct {
 	preempted            uint32
 	hasCache             bool
 	cacheHit, cacheQuery uint32
+	hasTok               bool
+	prefill, decode      uint32
+	// speed counts streamed requests by decode speed, on speedEdges.
+	speed [speedBuckets]uint16
 	// Session affinity's placements, on the request's final server.
 	home, spill uint32
 }
@@ -207,9 +244,34 @@ type series struct {
 	errors        map[string]*classRing
 	// prev is a server's last engine counters, to take deltas from.
 	prev *counters
+	// minutes are a server's token totals a minute, for averages longer
+	// than the window.
+	minutes [minuteSlots]minute
 }
 
-type counters struct{ preempt, prompt, hits, queries float64 }
+type counters struct{ preempt, prompt, gen, hits, queries float64 }
+
+// minuteSlots is how many minutes of token totals a server keeps: the
+// longest average top shows is 15 minutes.
+const minuteSlots = 15
+
+// minute is a server's tokens in one minute: the engine's prefill and
+// decode, and the output tokens the edge counted at each request's end,
+// which stand in for decode when the engine counts none.
+type minute struct {
+	min                  int64 // unix minute this slot holds; stale otherwise
+	prefill, decode, out int64
+	engine               bool
+}
+
+func (se *series) minuteAt(sec int64) *minute {
+	mn := sec / 60
+	m := &se.minutes[mn%minuteSlots]
+	if m.min != mn {
+		*m = minute{min: mn}
+	}
+	return m
+}
 
 // Store holds the window. It is safe for concurrent use.
 type Store struct {
@@ -387,6 +449,10 @@ func (s *Store) Record(smp Sample) {
 	broken := smp.Status < 400 && smp.ErrorClass != "" && smp.ErrorClass != "ok" &&
 		smp.ErrorClass != "client_canceled"
 	ttfb, dur := smp.TTFB.Milliseconds(), smp.Duration.Milliseconds()
+	speed, timed := streamSpeed(smp)
+	if se := targets[3]; se != nil && smp.TokensOut > 0 {
+		se.minuteAt(sec).out += smp.TokensOut
+	}
 	for _, se := range targets {
 		if se == nil {
 			continue
@@ -417,6 +483,11 @@ func (s *Store) Record(smp Sample) {
 		}
 		b.durSum += dur
 		b.hist[histIndex(dur)]++
+		if timed {
+			if i := speedIndex(speed); b.speed[i] < 1<<16-1 {
+				b.speed[i]++
+			}
+		}
 	}
 }
 
@@ -506,7 +577,7 @@ func (s *Store) Sample(g Gauges) {
 // sample. The first sample only sets the baseline, and a counter that
 // went back (the engine restarted) adds nothing that second.
 func (se *series) addCounters(b *bucket, sg ServerGauge) {
-	cur := counters{sg.Preemptions, sg.PromptTokens, sg.CacheHits, sg.CacheQueries}
+	cur := counters{sg.Preemptions, sg.PromptTokens, sg.GenerationTokens, sg.CacheHits, sg.CacheQueries}
 	prev := se.prev
 	se.prev = &cur
 	b.hasCache = sg.HasCache
@@ -520,6 +591,14 @@ func (se *series) addCounters(b *bucket, sg ServerGauge) {
 		return clampU32(int(min(now-before, 1<<31)))
 	}
 	b.preempted = delta(cur.preempt, prev.preempt)
+	if sg.HasTokens {
+		b.hasTok = true
+		b.prefill, b.decode = delta(cur.prompt, prev.prompt), delta(cur.gen, prev.gen)
+		m := se.minuteAt(b.sec)
+		m.engine = true
+		m.prefill += int64(b.prefill)
+		m.decode += int64(b.decode)
+	}
 	if !sg.HasCache {
 		return
 	}

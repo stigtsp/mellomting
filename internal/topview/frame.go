@@ -184,26 +184,36 @@ func (f *frame) header() int {
 	// a time axis: the same second sits in the same column of each, and
 	// they scroll together.
 	gw := graphWidth(min(pw, f.w-2-pw))
-	reason, _ := m.refusalReason(g, 10)
+	reason, _ := m.refusalReason(g, window)
 	compRate, offRate := m.rate(g, succeeded), m.rate(g, offered)
 	// Failures are on the summary line below; the subtitle has room for
 	// one figure.
 	f.panel(1, 1, pw, gw, gh, "completed/s", num(compRate), "offered "+num(offRate)+"/s", m.spark(g, succeeded), 0, num)
-	// Tokens are prompt and output together, as in every table; a
-	// surge of long prompts loads a server as much as long answers do.
-	f.panel(1+pw, 1, f.w-2-pw, gw, gh, "tok/s", num(m.rate(g, tokAll)), "in "+num(m.rate(g, tokIn))+" · out "+num(m.rate(g, tokOut)), m.spark(g, tokAll), term.Ansi256(141), num)
+	// Decode and prefill are the servers' own, as they happen; a server
+	// whose engine counts no tokens adds what the edge counted as its
+	// requests ended. Refusals are a count on the line below: as a graph
+	// they were mostly an empty box.
+	dec, pre := m.totalTokens()
+	df, pf := figures(dec), figures(pre)
+	// 15m is in a server's detail: the label column fits two figures.
+	decSub := "1m " + num(df.m1) + " · peak " + num(df.peak)
+	decLabel, preLabel := "decode tok/s", "prefill tok/s"
+	if panelLabel(f.w-2-pw) < panelLabelW {
+		decLabel, preLabel = "decode", "prefill"
+	}
+	f.panel(1+pw, 1, f.w-2-pw, gw, gh, decLabel, num(df.now), decSub, dec, term.Ansi256(141), num)
 	f.panel(1, 1+gh, pw, gw, gh, "net", size(m.rate(g, bytesIn)+m.rate(g, bytesOut))+"/s", "in "+num(m.rate(g, bytesIn))+" · out "+num(m.rate(g, bytesOut)),
 		m.spark(g, func(b *stats.BucketExport) float64 { return bytesIn(b) + bytesOut(b) }), term.Ansi256(75), sizeShort)
-	refSub := "nothing refused"
-	if reason != "" {
-		refSub = "← " + limitName(reason)
+	preSub := "1m " + num(pf.m1)
+	if hit, q := m.cacheTotals(); q > 0 {
+		preSub = fmt.Sprintf("%.0f%% cached · ", 100*hit/q) + preSub
 	}
-	f.panel(1+pw, 1+gh, f.w-2-pw, gw, gh, "refused/s", num(m.rate(g, refused)), refSub, m.spark(g, refused), term.Ansi256(203), num)
+	f.panel(1+pw, 1+gh, f.w-2-pw, gw, gh, preLabel, num(pf.now), preSub, pre, term.Ansi256(177), num)
 
 	// The summary line names what the graphs cannot.
 	var b strings.Builder
-	if reason != "" {
-		fmt.Fprintf(&b, "refused %s/s mostly by %s · ", num(m.rate(g, refused)), limitName(reason))
+	if n := m.sumWindow(g, refused); n > 0 {
+		fmt.Fprintf(&b, "refused %s/s · %s in 5m, mostly by %s · ", num(m.rate(g, refused)), num(n), limitName(reason))
 	}
 	fmt.Fprintf(&b, "in flight %d of %d · offered %s/s · completed %s/s · failed %s/s",
 		m.St.Global.Inflight, m.St.Global.MaxInflight, num(offRate), num(compRate), num(m.rate(g, failed)))
