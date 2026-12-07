@@ -298,3 +298,25 @@ func throttleWhy(t uint64) string {
 	}
 	return strings.Join(why, ", ")
 }
+
+// gpuNameCell is a server's host's GPUs by count and model: "8× H100
+// 80GB HBM3", "GB10", "2× RTX 4090+" when the host mixes models.
+func (m *Model) gpuNameCell(s *server) cell {
+	gs, _ := m.serverGPUs(s)
+	if len(gs) == 0 {
+		return styled("–", dim)
+	}
+	// Not shortened past the vendor: model names follow no rule worth
+	// parsing. The column cuts it; the detail has it whole.
+	name := strings.TrimPrefix(gs[0].Name, "NVIDIA ")
+	for _, g := range gs[1:] {
+		if g.Name != gs[0].Name {
+			name += "+"
+			break
+		}
+	}
+	if len(gs) > 1 {
+		name = fmt.Sprintf("%d× %s", len(gs), name)
+	}
+	return styled(name, dim)
+}

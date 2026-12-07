@@ -518,15 +518,28 @@ func (f *frame) tableTitle(n int) string {
 
 // layout fits columns into w cells: it drops columns in their drop
 // order until the rest fit, and gives the flexible column what is left.
+// ruleBefore reports whether column i of cs starts a new section,
+// drawn as a rule in a gap two cells wider than the others.
+func ruleBefore(cs []col, i int) bool {
+	return i > 0 && cs[i-1].group != "" && cs[i].group != "" && cs[i-1].group != cs[i].group
+}
+
+// colsWidth is the width cs take: the selection marker, each column and
+// its gap, and the rules' padding.
+func colsWidth(cs []col) int {
+	n := 2
+	for i, c := range cs {
+		n += c.w + 1
+		if ruleBefore(cs, i) {
+			n += 2
+		}
+	}
+	return n
+}
+
 func layout(cols []col, w int) ([]col, []int) {
 	keep := slices.Clone(cols)
-	width := func(cs []col) int {
-		n := 2 // selection marker
-		for _, c := range cs {
-			n += c.w + 1
-		}
-		return n
-	}
+	width := colsWidth
 	for width(keep) > w {
 		worst := -1
 		for i, c := range keep {
@@ -582,8 +595,17 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 	}
 	keep, ws := layout(cols, w)
 	shareScale(f.m, keep, ws, idx, rows)
+	// rules are the gaps that start a new group: " │ " for " ".
+	rules := make([]bool, len(keep))
+	for i := range keep {
+		rules[i] = ruleBefore(keep, i)
+	}
 	cx := x + 2
 	for i, c := range keep {
+		if rules[i] {
+			f.s.Set(cx, y, '│', ruleSt)
+			cx += 2
+		}
 		f.put(cx, y, ws[i], c.title, headSt, c.right)
 		cx += ws[i] + 1
 	}
@@ -604,6 +626,14 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 		}
 		cx := x + 2
 		for k, c := range keep {
+			if rules[k] {
+				rs := ruleSt
+				if i == sel {
+					rs.BG = selSt.BG
+				}
+				f.s.Set(cx, ry, '│', rs)
+				cx += 2
+			}
 			if j := idx[c.title]; j < len(r.cells) {
 				f.cell(cx, ry, ws[k], r.cells[j], st, c.right)
 			}
@@ -722,3 +752,6 @@ func countKind(rows []row, kind string) int {
 	}
 	return n
 }
+
+// ruleSt draws the rules between a table's sections.
+var ruleSt = term.Style{FG: term.Ansi256(238)}

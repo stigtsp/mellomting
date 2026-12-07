@@ -99,3 +99,29 @@ func TestGPUOverview(t *testing.T) {
 		t.Fatalf("ecc %q", tr)
 	}
 }
+
+// Optional columns given up for whole names leave every other cell
+// under its own heading.
+func TestServingColumnsAlign(t *testing.T) {
+	m, _ := simModel(t)
+	for _, w := range []int{100, 120, 140} {
+		var head, lab string
+		for _, l := range strings.Split(Frame(m, NewUI(Options{}), w, 40).String(), "\n") {
+			if strings.Contains(l, "BUSY TEMP") {
+				head = l
+			}
+			if strings.Contains(l, "agent-lab-6 ⇄") {
+				lab = l
+			}
+		}
+		i := strings.Index(head, "BUSY TEMP")
+		if i < 0 || lab == "" {
+			continue // dropped at this width
+		}
+		col := len([]rune(head[:i]))
+		cell := string([]rune(lab)[col : col+9])
+		if !strings.Contains(cell, "87%") {
+			t.Errorf("width %d: %q under BUSY TEMP\n%s\n%s", w, cell, head, lab)
+		}
+	}
+}

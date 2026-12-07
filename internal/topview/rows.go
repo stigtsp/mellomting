@@ -53,6 +53,9 @@ type col struct {
 	right bool
 	flex  bool
 	drop  int
+	// group sections a wide table: a rule is drawn between two kept
+	// columns of different groups, both named.
+	group string
 }
 
 var (
