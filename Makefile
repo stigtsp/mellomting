@@ -70,6 +70,10 @@ $(NFPM):
 	GOBIN=$(abspath dist/tools) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
 	mv dist/tools/nfpm $@
 
+.PHONY: deb-version
+deb-version: ## print the version make deb gives the packages
+	@echo '$(DEB_VERSION)'
+
 .PHONY: deb
 deb: $(DEB_ARCHES:%=dist/mellomting-linux-%) dist/deb/mellomting.service $(NFPM) ## build dist/mellomting_<version>_<arch>.deb for linux/amd64 and linux/arm64
 	@echo '$(DEB_VERSION)' | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' || { \
