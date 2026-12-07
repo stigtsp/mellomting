@@ -9,7 +9,7 @@
 │  agent-lab-6    ok            ■■■■■ 24/24   vLLM 6 run 20 wait KV 9…     6.1 │
 │  ollama1        ok            ■■■·· 2/4     Ollama 2 loaded 19.6 GB      3.7 │
 │  gpu1           ok            ■■··· 14/32   vLLM 14 run 0 wait KV 2…      11 │
-│  edge2          ok            ····· 1/16    no metrics                   1.6 │
+│  edge2          ok            ■···· 1/16    no metrics                   1.6 │
 │                                                                              │
 │                                                                              │
 │                                                                              │

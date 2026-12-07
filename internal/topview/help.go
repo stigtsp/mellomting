@@ -50,9 +50,10 @@ var helpText = []struct{ key, text string }{
 	{"cooldown", "a model is not routed to a server for the time shown, after failures"},
 	{"KV", "the engine's KV cache in use; ↑↓ its trend over a minute, ! preempting requests"},
 	{"HIT", "prompt tokens the engine found in its prefix cache, over the last minute"},
-	{"SLOTS", "requests admitted to a server of its max_concurrency; +Nq waiting at the edge"},
+	{"SLOTS", "requests admitted to a server of its max_concurrency"},
+	{"STATE", "the one thing most worth knowing: cooldown, agent state, failures, preempting, N queued at the edge, N waiting in the engine, full, else ok"},
 	{"⇄ ∘", "an attached agent; a server shared by several models, its figures the whole server's"},
-	{"×2", "a model folded onto one line for want of room: its servers' slots together, failures and cooldowns summed"},
+	{"×2", "a model folded onto one line for want of room: its servers' slots together, failures, cooldowns and busy servers summed"},
 	{"↑N", "the top of a graph's scale"},
 }
 

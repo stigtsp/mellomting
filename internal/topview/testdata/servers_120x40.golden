@@ -11,7 +11,7 @@
 │  agent-lab-6    agent  ok            ■■■■■ 24/24         – vLLM 6 run 20 wait KV 94%           6.1         11    21s │
 │  ollama1        config ok            ■■■·· 2/4        0/16 Ollama 2 loaded 19.6 GB             3.7          0    21s │
 │  gpu1           config ok            ■■··· 14/32      0/64 vLLM 14 run 0 wait KV 23%            11          0    21s │
-│  edge2          config ok            ····· 1/16       0/64 no metrics                          1.6          0    21s │
+│  edge2          config ok            ■···· 1/16       0/64 no metrics                          1.6          0    21s │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

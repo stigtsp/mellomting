@@ -122,5 +122,13 @@ func Meter(frac float64, w int) (string, Color) {
 		f = 0
 	}
 	n := int(math.Round(f * float64(w)))
+	// Any use shows, and only all of it fills: 1 of 16 rounded to an
+	// empty meter read as idle, and 15 of 16 to a full one as no room.
+	switch {
+	case f > 0 && n == 0:
+		n = 1
+	case f < 1 && n == w && w > 1:
+		n = w - 1
+	}
 	return strings.Repeat("■", n) + strings.Repeat("·", w-n), Gradient(f)
 }

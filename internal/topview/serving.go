@@ -33,6 +33,7 @@ type replica struct {
 	model string
 	sev   int
 	state cell
+	kind  string // what state says: "cool", "agent", "fail", "load" or "ok"
 }
 
 type serving struct {
@@ -76,7 +77,7 @@ func servingGroups(m *Model) []serving {
 				continue
 			}
 			r := replica{s: s, model: name}
-			r.state, r.sev = replicaState(m, r)
+			r.state, r.sev, r.kind = replicaState(m, r)
 			g.reps = append(g.reps, r)
 		}
 		if len(g.reps) == 0 && g.rps == 0 {
@@ -87,23 +88,36 @@ func servingGroups(m *Model) []serving {
 	return out
 }
 
-// replicaState is what keeps a replica from serving the model, or its
-// failures, and the severity of that and of its load.
-func replicaState(m *Model, r replica) (cell, int) {
+// replicaState is the one thing most worth knowing about a replica, its
+// severity, and its kind: what keeps it from serving the model, then its
+// failures, then where load builds up, else "ok". Always something, so a
+// blank never has to be read as either fine or unknown.
+func replicaState(m *Model, r replica) (cell, int, string) {
 	now := m.now()
 	sev := pressure(m, r.s)
 	for _, h := range r.s.health {
 		if d := time.UnixMilli(h.CooldownUntilMillis).Sub(now); h.Model == r.model && d > 0 {
-			return styled("cool "+dur(d), bad), sevBad
+			return styled("cool "+dur(d), bad), sevBad, "cool"
 		}
 	}
 	if a := r.s.agent; a != nil && a.State != "" && a.State != "serving" {
-		return styled(a.State, warn), max(sev, sevWarn)
+		return styled(a.State, warn), max(sev, sevWarn), "agent"
 	}
 	if n := m.perMin(r.hist(m), failed); n > 0 {
-		return styled(num(n)+" fail/m", bad), sevBad
+		return styled(num(n)+" fail/m", bad), sevBad, "fail"
 	}
-	return txt(""), sev
+	s := r.s
+	switch {
+	case m.perMin(m.get("server", s.name), preempted) > 0:
+		return styled("preempting", bad), sev, "load"
+	case s.queued > 0:
+		return styled(fmt.Sprintf("%d queued", s.queued), warn), sev, "load"
+	case s.metrics != nil && s.metrics.HasQueue && s.metrics.Waiting > 0:
+		return styled(fmt.Sprintf("%.0f waiting", s.metrics.Waiting), warn), sev, "load"
+	case s.max > 0 && s.admitted >= s.max:
+		return styled("full", warn), sev, "load"
+	}
+	return styled("ok", good), sev, "ok"
 }
 
 // pressure is a server's load as a severity: preempting is bad; a full
@@ -129,25 +143,17 @@ func slotsCell(s server) cell {
 	if s.max <= 0 {
 		return txt(fmt.Sprint(s.admitted))
 	}
-	c := cell{text: fmt.Sprintf("%d/%d", s.admitted, s.max), meter: float64(s.admitted) / float64(s.max)}
-	if s.queued > 0 {
-		c.text += fmt.Sprintf(" +%dq", s.queued)
-		c.st = warn
-	}
-	return c
+	// A queue is STATE's to name.
+	return cell{text: fmt.Sprintf("%d/%d", s.admitted, s.max), meter: float64(s.admitted) / float64(s.max)}
 }
 
+// engineCell names the server's engine. Its running and waiting counts
+// were here; running repeats SLOTS, and waiting is STATE's to name.
 func engineCell(s server) cell {
-	r := s.metrics
-	switch {
-	case r == nil:
+	if s.metrics == nil || s.metrics.Engine == "" {
 		return styled("–", dim)
-	case !r.HasQueue:
-		return txt(fmt.Sprintf("%d loaded", len(r.Loaded)))
-	case r.Waiting > 0:
-		return styled(fmt.Sprintf("%.0fr %.0fw", r.Running, r.Waiting), warn)
 	}
-	return txt(fmt.Sprintf("%.0fr %.0fw", r.Running, r.Waiting))
+	return txt(engineName(s.metrics.Engine))
 }
 
 // kvCell is the KV cache's use with its trend over the last minute, and
@@ -210,7 +216,7 @@ func (m *Model) replicaName(s server) string {
 // for each of its servers.
 func servingColumns() []col {
 	return []col{{title: "MODEL / SERVER", w: 14, flex: true}, {title: "REQ/S", w: 5, right: true}, {title: "TTFB", w: 5, right: true, drop: 3},
-		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 8, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
+		{title: "SLOTS", w: 12}, {title: "ENGINE", w: 9, drop: 4}, {title: "KV", w: 5}, {title: "HIT", w: 4, right: true, drop: 2},
 		{title: "STATE", w: 11, drop: 1}}
 }
 
@@ -289,36 +295,49 @@ func (m *Model) modelLine(g serving) row {
 }
 
 // state sums what a folded model's servers report: failures a minute
-// across them, and how many are cooling down or in another agent state.
-// Which server it is shows when the model is opened.
+// across them, then how many are cooling down, in another agent state,
+// or under load; "ok" when none is. Which server it is shows when the
+// model is opened.
 func (g serving) state(m *Model) cell {
 	var fails float64
-	cooling := 0
-	other := map[string]int{}
+	cooling, busy := 0, 0
+	agents := map[string]int{}
 	for _, r := range g.reps {
 		fails += m.perMin(r.hist(m), failed)
-		switch {
-		case strings.HasPrefix(r.state.text, "cool "):
+		switch r.kind {
+		case "cool":
 			cooling++
-		case r.state.st == warn:
-			other[r.state.text]++
+		case "agent":
+			agents[r.state.text]++
+		case "load":
+			busy++
 		}
 	}
 	var parts []string
-	st := term.Style{}
+	st := good
+	worse := func(s term.Style) {
+		if st != bad {
+			st = s
+		}
+	}
 	if fails > 0 {
 		parts = append(parts, num(fails)+" fail/m")
-		st = bad
+		worse(bad)
 	}
 	if cooling > 0 {
 		parts = append(parts, fmt.Sprintf("%d cooling", cooling))
-		st = bad
+		worse(bad)
 	}
-	for _, k := range slices.Sorted(maps.Keys(other)) {
-		parts = append(parts, fmt.Sprintf("%d %s", other[k], k))
-		if st != bad {
-			st = warn
-		}
+	for _, k := range slices.Sorted(maps.Keys(agents)) {
+		parts = append(parts, fmt.Sprintf("%d %s", agents[k], k))
+		worse(warn)
+	}
+	if busy > 0 {
+		parts = append(parts, fmt.Sprintf("%d busy", busy))
+		worse(warn)
+	}
+	if parts == nil {
+		return styled("ok", good)
 	}
 	return styled(strings.Join(parts, " · "), st)
 }

@@ -431,14 +431,16 @@ explains the terms.
   reads, and an agent's operator can refuse with `attach.metrics: false`.
 - Serving puts each model over the servers that serve it, both by name,
   so rows stay put as traffic moves; colour, `STATE` and Attention mark
-  what is wrong. A model's line sums its servers' slots. A
-  server row shows its three places for load to build: admission slots, the
-  engine's own running and waiting, and its KV cache, with the prefix-cache
-  hit rate (`HIT`) and what keeps it out of rotation. Slots and engine
-  figures belong to the whole server, so a server shared by models (`∘`)
-  repeats them under each. When the panel is short, every model gets a
-  line before any opens into its servers; a folded model (`×2`) shows its
-  servers' slots together and their failures and cooldowns summed.
+  what is wrong. A model's line sums its servers' slots. A server row
+  shows its admission slots, its engine, its KV cache and the prefix-cache
+  hit rate (`HIT`), and in `STATE` the one thing most worth knowing:
+  a cooldown, an agent state, failures, preempting, requests queued at
+  the edge or waiting in the engine, a full server, else `ok`. Slots and
+  engine figures belong to the whole server, so a server shared by models
+  (`∘`) repeats them under each. When the panel is short, every model gets
+  a line before any opens into its servers; a folded model (`×2`) shows
+  its servers' slots together and their failures, cooldowns and busy
+  servers summed.
 - The Usage view reads the accounting log and its rotations directly, so
   run `top` as a user who can read it.
 - `r` (or `--redact`) masks IP addresses, key names and agent names for
