@@ -73,4 +73,5 @@ the YAML itself.
 
 Not protectable by Mellomting alone (PLAN §5.3): kernel/host compromise,
 malicious administrators, malicious model-server code, physical attacks,
-volumetric upstream DDoS, and compromise of a front-end TLS terminator.
+volumetric upstream DDoS, compromise of a front-end TLS terminator, and a
+hostile ACME CA (the configured `directory_url` is trusted).
