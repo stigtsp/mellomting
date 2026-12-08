@@ -427,3 +427,40 @@ func TestSetInstances(t *testing.T) {
 		t.Fatalf("instance %q from a bad seed", broken[0].Instance)
 	}
 }
+
+func TestMaskedConnectorKey(t *testing.T) {
+	var out strings.Builder
+	line, err := readMaskedLine(strings.NewReader("ax\x7fb\r"), &out)
+	if err != nil || string(line) != "ab" || out.String() != "**\b \b*" {
+		t.Fatalf("edit or mask failed: %v", err)
+	}
+	for _, cancel := range []string{"\x03", "\x04"} {
+		if _, err := readMaskedLine(strings.NewReader("partial"+cancel), &out); err == nil {
+			t.Fatal("accepted cancelled input")
+		}
+	}
+}
+
+func TestEnrollmentKeyFromStdin(t *testing.T) {
+	key, _, err := auth.Generate("connector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(" \t" + key + " \r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrollmentKey(f, os.Stderr, false); err == nil || !strings.Contains(err.Error(), "--key-stdin") {
+		t.Fatalf("missing stdin flag hint: %v", err)
+	}
+	if got, err := enrollmentKey(f, os.Stderr, true); err != nil || got != key {
+		t.Fatalf("padded key rejected: %v", err)
+	}
+}

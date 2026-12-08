@@ -4585,7 +4585,8 @@ configuration also means a restart per model.
 A connector host installs and runs like a proxy: the same binary, account,
 unit and `/etc/mellomting`. `mellomting init --edge URL` writes the
 attach-only configuration:
-- It reads the key from standard input and checks it with the proxy
+- It prompts for a masked key on a terminal or reads it from a pipe or file
+  with `--key-stdin`, trims surrounding whitespace, and checks it with the proxy
   first, using the attach path without the upgrade (426 means accepted).
   Nothing is written if the key is refused.
 - It writes the key, and copies of `--ca-file` and `--backend-key-file`,

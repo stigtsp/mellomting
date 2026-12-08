@@ -138,16 +138,17 @@ A connector key does nothing but attach: every other route rejects it. Its
 namespace is the first segment of every model its connectors register, so a
 server advertising `qwen3` appears as `lab/qwen3`.
 
-On the inference host, install Mellomting and set `CONNECTOR_KEY` to the
-key printed for `gpu_lab`. Attach the local server to the edge:
+On the inference host, install Mellomting and paste the key printed for
+`gpu_lab` when prompted:
 
 ```sh
-echo "$CONNECTOR_KEY" | sudo mellomting init --edge https://edge.example.org \
+sudo mellomting init --edge https://edge.example.org \
   --backend http://127.0.0.1:8000
 sudo systemctl enable --now mellomting
 ```
 
-`init --edge` reads the key from standard input and checks it with the edge
+For scripts, use `--key-stdin < connector.key`.
+`init --edge` checks the key with the edge
 before writing anything, then writes `/etc/mellomting/connector.key` and a
 `config.yaml` with an `attach` section (see
 [Configuration](CONFIGURATION.md#attach)). The edge must be `https://`
@@ -207,7 +208,7 @@ Follow [macOS with launchd](#macos-with-launchd), with `init --edge` in
 place of `init --backend` and `key create`:
 
 ```sh
-echo "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
+mellomting init --edge https://edge.example.org \
   --backend http://127.0.0.1:11434
 ```
 

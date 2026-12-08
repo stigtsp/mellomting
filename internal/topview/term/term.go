@@ -103,3 +103,20 @@ type fixedTTY struct{ w, h int }
 func (fixedTTY) makeRaw() error            { return nil }
 func (fixedTTY) restore() error            { return nil }
 func (t fixedTTY) size() (int, int, error) { return t.w, t.h, nil }
+
+// WithRawInput disables terminal echo and line buffering for fn.
+func WithRawInput(in, out *os.File, fn func() error) (err error) {
+	t, err := newTTY(in, out)
+	if err != nil {
+		return err
+	}
+	if err := t.makeRaw(); err != nil {
+		return err
+	}
+	defer func() {
+		if restoreErr := t.restore(); err == nil {
+			err = restoreErr
+		}
+	}()
+	return fn()
+}

@@ -16,6 +16,7 @@ import (
 	"mellomting/internal/logging"
 	"mellomting/internal/securefile"
 	"mellomting/internal/systemd"
+	"mellomting/internal/topview/term"
 )
 
 // File names `init --edge` writes beside the configuration.
@@ -29,6 +30,7 @@ const (
 type initAttach struct {
 	configPath     string
 	user           bool // init --user: configPath is per-user, its directory created by init
+	keyStdin       bool
 	edge           string
 	servers        []string
 	caFile         string
@@ -76,12 +78,12 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 const defaultAttachServer = "http://127.0.0.1:8000"
 
 // runInitAttach writes a configuration that only attaches (PLAN §104):
-// the connector key from standard input, copies of the CA and backend key,
+// the connector key, copies of the CA and backend key,
 // and the attach section naming them. The key is checked with the edge
 // first, and nothing is written if it is refused. The copies sit beside
 // the configuration so the service account can read them wherever the
 // originals were.
-func runInitAttach(a initAttach, stdin io.Reader) int {
+func runInitAttach(a initAttach, stdin *os.File) int {
 	abs, err := filepath.Abs(a.configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: --config: %v\n", err)
@@ -148,7 +150,7 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 		return 1
 	}
 
-	key, err := readKeyArg(stdin)
+	key, err := enrollmentKey(stdin, os.Stderr, a.keyStdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: connector key: %v\n", err)
 		return 2
@@ -244,19 +246,68 @@ func setScaffoldAside(path string) (restore func(committed bool), err error) {
 	}, nil
 }
 
-// readKeyArg reads the connector key from standard input and checks that it
-// is shaped like a Mellomting key.
-func readKeyArg(r io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, 4096))
+const maxEnrollmentInput = 4096
+
+func enrollmentKey(in, out *os.File, keyStdin bool) (string, error) {
+	var data []byte
+	var err error
+	if term.IsTerminal(in) {
+		err = term.WithRawInput(in, out, func() error {
+			if _, err := fmt.Fprint(out, "Connector key: "); err != nil {
+				return err
+			}
+			defer fmt.Fprint(out, "\r\n")
+			data, err = readMaskedLine(in, out)
+			return err
+		})
+	} else if keyStdin {
+		data, err = io.ReadAll(io.LimitReader(in, maxEnrollmentInput+1))
+	} else {
+		return "", errors.New("use --key-stdin to read from a pipe or file")
+	}
 	if err != nil {
 		return "", err
 	}
+	if len(data) > maxEnrollmentInput {
+		return "", errors.New("input too long")
+	}
 	key := strings.TrimSpace(string(data))
 	if key == "" {
-		return "", errors.New("empty (pipe it on standard input)")
+		return "", errors.New("empty key")
 	}
 	if _, err := auth.Parse(key); err != nil {
 		return "", errors.New("not a Mellomting key")
 	}
 	return key, nil
+}
+
+func readMaskedLine(in io.Reader, out io.Writer) ([]byte, error) {
+	var data []byte
+	var ch [1]byte
+	for {
+		if _, err := io.ReadFull(in, ch[:]); err != nil {
+			return nil, err
+		}
+		switch ch[0] {
+		case '\r', '\n':
+			return data, nil
+		case 3, 4:
+			return nil, errors.New("entry cancelled")
+		case 8, 127:
+			if len(data) > 0 && len(data) <= maxEnrollmentInput {
+				data = data[:len(data)-1]
+				if _, err := io.WriteString(out, "\b \b"); err != nil {
+					return nil, err
+				}
+			}
+		default:
+			// Drain an oversized paste through Enter before returning to the shell.
+			if len(data) <= maxEnrollmentInput {
+				data = append(data, ch[0])
+				if _, err := io.WriteString(out, "*"); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 }

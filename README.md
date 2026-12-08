@@ -125,11 +125,11 @@ mellomting key create alice --models 'lab/*'
 The first key is for the connector. The second is for a client and grants
 access to models under `lab/`. Each command prints its key once.
 
-**On the inference host**, the example also uses the Debian package. Set
-`CONNECTOR_KEY` to the first key. Run as root:
+**On the inference host**, the example also uses the Debian package. Run
+these commands as root and paste the connector key when prompted:
 
 ```sh
-printf '%s\n' "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
+mellomting init --edge https://edge.example.org \
   --backend http://127.0.0.1:8000
 systemctl enable --now mellomting
 ```

@@ -114,9 +114,9 @@ func systemdUnitInstalled() bool {
 // Exit codes: 0 ok, 1 platform/preflight failure, 2 usage error.
 func initCmd(args []string) int {
 	fs := commandFlags("init", "Create configuration and key files for inference backends.\n"+
-		"With --edge, attach local backends to an existing proxy. Pass the connector\n"+
-		"key on standard input so init can check it with the proxy:\n\n"+
-		"  echo \"$CONNECTOR_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
+		"With --edge, attach local backends to an existing proxy. Paste the connector\n"+
+		"key at the prompt, or use --key-stdin to read it from a pipe or file.\n\n"+
+		"  sudo mellemting init --edge https://proxy.example.org\n\n"+
 		"With --connectors, accept backends from attaching connectors. --backend is\n"+
 		"optional for a proxy served entirely by connectors.\n\n"+
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
@@ -126,7 +126,7 @@ func initCmd(args []string) int {
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers stringList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
-	var dryRun, insecureEdge, user, connectors, acme bool
+	var dryRun, insecureEdge, keyStdin, user, connectors, acme bool
 	var hosts stringList
 	fs.Var(&servers, "backend", "inference backend `URL` or NAME=URL; repeat for multiple backends.\nWith --edge: a plain URL, default "+defaultAttachServer)
 	fs.Var(&servers, "server", "")
@@ -141,6 +141,7 @@ func initCmd(args []string) int {
 	fs.BoolVar(&acme, "acme", false, "obtain certificates for the --host names over ACME; --listen defaults to :443")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
 	fs.StringVar(&edge, "edge", "", "attach the backends to the proxy at `URL`")
+	fs.BoolVar(&keyStdin, "key-stdin", false, "with --edge: read the connector key from a pipe or file")
 	fs.StringVar(&caFile, "ca-file", "", "with --edge: PEM `PATH` of CAs for the proxy (default: system roots)")
 	fs.StringVar(&backendKeyFile, "backend-key-file", "", "with --edge: `PATH` of a bearer token for the backends")
 	fs.BoolVar(&insecureEdge, "insecure-edge", false, "with --edge: allow a plain http proxy off loopback (sends the connector key unencrypted)")
@@ -202,13 +203,13 @@ func initCmd(args []string) int {
 	}
 	if edge != "" {
 		return initAttachCmd(initAttach{
-			configPath: configPath, user: user, edge: edge, servers: servers,
+			configPath: configPath, user: user, keyStdin: keyStdin, edge: edge, servers: servers,
 			caFile: caFile, backendKeyFile: backendKeyFile, insecureEdge: insecureEdge,
 			sandbox: initSandboxFor(runtime.GOOS), sandboxMode: sandboxMode,
 			dryRun: dryRun, unitInstalled: unitInstalled,
 		}, set["listen"], sandboxSet)
 	}
-	for _, f := range []string{"ca-file", "backend-key-file", "insecure-edge"} {
+	for _, f := range []string{"key-stdin", "ca-file", "backend-key-file", "insecure-edge"} {
 		if set[f] {
 			fmt.Fprintf(os.Stderr, "mellomting: init: --%s needs --edge\n", f)
 			return 2
