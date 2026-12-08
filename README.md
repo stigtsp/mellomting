@@ -33,7 +33,7 @@ opens. Mellomting needs no database and sends no telemetry.
 ## Quick start
 
 From a checkout on Linux or macOS, run these commands as your regular user.
-You need Make, Go, and an inference server listening at `127.0.0.1:8000`.
+This example uses Make, Go, and an inference server at `127.0.0.1:8000`.
 
 ```sh
 make build
@@ -42,8 +42,9 @@ bin/mellomting key create local    # prints the key once; save it
 bin/mellomting serve
 ```
 
-`init` discovers the server's models and writes the configuration and key
+`init` writes the configuration and key
 files to `$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`).
+The inference server can be offline during setup. During service, Mellomting refreshes the model list automatically.
 In another terminal, replace `YOUR_API_KEY` with the key printed above.
 
 ```sh

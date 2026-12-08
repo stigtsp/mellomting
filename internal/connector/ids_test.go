@@ -1,6 +1,9 @@
 package connector
 
-import "testing"
+import (
+	"mellomting/internal/config"
+	"testing"
+)
 
 func TestValidConnectorModelID(t *testing.T) {
 	for id, want := range map[string]bool{
@@ -16,7 +19,7 @@ func TestValidConnectorModelID(t *testing.T) {
 		"bidi\u202ename":             false,
 		"semi;colon":                 false,
 	} {
-		if got := validConnectorModelID(id); got != want {
+		if got := config.ValidConnectorModelID(id); got != want {
 			t.Errorf("validConnectorModelID(%q) = %v, want %v", id, got, want)
 		}
 	}

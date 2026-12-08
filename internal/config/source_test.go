@@ -226,7 +226,7 @@ models:
 		t.Fatalf("empty server list: err = %v, want at-least-one error", err)
 	}
 
-	// A server no model references is rejected fail-closed.
+	// A server with no explicit mappings discovers its models.
 	unused := `
 version: 1
 server:
@@ -242,8 +242,8 @@ models:
   m1:
     servers: [local-a]
 `
-	if _, err := Parse([]byte(unused)); err == nil || !strings.Contains(err.Error(), "local-b") {
-		t.Fatalf("unused server: err = %v, want not-referenced error", err)
+	if cfg, err := Parse([]byte(unused)); err != nil || !cfg.DiscoversModels() {
+		t.Fatalf("discovery server: %v", err)
 	}
 }
 

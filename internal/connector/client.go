@@ -232,44 +232,21 @@ func jitter(d time.Duration) time.Duration {
 
 // probeBackend asks the local server for its models.
 func probeBackend(ctx context.Context, o Options) ([]discovery.Model, error) {
-	client := localProbeClient(o)
-	u := o.Backend.Clone()
-	u.Path = path.Join("/", o.Backend.Path, "/v1/models")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	models, err := modelinfo.Probe(ctx, localRequest(o), probeMaxModels)
 	if err != nil {
 		return nil, err
-	}
-	if o.BackendKey != "" {
-		req.Header.Set("Authorization", "Bearer "+o.BackendKey)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET /v1/models: %s", resp.Status)
-	}
-	models, err := readModelList(resp.Body, probeMaxModels)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errModelList, err)
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("%w: GET /v1/models: no models", errModelList)
+		return nil, fmt.Errorf("%w: GET /v1/models: no models", modelinfo.ErrModelList)
 	}
 	return models, nil
 }
-
-// errModelList marks a server that answered but whose model list cannot
-// be used: a configuration problem to report, not a server still
-// starting.
-var errModelList = errors.New("model list rejected")
 
 // probeClass groups probe failures for logging: a new class is logged,
 // a repeat of the same one is not (the text varies, e.g. ports).
 func probeClass(err error) string {
 	switch {
-	case errors.Is(err, errModelList):
+	case errors.Is(err, modelinfo.ErrModelList):
 		return err.Error()
 	case strings.HasPrefix(err.Error(), "GET /v1/models: "):
 		return err.Error() // HTTP status
@@ -298,7 +275,7 @@ func waitForBackend(ctx context.Context, o Options) ([]discovery.Model, bool) {
 		// an unusable list is not hidden behind its earlier "connection
 		// refused".
 		if class := probeClass(err); class != last {
-			if errors.Is(err, errModelList) {
+			if errors.Is(err, modelinfo.ErrModelList) {
 				o.Log.Warn("backend answers but its model list is unusable; waiting", "error", err, "poll_every", backendPollInterval.String())
 			} else {
 				o.Log.Info("waiting for backend", "error", err, "poll_every", backendPollInterval.String())

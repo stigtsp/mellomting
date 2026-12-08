@@ -822,6 +822,7 @@ Server fields:
 servers:
   NAME:
     url: URL                     # literal IPv4/IPv6 with explicit port
+    namespace: lab               # optional for live discovery; default "*"
     api_key_file: PATH           # optional; not accepted by init
     relay_upstream_errors: BOOL  # optional, default true (§43)
     max_concurrency: N           # optional, default 8 (§22)
@@ -830,6 +831,16 @@ servers:
     request_timeout: DURATION    # optional, default 30m; 30s on a
                                  # decision-only server (SYSTEMONE_PLAN §D14)
 ```
+
+A server with no explicit model references MUST discover its routes from
+its own bounded model list at startup and periodically during service.
+Names follow connector namespace rules (§104). Servers in the same
+namespace MAY serve replicas of the same name. Explicit models take
+precedence. Servers named in explicit model mappings serve only those
+mappings. A valid empty list withdraws the server's discovered routes;
+a failed read retains the previous list. An authenticated model listing MAY
+trigger a shared background poll after a cooldown. The response MUST use
+the requesting key’s model ACL.
 
 Model fields:
 
@@ -3538,8 +3549,8 @@ weaker, `init` writes it explicitly so the file states what is enforced.
 
 Discovery MUST query only server URLs explicitly provided by the operator. It
 MUST NOT scan the host, network, DNS, container runtime, or service manager,
-and MUST NOT be performed during `serve`, config loading, reload, or any
-background task. Server URL hosts MUST be literal IPv4 or IPv6 addresses with
+and MUST NOT perform network reads during configuration loading or reload.
+During service the configured servers are polled as specified in §15. Server URL hosts MUST be literal IPv4 or IPv6 addresses with
 explicit ports; an empty host is invalid and DNS names are not resolved.
 
 Fixed initial limits: at most 16 servers per init; 256 models per server; 1,024
@@ -3565,7 +3576,8 @@ with no duplicate ID within one server. An `id` MUST NOT be `*` or contain a
 comma: `*` is the model-ACL wildcard and a comma separates entries in
 `key create --models`, so a discovered ID that is either would let the queried
 server name a model the authorization language reads as a sentinel. Capabilities are not inferred from
-other response fields; every discovered model defaults to `type: generation`.
+other response fields by init. The generated configuration lists the servers;
+serve resolves their models live (§15).
 
 Accepted server syntax is `--server URL` and `--server NAME=URL`. A sole
 unnamed server is named `local`; multiple unnamed servers are named `local-1`,
@@ -3576,10 +3588,9 @@ port, and no userinfo/path/query/fragment. Canonical `(scheme, IP, port)`
 destinations are unique after normalizing IP spellings and unmapping
 IPv4-mapped IPv6 addresses.
 
-If any server fails, `init` MUST fail before writing; there is no
-`--allow-partial`. `init` is non-interactive by default. `--dry-run` performs
-all validation and discovery, writes the exact config YAML and nothing else to
-stdout, writes bounded discovery context to stderr, and writes no files.
+`init` MUST validate the supplied server addresses offline. Model discovery
+starts during service (§15). `--dry-run` writes the exact config YAML to
+stdout, a setup summary to stderr, and no files.
 
 ## 77a.5 Source configuration schema (D11)
 
@@ -4590,7 +4601,7 @@ configuration also means a restart per model.
   local server, with no encoded or dot segments and no query, and nothing
   else.
 - On attach the proxy reads the connector's `GET /v1/models` with the same
-  strict parser `init` uses (§77a.4, `discovery.ParseModelCards`) and
+  strict parser configured servers use (§77a.4, `discovery.ParseModelCards`) and
   registers each id as `<namespace>/<id>`, with the context window the
   server reports (MODEL_METADATA_DESIGN §1, §3). `/v1/models` lists the
   window as `context_length`, the minimum across replicas, and nothing

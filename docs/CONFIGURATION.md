@@ -1,6 +1,6 @@
 # Configuration
 
-`mellomting init --server http://127.0.0.1:8000` writes the configuration:
+`mellomting init --server http://127.0.0.1:8000` works offline. It writes the configuration
 to `/etc/mellomting` as root, to `~/.config/mellomting` as anyone else, or
 to `--config-dir DIR`. Other commands find the first two without a flag
 ([Operations](OPERATIONS.md#without-root)). It writes `config.yaml`,
@@ -9,13 +9,33 @@ hashed with), and refuses to overwrite existing files. `--dry-run` prints
 the configuration without creating files; creating them requires Linux or
 macOS.
 
-`init` discovers models once: later changes at the inference server do not
-change the proxy's public models. Edit the file, run `mellomting config
-check`, and restart the proxy. Unknown fields, duplicate keys, YAML anchors,
+After editing the configuration, run `mellomting config check` and restart the proxy. Unknown fields, duplicate keys, YAML anchors,
 and multiple YAML documents are rejected. `mellomting config show-effective`
 prints every setting with its default.
 
 ## Servers and models
+
+A server needs only a URL. Mellomting reads its model list at startup and
+refreshes it about once a minute. An authenticated `GET /v1/models` returns
+the current list filtered by the client key. Once the last poll is 15 seconds
+old, a listing also triggers a shared background refresh. By default it publishes bare IDs such as
+`qwen3` in the `*` namespace. Servers advertising the same name share traffic.
+To keep a server's models separate, give it a namespace:
+
+```yaml
+servers:
+  local:
+    url: http://127.0.0.1:8000
+  gpu:
+    url: http://127.0.0.1:8001
+    namespace: lab
+```
+
+Clients can request `qwen3` from the first server and `lab/qwen3` from the
+second. A named namespace also supports upstream IDs containing `/`, such
+as `org/model`. To limit a server to selected models, name it in explicit
+`models` entries. Those entries control everything exposed from that server
+and take precedence over discovered names.
 
 Server names are local labels. Model names are the names clients use.
 `init` takes `--server` several times (`--server a=http://127.0.0.1:8000
@@ -87,7 +107,7 @@ Other server keys:
   your clients, such as a third-party gateway: its rate-limit message can
   name the account behind the credential Mellomting sends it.
 - `metrics: false`: stops the daemon reading the server's load report (for
-  `mellomting top`, while the admin socket is open) and its model list (for
+  `mellomting top`, while the admin socket is open) and, for explicitly mapped models, its model list (for
   [model metadata](OPERATIONS.md#model-metadata)).
 
 ### Decision models

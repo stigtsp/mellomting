@@ -259,7 +259,7 @@ func validate(c *Config) error {
 	// for a daemon that serves no clients.
 	optional := c.Connectors.Enabled || !c.ServesClients()
 	errs = append(errs, validateBackends(c.Backends, c.Security.BackendNetwork, optional)...)
-	errs = append(errs, validateModels(c.Models, c.Backends, optional)...)
+	errs = append(errs, validateModels(c.Models, c.Backends, optional || c.DiscoversModels())...)
 
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
@@ -1078,7 +1078,7 @@ func validateBackends(backends map[string]Backend, bn BackendNetwork, optional b
 			}
 		}
 
-		if b.UpstreamModel == "" {
+		if b.UpstreamModel == "" && b.Namespace == "" {
 			errs = append(errs, prefix+".upstream_model: required")
 		}
 		if b.ConnectTimeout.Duration() <= 0 {

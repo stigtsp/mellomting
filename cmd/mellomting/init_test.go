@@ -522,17 +522,12 @@ func TestRenderInitArtifacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"alpha": {"local"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		wantConfig := `models:
-    alpha:
-        servers:
-            - local
-security:
+		wantConfig := `security:
     backend_network:
         mode: loopback-only
 server:
@@ -561,12 +556,11 @@ version: 1
 		if got.Normalized.Security.BackendNetwork.Mode != "loopback-only" {
 			t.Fatalf("backend network = %+v", got.Normalized.Security.BackendNetwork)
 		}
-		m := got.Normalized.Models["alpha"]
-		if m.Type != "generation" || m.Strategy != "single" || len(m.Backends) != 1 {
-			t.Fatalf("model = %+v", m)
+		if !got.Normalized.DiscoversModels() {
+			t.Fatal("expected live discovery")
 		}
 
-		again, err := renderInitArtifacts(args, discovered)
+		again, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -583,20 +577,12 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"m": {"a", "b"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := got.Normalized.Models["m"]
-		if m.Strategy != "least-inflight" || len(m.Backends) != 2 {
-			t.Fatalf("model = %+v", m)
-		}
-		cfg := string(got.Config)
-		ia := strings.Index(cfg, "- a\n")
-		ib := strings.Index(cfg, "- b\n")
-		if ia < 0 || ib < 0 || ia > ib {
-			t.Fatalf("config =\n%s", cfg)
+		if len(got.Normalized.Backends) != 2 || len(got.Normalized.Models) != 0 {
+			t.Fatal("expected two discovery servers")
 		}
 	})
 
@@ -608,8 +594,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"m": {"local"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -630,8 +615,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"m": {"local"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -654,8 +638,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"m": {"a", "b"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -676,8 +659,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		discovered := discovery.Result{Models: map[string][]string{"m": {"local"}}}
-		got, err := renderInitArtifacts(args, discovered)
+		got, err := renderInitArtifacts(args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -691,19 +673,6 @@ version: 1
 		// The default is not written: the loader supplies it.
 		if strings.Contains(string(got.Config), args.Sandbox.section) {
 			t.Fatalf("default sandbox section written:\n%s", got.Config)
-		}
-	})
-
-	t.Run("empty discovery fails", func(t *testing.T) {
-		withInitPepper(t, deterministicPepper)
-		dir := newCommitDir(t)
-		cfgPath := filepath.Join(dir, "config.yaml")
-		args, err := parseInitArguments(false, cfgPath, defaultInitListen, "required", false, false, []string{"http://127.0.0.1:8000"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := renderInitArtifacts(args, discovery.Result{Models: map[string][]string{}}); err == nil || !strings.Contains(err.Error(), "no models") {
-			t.Fatalf("err = %v, want no models", err)
 		}
 	})
 
@@ -722,7 +691,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := renderInitArtifacts(args, discovery.Result{Models: map[string][]string{"m": {"local"}}}); err != nil {
+		if _, err := renderInitArtifacts(args); err != nil {
 			t.Fatal(err)
 		}
 		if got != auth.PepperBytes {
@@ -741,7 +710,7 @@ version: 1
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := renderInitArtifacts(args, discovery.Result{Models: map[string][]string{"m": {"local"}}}); err == nil || !strings.Contains(err.Error(), "pepper too short") {
+		if _, err := renderInitArtifacts(args); err == nil || !strings.Contains(err.Error(), "pepper too short") {
 			t.Fatalf("err = %v, want pepper too short", err)
 		}
 	})
@@ -927,14 +896,14 @@ func commitTestArgs(t *testing.T, dir string, servers ...string) initArguments {
 	return args
 }
 
-func commitTestArtifacts(t *testing.T, args initArguments, models map[string][]string) initArtifacts {
+func commitTestArtifacts(t *testing.T, args initArguments) initArtifacts {
 	t.Helper()
 	pepper := make([]byte, 64)
 	for i := range pepper {
 		pepper[i] = byte(i + 1)
 	}
 	withInitPepper(t, pepper)
-	arts, err := renderInitArtifacts(args, discovery.Result{Models: models})
+	arts, err := renderInitArtifacts(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -969,13 +938,12 @@ func TestCommitInitArtifacts(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("init commit needs Linux or macOS")
 	}
-	models := map[string][]string{"m": {"local"}}
 	oneServer := []string{"http://127.0.0.1:8000"}
 
 	t.Run("success and exact modes", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		if err := commitInitArtifacts(args, arts, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -1010,7 +978,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := commitTestArgs(t, dir, oneServer...)
-			arts := commitTestArtifacts(t, args, models)
+			arts := commitTestArtifacts(t, args)
 			err := commitInitArtifacts(args, arts, nil)
 			if err == nil || !strings.Contains(err.Error(), "group- or world-writable") {
 				t.Fatalf("mode %o: err = %v", mode, err)
@@ -1023,7 +991,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := commitTestArgs(t, dir, oneServer...)
-			arts := commitTestArtifacts(t, args, models)
+			arts := commitTestArtifacts(t, args)
 			err := commitInitArtifacts(args, arts, nil)
 			if err == nil || !strings.Contains(err.Error(), "owned by the effective user") {
 				t.Fatalf("err = %v", err)
@@ -1034,7 +1002,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 	t.Run("opened-parent identity revalidation", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		prod := defaultCommitOps()
 		ops := &scriptedCommitOps{
 			inner: prod,
@@ -1093,7 +1061,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 					}
 				}
 				args := commitTestArgs(t, dir, oneServer...)
-				arts := commitTestArtifacts(t, args, models)
+				arts := commitTestArtifacts(t, args)
 				err := commitInitArtifacts(args, arts, nil)
 				if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 					t.Fatalf("err = %v", err)
@@ -1122,7 +1090,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 			t.Run(key, func(t *testing.T) {
 				dir := newCommitDir(t)
 				args := commitTestArgs(t, dir, oneServer...)
-				arts := commitTestArtifacts(t, args, models)
+				arts := commitTestArtifacts(t, args)
 				ops := &scriptedCommitOps{inner: defaultCommitOps(), failOnce: map[string]bool{key: true}}
 				err := commitInitArtifacts(args, arts, ops)
 				if err == nil || !strings.Contains(err.Error(), "injected "+key) {
@@ -1137,7 +1105,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 		t.Run("before directory sync", func(t *testing.T) {
 			dir := newCommitDir(t)
 			args := commitTestArgs(t, dir, oneServer...)
-			arts := commitTestArtifacts(t, args, models)
+			arts := commitTestArtifacts(t, args)
 			ops := &scriptedCommitOps{inner: defaultCommitOps(), failOnce: map[string]bool{"unlinkInDir": true}}
 			err := commitInitArtifacts(args, arts, ops)
 			if err == nil || !strings.Contains(err.Error(), "injected unlinkInDir") {
@@ -1149,7 +1117,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 		t.Run("after directory sync", func(t *testing.T) {
 			dir := newCommitDir(t)
 			args := commitTestArgs(t, dir, oneServer...)
-			arts := commitTestArtifacts(t, args, models)
+			arts := commitTestArtifacts(t, args)
 			ops := &scriptedCommitOps{inner: defaultCommitOps(), failOnce: map[string]bool{"linkInDir:config.yaml": true}}
 			err := commitInitArtifacts(args, arts, ops)
 			if err == nil || !strings.Contains(err.Error(), "injected linkInDir:config.yaml") {
@@ -1162,7 +1130,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 	t.Run("destination race is not replaced", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		cfg := filepath.Join(dir, "config.yaml")
 		ops := &scriptedCommitOps{
 			inner: defaultCommitOps(),
@@ -1192,7 +1160,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 	t.Run("temporary source replacement is detected", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		temp := fmt.Sprintf(".mellomting-init-%d-auth.pepper.tmp", os.Getpid())
 		tempPath := filepath.Join(dir, temp)
 		replacement := filepath.Join(t.TempDir(), "replacement")
@@ -1231,7 +1199,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 		dir := newCommitDir(t)
 		renamed := dir + "-renamed"
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		ops := &scriptedCommitOps{
 			inner: defaultCommitOps(),
 			after: map[string]func(){
@@ -1272,7 +1240,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		ops := &scriptedCommitOps{
 			inner: defaultCommitOps(),
 			after: map[string]func(){
@@ -1298,7 +1266,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 	t.Run("rollback removes only matching created inodes", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		pepper := filepath.Join(dir, "auth.pepper")
 		pepperTemp := fmt.Sprintf(".mellomting-init-%d-auth.pepper.tmp", os.Getpid())
 		ops := &scriptedCommitOps{
@@ -1329,7 +1297,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 	t.Run("config is published last", func(t *testing.T) {
 		dir := newCommitDir(t)
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		ops := &scriptedCommitOps{inner: defaultCommitOps()}
 		if err := commitInitArtifacts(args, arts, ops); err != nil {
 			t.Fatal(err)
@@ -1374,7 +1342,7 @@ func TestCommitInitArtifacts(t *testing.T) {
 			}
 		}
 		args := commitTestArgs(t, dir, oneServer...)
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		err := commitInitArtifacts(args, arts, nil)
 		if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 			t.Fatalf("err = %v", err)
@@ -1399,17 +1367,15 @@ func requireInitCommit(t *testing.T) {
 }
 
 func TestInitEndToEnd(t *testing.T) {
-	t.Run("two overlapping servers", func(t *testing.T) {
+	t.Run("two offline servers", func(t *testing.T) {
 		requireInitCommit(t)
 		withInitSandbox(t, supportedLandlockReport())
-		ts1 := testsupport.FakeModelsServer(t, "alpha", "beta")
-		ts2 := testsupport.FakeModelsServer(t, "beta", "gamma")
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, stdout, stderr := captureOutput(t, func() int {
-			return initCmd([]string{
-				"--server", "a=" + ts1.URL,
-				"--server", "b=" + ts2.URL,
+			return commandDispatch([]string{"mellomting", "--init",
+				"--server", "a=http://127.0.0.1:8001",
+				"--server", "b=http://127.0.0.1:8002",
 				"--config", cfg,
 			})
 		})
@@ -1417,10 +1383,7 @@ func TestInitEndToEnd(t *testing.T) {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
 		}
 		for _, want := range []string{
-			"discovered 3 models:",
-			"alpha: a",
-			"beta: a, b",
-			"gamma: b",
+			"serve will discover models from 2 servers",
 			"initialized " + cfg,
 			"mellomting key create local --config-dir " + filepath.Dir(cfg),
 			"mellomting serve --config-dir " + filepath.Dir(cfg),
@@ -1465,7 +1428,7 @@ func TestInitEndToEnd(t *testing.T) {
 		}
 		// The summary goes to stderr under --dry-run so stdout stays a
 		// pipeable configuration.
-		for _, want := range []string{"discovered 1 model:", "alpha: local"} {
+		for _, want := range []string{"serve will discover models from 1 server"} {
 			if !strings.Contains(stderr, want) {
 				t.Fatalf("stderr missing %q:\n%s", want, stderr)
 			}
@@ -1495,29 +1458,6 @@ func TestInitEndToEnd(t *testing.T) {
 		requireDirEmpty(t, dir)
 	})
 
-	t.Run("summary is bounded to 20 rows", func(t *testing.T) {
-		requireInitCommit(t)
-		withInitSandbox(t, supportedLandlockReport())
-		ids := make([]string, 25)
-		for i := range ids {
-			ids[i] = fmt.Sprintf("model-%02d", i)
-		}
-		ts := testsupport.FakeModelsServer(t, ids...)
-		dir := newCommitDir(t)
-		cfg := filepath.Join(dir, "config.yaml")
-		code, stdout, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", ts.URL, "--config", cfg})
-		})
-		if code != 0 {
-			t.Fatalf("code = %d stderr=%q", code, stderr)
-		}
-		if !strings.Contains(stdout, "(5 more omitted)") {
-			t.Fatalf("stdout missing omitted count:\n%s", stdout)
-		}
-		if strings.Contains(stdout, "model-24: ") {
-			t.Fatalf("stdout exceeded 20 rows:\n%s", stdout)
-		}
-	})
 }
 
 // TestCommitInitArtifactsAdoptsDirectoryGroup writes into a directory
@@ -1548,7 +1488,6 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 		t.Skip("test user has no supplementary group to chgrp the directory to")
 	}
 
-	models := map[string][]string{"m": {"local"}}
 	serviceDir := func(t *testing.T) string {
 		dir := newCommitDir(t)
 		if err := os.Chown(dir, -1, other); err != nil {
@@ -1560,7 +1499,7 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 	t.Run("published files carry the group at 0640", func(t *testing.T) {
 		dir := serviceDir(t)
 		args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		if err := commitInitArtifacts(args, arts, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -1585,7 +1524,7 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 	t.Run("chown not permitted keeps 0600 in the caller's group", func(t *testing.T) {
 		dir := serviceDir(t)
 		args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
-		arts := commitTestArtifacts(t, args, models)
+		arts := commitTestArtifacts(t, args)
 		ops := &scriptedCommitOps{inner: defaultCommitOps(), fail: map[string]error{"fchownFile": fmt.Errorf("chown: %w", unix.EPERM)}}
 		if err := commitInitArtifacts(args, arts, ops); err != nil {
 			t.Fatal(err)
@@ -1611,7 +1550,7 @@ func TestCommitInitArtifactsAdoptsDirectoryGroup(t *testing.T) {
 		t.Run(key+" failure leaves no files", func(t *testing.T) {
 			dir := serviceDir(t)
 			args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
-			arts := commitTestArtifacts(t, args, models)
+			arts := commitTestArtifacts(t, args)
 			ops := &scriptedCommitOps{inner: defaultCommitOps(), failOnce: map[string]bool{key: true}}
 			err := commitInitArtifacts(args, arts, ops)
 			if err == nil || !strings.Contains(err.Error(), "injected "+key) {
@@ -1652,7 +1591,7 @@ func TestCommitInitArtifactsKeepsFilesPrivateOnDarwin(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := commitTestArgs(t, dir, "http://127.0.0.1:8000")
-	arts := commitTestArtifacts(t, args, map[string][]string{"m": {"local"}})
+	arts := commitTestArtifacts(t, args)
 	ops := &scriptedCommitOps{inner: defaultCommitOps(), fail: map[string]error{"fchownFile": fmt.Errorf("fchownFile must not be called")}}
 	if err := commitInitArtifacts(args, arts, ops); err != nil {
 		t.Fatal(err)
@@ -1775,7 +1714,7 @@ func TestRenderInitConnectorsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := renderInitArtifacts(args, discovery.Result{})
+	got, err := renderInitArtifacts(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1801,7 +1740,7 @@ func TestRenderInitACMEEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	args.Hosts, args.ACME = []string{"llm.example.net"}, true
-	got, err := renderInitArtifacts(args, discovery.Result{})
+	got, err := renderInitArtifacts(args)
 	if err != nil {
 		t.Fatal(err)
 	}

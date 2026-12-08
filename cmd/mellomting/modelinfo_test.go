@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"mellomting/internal/discovery"
+	"mellomting/internal/modelinfo"
+	"mellomting/internal/routing"
 	"slices"
 	"testing"
+	"time"
 
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
@@ -37,7 +42,7 @@ func TestModelInfoServers(t *testing.T) {
 		}
 		clients[name] = c
 	}
-	got := modelInfoServers(cfg, clients)
+	got := modelInfoServers(cfg, clients, nil)
 	if len(got) != 1 || got[0].Name != "gpu" {
 		t.Fatalf("servers %+v", got)
 	}
@@ -45,5 +50,34 @@ func TestModelInfoServers(t *testing.T) {
 	slices.Sort(b)
 	if len(got[0].Backends) != 2 || !slices.Equal(got[0].Backends["a"], []string{"gpu-a"}) || !slices.Equal(b, []string{"gpu-b", "gpu-b2"}) {
 		t.Fatalf("backends %v", got[0].Backends)
+	}
+}
+
+func TestDiscoveredServerRoutes(t *testing.T) {
+	server := testsupport.FakeModelsServer(t, "vendor/model")
+	cfg, err := config.Parse([]byte("version: 1\nserver:\n  listen: 127.0.0.1:8080\nservers:\n  local:\n    url: " + server.URL + "\n    namespace: lab\n    metrics: false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := routing.New(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients, err := newBackendClients(cfg, backend.Policy{Mode: "loopback-only"}, nil, testsupport.DiscardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := modelInfoServers(cfg, clients, router)
+	if len(servers) != 1 {
+		t.Fatal(servers)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	set := servers[0].Discovered
+	servers[0].Discovered = func(cards map[string]discovery.Model) { set(cards); cancel() }
+	modelinfo.Poll(ctx, servers, time.Minute, nil, router.SetReported, testsupport.DiscardLogger())
+	target, err := router.Select("lab/vendor/model", nil, nil)
+	if err != nil || clients[target.Backend] == nil || target.Upstream != "vendor/model" {
+		t.Fatal(target, err)
 	}
 }

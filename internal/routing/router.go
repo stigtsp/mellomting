@@ -165,6 +165,10 @@ func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Mode
 	}
 	r.dynMu.Lock()
 	defer r.dynMu.Unlock()
+	return r.addDynamic(publicModel, backendName, card, owner, affinity)
+}
+
+func (r *Router) addDynamic(publicModel, backendName string, card discovery.Model, owner, affinity string) error {
 	m, exists := r.dyn[publicModel]
 	if exists && m.owner != owner {
 		return ErrModelOwned
@@ -245,9 +249,22 @@ func (r *Router) Info(publicModel string) Info {
 func (r *Router) RemoveDynamic(backendName string) {
 	r.dynMu.Lock()
 	defer r.dynMu.Unlock()
+	r.removeDynamic(backendName, nil)
+	r.health.recordSuccess(backendName)
+}
+
+func (r *Router) removeDynamic(backendName string, keep map[string]discovery.Model) {
 	for name, m := range r.dyn {
 		i := slices.IndexFunc(m.replicas, func(rep replica) bool { return rep.name == backendName })
 		if i < 0 {
+			continue
+		}
+		if card, ok := keep[name]; ok {
+			if m.replicas[i].card != card {
+				m.replicas = slices.Clone(m.replicas)
+				m.replicas[i].card = card
+				r.dyn[name] = m
+			}
 			continue
 		}
 		if len(m.replicas) == 1 {
@@ -263,7 +280,41 @@ func (r *Router) RemoveDynamic(backendName string) {
 			r.dyn[name] = m
 		}
 	}
-	r.health.recordSuccess(backendName)
+}
+
+// SetDiscovered replaces one local server’s routes under the same lock used
+// for connector registration. The empty owner is reserved for local servers.
+func (r *Router) SetDiscovered(backendName, namespace string, cards map[string]discovery.Model) {
+	public := make(map[string]discovery.Model, len(cards))
+	for _, card := range cards {
+		name, err := config.ConnectorRegisteredName(namespace, card.ID, "")
+		if err == nil {
+			public[name] = card
+		}
+	}
+	r.dynMu.Lock()
+	defer r.dynMu.Unlock()
+	r.removeDynamic(backendName, public)
+	for name, card := range public {
+		if _, static := r.models[name]; !static {
+			_ = r.addDynamic(name, backendName, card, "", "")
+		}
+	}
+}
+
+// LocalModels returns discovered public names grouped by configured backend.
+func (r *Router) LocalModels() map[string][]string {
+	r.dynMu.RLock()
+	defer r.dynMu.RUnlock()
+	out := map[string][]string{}
+	for name, m := range r.dyn {
+		if m.owner == "" {
+			for _, rep := range m.replicas {
+				out[rep.name] = append(out[rep.name], name)
+			}
+		}
+	}
+	return out
 }
 
 // lookup returns a model's entry, static first.
@@ -286,7 +337,7 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 // inflight reports current per-backend load for least-inflight; it may
 // be nil (treated as zero load).
 func New(cfg *config.Config, load func(string) Load) (*Router, error) {
-	if len(cfg.Models) == 0 && !cfg.Connectors.Enabled {
+	if len(cfg.Models) == 0 && !cfg.Connectors.Enabled && !cfg.DiscoversModels() {
 		return nil, errors.New("routing: at least one public model is required")
 	}
 	if load == nil {

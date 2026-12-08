@@ -136,8 +136,8 @@ func journeyInitOneServer(t *testing.T, bin string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(cfgBytes), "qwen3.8-27b") || !strings.Contains(string(cfgBytes), backend.URL) {
-		t.Fatalf("config missing the discovered model/server:\n%s", cfgBytes)
+	if strings.Contains(string(cfgBytes), "models:") || !strings.Contains(string(cfgBytes), backend.URL) {
+		t.Fatalf("expected a server URL with live discovery:\n%s", cfgBytes)
 	}
 	// The pepper and users file are never printed.
 	if strings.Contains(out+errOut, "hmac-sha256:") {
@@ -165,8 +165,8 @@ func journeyInitTwoServers(t *testing.T, bin string) {
 		t.Fatal(err)
 	}
 	doc := string(cfgBytes)
-	// model-shared is served by both replicas; model-a only by a, model-b by b.
-	for _, want := range []string{"model-a", "model-b", "model-shared", "a:", "b:"} {
+	// Both URLs remain discovery sources when their advertised models change.
+	for _, want := range []string{a.URL, b.URL, "a:", "b:"} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("config missing %q:\n%s", want, doc)
 		}
@@ -230,7 +230,7 @@ func journeyInitDryRun(t *testing.T, bin string) {
 	if code != 0 {
 		t.Fatalf("init --dry-run exit = %d; stderr=%s", code, errOut)
 	}
-	if !strings.Contains(out, "version: 1") || !strings.Contains(out, "models:") {
+	if !strings.Contains(out, "version: 1") || !strings.Contains(out, "servers:") {
 		t.Fatalf("dry-run stdout is not the config YAML:\n%s", out)
 	}
 	for _, name := range []string{"config.yaml", "users.yaml", "auth.pepper"} {
@@ -238,7 +238,7 @@ func journeyInitDryRun(t *testing.T, bin string) {
 			t.Fatalf("dry-run wrote %s (want no files)", name)
 		}
 	}
-	if !strings.Contains(errOut, "discovered 1 model:") {
+	if !strings.Contains(errOut, "serve will discover models from 1 server") {
 		t.Fatalf("dry-run summary is not on stderr:\n%s", errOut)
 	}
 }

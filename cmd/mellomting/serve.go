@@ -685,6 +685,9 @@ func checkQuotaEnforceable(cfg *config.Config, users *auth.UsersFile) error {
 	if !hasQuota || cfg.Accounting.UnknownUsageReservation != 0 {
 		return nil
 	}
+	if cfg.DiscoversModels() {
+		return errors.New("token quotas on discovered models require accounting.unknown_usage_reservation")
+	}
 	var uncounted []string
 	for name, m := range cfg.Models {
 		if m.Type == "embedding" || m.Type == "decision" || m.Policy.MaxOutputTokens == 0 {
@@ -1294,6 +1297,11 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		prox.EnableSessionAffinity(m.Sum(nil))
 	}
 	api := httpapi.New(cfg, log, store, router, prox)
+	var refresh chan struct{}
+	if cfg.DiscoversModels() {
+		refresh = make(chan struct{})
+		api.SetModelRefresh(refresh)
+	}
 	if cfg.Connectors.Enabled {
 		connectors = connector.NewRegistry(cfg.Connectors, router, cfg.Server.MaxResponseBytes, log)
 		connectors.SetActive(api.KeyActive)
@@ -1326,7 +1334,7 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		src.metrics = src.poller.Latest
 	}
 	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, connectors: connectors, stats: src,
-		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, log) }}, nil
+		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, refresh, log) }}, nil
 }
 
 // parseStore validates users-file bytes and builds the key store the daemon

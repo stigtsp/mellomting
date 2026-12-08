@@ -809,8 +809,16 @@ func TestModelsACLFiltering(t *testing.T) {
 	e := buildEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}, nil, auth.KeyLimits{})
+	refresh := make(chan struct{}, 1)
+	e.srv.SetModelRefresh(refresh)
+	if w := e.do(t, http.MethodGet, "/v1/models", "", ""); w.Code != http.StatusUnauthorized || len(refresh) != 0 {
+		t.Fatalf("unauthenticated listing: status %d, refreshes %d", w.Code, len(refresh))
+	}
 	// model-a key sees only model-a.
 	w := e.do(t, http.MethodGet, "/v1/models", "bearer", "")
+	if len(refresh) != 1 {
+		t.Fatal("authenticated listing did not request a refresh")
+	}
 	var list struct {
 		Data []struct {
 			ID string `json:"id"`

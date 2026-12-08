@@ -14,6 +14,10 @@ import (
 // without access sees an empty list: /v1/models is the only discovery
 // mechanism (PLAN §31).
 func (s *Server) handleModels(w http.ResponseWriter, key *auth.Key) {
+	select {
+	case s.modelRefresh <- struct{}{}:
+	default:
+	}
 	names := s.router.List() // sorted by the router
 	data := make([]map[string]any, 0, len(names))
 	for _, name := range names {

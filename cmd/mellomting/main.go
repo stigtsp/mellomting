@@ -40,7 +40,7 @@ func commandDispatch(argv []string) int {
 		return 0
 	case "install":
 		return installCmd(argv[2:])
-	case "init":
+	case "init", "--init":
 		return initCmd(argv[2:])
 	case "config":
 		return configCmd(argv[2:])
@@ -496,7 +496,7 @@ func keyCreate(c *keyFlags) int {
 	// a model about to be added), but the operator should hear about it
 	// (T-L4).
 	for _, m := range models {
-		if _, ok := cfg.Models[m]; !ok && m != config.ModelWildcard && !strings.HasSuffix(m, config.ModelPrefixWildcardSuffix) {
+		if _, ok := cfg.Models[m]; !ok && !cfg.DiscoversModels() && m != config.ModelWildcard && !strings.HasSuffix(m, config.ModelPrefixWildcardSuffix) {
 			fmt.Fprintf(os.Stderr, "mellomting: key create: warning: model %q is not configured; access will apply when it is added\n", m)
 		}
 	}

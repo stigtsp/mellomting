@@ -5,7 +5,6 @@ import (
 	"io"
 	"strings"
 
-	"mellomting/internal/config"
 	"mellomting/internal/discovery"
 )
 
@@ -23,9 +22,6 @@ const (
 func readModelList(r io.Reader, maxModels int) ([]discovery.Model, error) {
 	return discovery.ParseModelCards(r, maxDiscoveryBytes, maxModels)
 }
-
-// validConnectorModelID is config.ValidConnectorModelID (PLAN §104.6).
-func validConnectorModelID(id string) bool { return config.ValidConnectorModelID(id) }
 
 func modelIDs(ms []discovery.Model) []string {
 	ids := make([]string, len(ms))

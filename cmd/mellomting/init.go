@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"flag"
@@ -268,21 +267,8 @@ func initTarget(user, configSet, root, dryRun bool, goos string, systemExists bo
 	}
 }
 
-// runInit performs discovery, aggregation, rendering, and commit (B9). It is
-// non-interactive: a --dry-run writes the exact config YAML to stdout and
-// bounded discovery context to stderr and touches no files; otherwise it
-// prints a bounded routing summary, writes the artifacts, and prints one
-// completion line plus two next commands.
 func runInit(args initArguments) int {
-	var aggregate discovery.Result
-	if len(args.Servers) > 0 {
-		var err error
-		if aggregate, err = discoverInit(args.Servers); err != nil {
-			fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
-			return 1
-		}
-	}
-	artifacts, err := renderInitArtifacts(args, aggregate)
+	artifacts, err := renderInitArtifacts(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 1
@@ -293,7 +279,7 @@ func runInit(args initArguments) int {
 			fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 			return 1
 		}
-		if err := printInitSummary(os.Stderr, args, aggregate); err != nil {
+		if err := printInitSummary(os.Stderr, args); err != nil {
 			fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 			return 1
 		}
@@ -302,7 +288,7 @@ func runInit(args initArguments) int {
 
 	// The pre-publication summary must be writable before any filesystem
 	// mutation (D10).
-	if err := printInitSummary(os.Stdout, args, aggregate); err != nil {
+	if err := printInitSummary(os.Stdout, args); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: cannot write output: %v\n", err)
 		return 1
 	}
@@ -327,57 +313,13 @@ func runInit(args initArguments) int {
 	return 0
 }
 
-// discoverInit asks each server for its models and groups them.
-func discoverInit(servers []discovery.Server) (discovery.Result, error) {
-	policy, err := discovery.DerivePolicy(servers)
-	if err != nil {
-		return discovery.Result{}, err
-	}
-	results, err := discoverInitServers(context.Background(), servers, policy)
-	if err != nil {
-		return discovery.Result{}, err
-	}
-	return discovery.Aggregate(servers, results)
-}
-
-func discoverInitServers(ctx context.Context, servers []discovery.Server, policy config.BackendNetwork) (map[string][]string, error) {
-	opts := discovery.Options{Network: policy}
-	results := make(map[string][]string, len(servers))
-	for _, s := range servers {
-		ids, err := discovery.Fetch(ctx, s, opts)
-		if err != nil {
-			return nil, fmt.Errorf("server %s: %w", s.Name, err)
-		}
-		results[s.Name] = ids
-	}
-	return results, nil
-}
-
-// printInitSummary renders the bounded discovered-routing table (D10/B9):
-// at most 20 model rows plus an omitted count. It never prints pepper or
-// credential contents.
-func printInitSummary(w io.Writer, args initArguments, aggregate discovery.Result) error {
+func printInitSummary(w io.Writer, args initArguments) error {
 	if len(args.Servers) == 0 {
 		_, err := fmt.Fprintln(w, "no servers: models come from attaching connectors")
 		return err
 	}
-	models := aggregate.SortedModels()
-	const limit = 20
-	if _, err := fmt.Fprintf(w, "discovered %s:\n", plural(len(models), "model")); err != nil {
-		return err
-	}
-	for i, name := range models {
-		if i >= limit {
-			if _, err := fmt.Fprintf(w, "  (%d more omitted)\n", len(models)-limit); err != nil {
-				return err
-			}
-			break
-		}
-		if _, err := fmt.Fprintf(w, "  %s: %s\n", name, strings.Join(aggregate.Models[name], ", ")); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := fmt.Fprintf(w, "serve will discover models from %s\n", plural(len(args.Servers), "server"))
+	return err
 }
 
 // printInitCompletion prints exactly one completion line and two next
@@ -684,15 +626,12 @@ type initArtifacts struct {
 }
 
 // renderInitArtifacts builds the exact config, users, and pepper bytes from
-// parsed arguments and discovered models (B7). It parses and validates the
+// parsed arguments. It parses and validates the
 // rendered config and users representation before returning, and it never
 // touches the filesystem.
-func renderInitArtifacts(args initArguments, discovered discovery.Result) (initArtifacts, error) {
+func renderInitArtifacts(args initArguments) (initArtifacts, error) {
 	var policy config.BackendNetwork
 	if len(args.Servers) > 0 {
-		if len(discovered.Models) == 0 {
-			return initArtifacts{}, errors.New("discovery returned no models")
-		}
 		var err error
 		if policy, err = discovery.DerivePolicy(args.Servers); err != nil {
 			return initArtifacts{}, err
@@ -713,7 +652,7 @@ func renderInitArtifacts(args initArguments, discovered discovery.Result) (initA
 		return initArtifacts{}, fmt.Errorf("render empty users file: %w", err)
 	}
 
-	configBytes, err := renderInitConfig(args, discovered, policy)
+	configBytes, err := renderInitConfig(args, policy)
 	if err != nil {
 		return initArtifacts{}, err
 	}
@@ -730,7 +669,7 @@ func renderInitArtifacts(args initArguments, discovered discovery.Result) (initA
 	}, nil
 }
 
-func renderInitConfig(args initArguments, discovered discovery.Result, policy config.BackendNetwork) ([]byte, error) {
+func renderInitConfig(args initArguments, policy config.BackendNetwork) ([]byte, error) {
 	// The one-line listen: a unix socket gets the default mode, and the
 	// users file and pepper are written beside the configuration, where
 	// it looks for them when it does not name them.
@@ -777,18 +716,12 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 		servers[s.Name] = map[string]any{"url": s.BaseURL}
 	}
 
-	models := make(map[string]any, len(discovered.Models))
-	for _, name := range discovered.SortedModels() {
-		replicas := append([]string(nil), discovered.Models[name]...)
-		models[name] = map[string]any{"servers": replicas}
-	}
-
 	doc := map[string]any{"version": 1, "server": server}
 	if len(security) > 0 {
 		doc["security"] = security
 	}
 	if len(servers) > 0 {
-		doc["servers"], doc["models"] = servers, models
+		doc["servers"] = servers
 	}
 	if args.Connectors {
 		doc["connectors"] = map[string]any{"enabled": true}

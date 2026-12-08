@@ -15,6 +15,7 @@ import (
 // is an optional credential file (PLAN §17); the file value itself is never
 // logged, only the path is configuration.
 type sourceServer struct {
+	Namespace  string `yaml:"namespace,omitempty"`
 	URL        string `yaml:"url"`
 	APIKeyFile string `yaml:"api_key_file"`
 	// RelayUpstreamErrors appends this server's sanitized error message
@@ -69,8 +70,10 @@ func resolveServers(doc sourceDoc) (map[string]serverSettings, []string) {
 	// bounds would cut a generation call off. An empty type defaults
 	// to generation (applyDefaults), so it counts as generation here.
 	decisionOnly := make(map[string]bool, len(doc.Servers))
-	for name := range doc.Servers {
-		decisionOnly[name] = true
+	for _, m := range doc.Models {
+		for _, server := range m.Servers {
+			decisionOnly[server] = true
+		}
 	}
 	for _, publicName := range sortedModelKeys(doc.Models) {
 		sm := doc.Models[publicName]
@@ -194,8 +197,7 @@ func defaultBackendName(publicModel, server string) string {
 // normalizeSource applies the deterministic D12 normalization: it turns
 // the operator source document into the normalized runtime Config with
 // synthetic internal backends. It fails closed on models without servers,
-// on missing or duplicate server references, on servers no model
-// references, and on generated-name collisions.
+// on missing or duplicate server references and on generated-name collisions.
 func normalizeSource(doc sourceDoc) (*Config, error) {
 	return normalizeSourceWith(doc, defaultBackendName)
 }
@@ -231,6 +233,22 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	settings, bad := resolveServers(doc)
 	errs = append(errs, bad...)
 
+	makeBackend := func(server, upstream string, s sourceServer) Backend {
+		st := settings[server]
+		return Backend{
+			Server:              server,
+			BaseURL:             s.URL,
+			UpstreamModel:       upstream,
+			APIKeyFile:          s.APIKeyFile,
+			RelayUpstreamErrors: s.relay(),
+			MaxConcurrency:      st.conc,
+			QueueSize:           st.queue,
+			QueueTimeout:        st.wait,
+			HeaderTimeout:       st.headerTimeout,
+			RequestTimeout:      st.requestTimeout,
+			NoMetrics:           st.noMetrics,
+		}
+	}
 	referenced := make(map[string]bool, len(doc.Servers))
 	// With connectors enabled, an edge may serve only attached models; a
 	// daemon that attaches serves no clients at all.
@@ -239,7 +257,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	if len(doc.Servers) == 0 && needModels {
 		errs = append(errs, "servers: at least one server is required")
 	}
-	if len(doc.Models) == 0 && needModels {
+	if len(doc.Models) == 0 && len(doc.Servers) == 0 && needModels {
 		errs = append(errs, "models: at least one model is required")
 	}
 	for _, publicName := range sortedModelKeys(doc.Models) {
@@ -276,20 +294,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 				errs = append(errs, fmt.Sprintf("generated backend name collision: %s", name))
 				continue
 			}
-			st := settings[server]
-			cfg.Backends[name] = Backend{
-				Server:              server,
-				BaseURL:             s.URL,
-				UpstreamModel:       upstream,
-				APIKeyFile:          s.APIKeyFile,
-				RelayUpstreamErrors: s.relay(),
-				MaxConcurrency:      st.conc,
-				QueueSize:           st.queue,
-				QueueTimeout:        st.wait,
-				HeaderTimeout:       st.headerTimeout,
-				RequestTimeout:      st.requestTimeout,
-				NoMetrics:           st.noMetrics,
-			}
+			cfg.Backends[name] = makeBackend(server, upstream, s)
 			refs = append(refs, BackendRef{Name: name})
 			referenced[server] = true
 		}
@@ -301,10 +306,29 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		}
 	}
 
-	for server := range doc.Servers {
-		if !referenced[server] {
-			errs = append(errs, fmt.Sprintf("servers.%s: not referenced by any model", server))
+	for server, s := range doc.Servers {
+		if referenced[server] {
+			if s.Namespace != "" {
+				errs = append(errs, fmt.Sprintf("servers.%s.namespace applies only to discovered models", server))
+			}
+			continue
 		}
+		ns := s.Namespace
+		if ns == "" {
+			ns = ConnectorNamespaceWildcard
+		}
+		if err := ValidateConnectorNamespace(ns); err != nil {
+			errs = append(errs, fmt.Sprintf("servers.%s.namespace: %v", server, err))
+			continue
+		}
+		name := backendName("", server)
+		if _, exists := cfg.Backends[name]; exists {
+			errs = append(errs, "generated backend name collision: "+name)
+			continue
+		}
+		b := makeBackend(server, "", s)
+		b.Namespace = ns
+		cfg.Backends[name] = b
 	}
 
 	if len(errs) > 0 {
@@ -323,6 +347,7 @@ func sortedModelKeys(models map[string]sourceModel) []string {
 // server for `config show-effective` (D11). It carries the credential path
 // but never the credential contents.
 type effectiveServer struct {
+	Namespace  string `yaml:"namespace,omitempty"`
 	URL        string `yaml:"url"`
 	APIKeyFile string `yaml:"api_key_file,omitempty"`
 	// Not omitempty: with relay on by default, a dropped false would
@@ -378,6 +403,7 @@ func effectiveSource(doc sourceDoc, cfg *Config) effectiveDoc {
 	for name, s := range doc.Servers {
 		st := settings[name]
 		servers[name] = effectiveServer{
+			Namespace:           s.Namespace,
 			URL:                 s.URL,
 			APIKeyFile:          s.APIKeyFile,
 			RelayUpstreamErrors: s.relay(),

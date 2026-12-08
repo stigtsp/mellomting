@@ -96,6 +96,17 @@ func (s *statsSource) models() []adminapi.ModelInfo {
 		out = append(out, adminapi.ModelInfo{Name: name, Strategy: m.Strategy,
 			Affinity: affinity && m.Strategy == "least-inflight" && len(m.Backends) > 1})
 	}
+	if s.cfg.DiscoversModels() {
+		replicas := map[string]int{}
+		for _, names := range s.router.LocalModels() {
+			for _, name := range names {
+				replicas[name]++
+			}
+		}
+		for name, n := range replicas {
+			out = append(out, adminapi.ModelInfo{Name: name, Strategy: "least-inflight", Affinity: affinity && n > 1})
+		}
+	}
 	slices.SortFunc(out, func(a, b adminapi.ModelInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
@@ -135,10 +146,13 @@ func (s *statsSource) servers() []adminapi.ServerInfo {
 	if s.metrics != nil {
 		reports = s.metrics()
 	}
-	modelOf := map[string]string{}
+	modelOf := map[string][]string{}
+	if s.cfg.DiscoversModels() {
+		modelOf = s.router.LocalModels()
+	}
 	for model, m := range s.cfg.Models {
 		for _, ref := range m.Backends {
-			modelOf[ref.Name] = model
+			modelOf[ref.Name] = append(modelOf[ref.Name], model)
 		}
 	}
 	for name, b := range s.cfg.Backends {
@@ -154,7 +168,7 @@ func (s *statsSource) servers() []adminapi.ServerInfo {
 			}
 			byName[server] = si
 		}
-		if model := modelOf[name]; model != "" {
+		for _, model := range modelOf[name] {
 			si.Models = append(si.Models, model)
 			if until, ok := s.router.CooldownUntil(name); ok {
 				si.Health = append(si.Health, adminapi.HealthInfo{Backend: name, Model: model, CooldownUntilMillis: until.UnixMilli()})

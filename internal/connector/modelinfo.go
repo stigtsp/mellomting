@@ -67,7 +67,7 @@ func localRequest(o Options) modelinfo.Request {
 		defer resp.Body.Close()
 		// Lookups run before the edge is answered, so a server that
 		// answers an unknown path with a stream must not hold them up.
-		if ct := resp.Header.Get("Content-Type"); ct != "" {
+		if ct := resp.Header.Get("Content-Type"); ct != "" && route != "/v1/models" {
 			if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
 				return resp.StatusCode, nil, modelinfo.ErrNotJSON
 			}

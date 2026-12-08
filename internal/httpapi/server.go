@@ -62,7 +62,8 @@ type Server struct {
 	connectors Attacher
 	// stats counts refusals for `mellomting top`; nil without an admin
 	// socket, and every call on nil is a no-op.
-	stats *stats.Store
+	stats        *stats.Store
+	modelRefresh chan<- struct{}
 }
 
 // Attacher takes over upgraded connector connections (PLAN §104). Its one
@@ -77,6 +78,9 @@ type Attacher interface {
 // SetConnectors enables the connector attach path. It is called once at
 // startup, before the server serves.
 func (s *Server) SetConnectors(a Attacher) { s.connectors = a }
+
+// SetModelRefresh connects authenticated model listings to the discovery worker at startup.
+func (s *Server) SetModelRefresh(refresh chan<- struct{}) { s.modelRefresh = refresh }
 
 // SetStats records refusals into st. It is called once at startup,
 // before the server serves.

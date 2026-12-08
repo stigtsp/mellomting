@@ -909,21 +909,6 @@ models:
 			wantErr: "at least one server is required",
 		},
 		{
-			name: "no models",
-			yaml: `
-version: 1
-server:
-  listen:
-    network: unix
-    address: /run/mellomting/mellomting.sock
-    mode: '0660'
-servers:
-  qa:
-    url: http://127.0.0.1:8001
-`,
-			wantErr: "models: at least one model is required",
-		},
-		{
 			name: "unix listener without address",
 			yaml: `
 version: 1

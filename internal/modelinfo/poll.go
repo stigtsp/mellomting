@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"strings"
@@ -15,8 +16,9 @@ import (
 // Server is one configured inference server the edge reads model
 // details from, for the models it is configured to serve.
 type Server struct {
-	Name string
-	Do   Request
+	Name       string
+	Do         Request
+	Discovered func(map[string]discovery.Model)
 	// Backends maps each upstream model id the server is configured to
 	// serve to the backends that send it there.
 	Backends map[string][]string
@@ -32,7 +34,7 @@ const PollInterval = time.Minute
 // card through set. A server that cannot be read keeps what it last
 // reported: the details are advisory, and a busy server is not a changed
 // one.
-func Poll(ctx context.Context, servers []Server, interval time.Duration, set func(backend string, card discovery.Model), log *slog.Logger) {
+func Poll(ctx context.Context, servers []Server, interval time.Duration, refresh <-chan struct{}, set func(backend string, card discovery.Model), log *slog.Logger) {
 	caches := make([]*Cache, len(servers))
 	last := make([]map[string]discovery.Model, len(servers))
 	for i := range servers {
@@ -41,13 +43,16 @@ func Poll(ctx context.Context, servers []Server, interval time.Duration, set fun
 	}
 	for {
 		for i, s := range servers {
-			cards, err := Read(ctx, s.Do, caches[i], func(id string) bool { return s.Backends[id] != nil })
+			cards, err := Read(ctx, s.Do, caches[i], func(id string) bool { return s.Discovered != nil || s.Backends[id] != nil })
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
 				log.Debug("model details unavailable", "server", s.Name, "error", err)
 				continue
+			}
+			if s.Discovered != nil {
+				s.Discovered(cards)
 			}
 			for upstream, backends := range s.Backends {
 				card := cards[upstream]
@@ -68,27 +73,40 @@ func Poll(ctx context.Context, servers []Server, interval time.Duration, set fun
 		}
 		// Jittered so edges restarted together do not read in step.
 		d := interval + time.Duration(rand.Int64N(int64(interval)/10+1))
+		if !waitForRefresh(ctx, refresh, 15*time.Second, d) {
+			return
+		}
+	}
+}
+
+// The unbuffered refresh channel accepts a request only when the snapshot
+// is old enough. Requests during a poll or its cooldown leave no queued work.
+func waitForRefresh(ctx context.Context, refresh <-chan struct{}, ttl, interval time.Duration) bool {
+	automatic := time.NewTimer(interval)
+	defer automatic.Stop()
+	if refresh != nil && ttl < interval {
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(d):
+			return false
+		case <-time.After(ttl):
 		}
+	} else {
+		refresh = nil
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-refresh:
+		return true
+	case <-automatic.C:
+		return true
 	}
 }
 
 // Read is one server's model list, by id, with what its API adds for
 // the models keep accepts; the rest are left out.
 func Read(ctx context.Context, do Request, cache *Cache, keep func(id string) bool) (map[string]discovery.Model, error) {
-	rctx, cancel := context.WithTimeout(ctx, Timeout)
-	status, data, err := do(rctx, "GET", "/v1/models", nil, discovery.MaxResponseBytes+1)
-	cancel()
-	if err != nil {
-		return nil, err
-	}
-	if status != 200 {
-		return nil, errors.New("/v1/models: unexpected status")
-	}
-	models, err := discovery.ParseModelCards(bytes.NewReader(data), discovery.MaxResponseBytes, discovery.MaxModels)
+	models, err := Probe(ctx, do, discovery.MaxModels)
 	if err != nil {
 		return nil, err
 	}
@@ -115,4 +133,24 @@ func capsText(c discovery.Capabilities) string {
 		return "embeddings"
 	}
 	return strings.Join(append(c.Parameters(), c.InputModalities()...), " ")
+}
+
+var ErrModelList = errors.New("model list rejected")
+
+// Probe reads the bounded model list used by configured servers and connectors.
+func Probe(ctx context.Context, do Request, maxModels int) ([]discovery.Model, error) {
+	rctx, cancel := context.WithTimeout(ctx, Timeout)
+	status, data, err := do(rctx, "GET", "/v1/models", nil, discovery.MaxResponseBytes+1)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("GET /v1/models: HTTP %d", status)
+	}
+	models, err := discovery.ParseModelCards(bytes.NewReader(data), discovery.MaxResponseBytes, maxModels)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrModelList, err)
+	}
+	return models, nil
 }

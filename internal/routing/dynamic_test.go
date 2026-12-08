@@ -121,3 +121,30 @@ func TestRemoveDynamicForgetsPicks(t *testing.T) {
 		t.Fatalf("%d models' picks kept after they left", len(r.picked))
 	}
 }
+
+func TestLocalDiscoveryRefresh(t *testing.T) {
+	r := connectorsOnlyRouter(t)
+	cards := map[string]discovery.Model{"m": {ID: "m"}, "org/m": {ID: "org/m"}}
+	r.SetDiscovered("a", "*", cards)
+	r.SetDiscovered("b", "*", cards)
+	r.SetDiscovered("c", "lab", cards)
+	if got := r.List(); !slices.Equal(got, []string{"lab/m", "lab/org/m", "m"}) {
+		t.Fatal(got)
+	}
+	if err := r.AddDynamic("m", "connector", cards["m"], "key", ""); !errors.Is(err, ErrModelOwned) {
+		t.Fatal(err)
+	}
+	r.SetDiscovered("a", "*", nil)
+	cards["m"] = discovery.Model{ID: "m", ContextLength: 4096}
+	r.SetDiscovered("b", "*", cards)
+	if got := r.Info("m"); got.ContextLength != 4096 {
+		t.Fatal(got)
+	}
+	if target, err := r.Select("m", nil, nil); err != nil || target.Backend != "b" {
+		t.Fatal(target, err)
+	}
+	r.SetDiscovered("b", "*", nil)
+	if r.Has("m") || !r.Has("lab/m") {
+		t.Fatal(r.List())
+	}
+}

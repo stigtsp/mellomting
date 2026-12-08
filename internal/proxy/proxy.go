@@ -477,10 +477,9 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 			up, haveUpstream = p.router.UpstreamForModel(t.model, backendName)
 		}
 		if !haveClient || !haveUpstream {
-			// Configured backends never go away, so a miss on one is a
-			// routing invariant failure. An attached one detaches at any
-			// time (PLAN §104).
-			if _, static := p.clients[backendName]; static || p.connectors == nil {
+			// A discovered route can disappear between selection and lookup.
+			// Explicit mappings and their configured clients are fixed.
+			if p.cfg.Backends[backendName].Namespace == "" && (p.clients[backendName] != nil || p.connectors == nil) {
 				return &errInternal
 			}
 			if e := skipGone(backendName); e != nil {

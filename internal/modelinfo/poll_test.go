@@ -1,6 +1,7 @@
 package modelinfo
 
 import (
+	"context"
 	"maps"
 	"sync"
 	"testing"
@@ -31,7 +32,7 @@ func TestPoll(t *testing.T) {
 	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
-		Poll(ctx, []Server{{Name: "s", Do: f.do, Backends: map[string][]string{"qwen3.8-flash-next": {"b1", "b2"}}}}, 10*time.Millisecond, set, testsupport.DiscardLogger())
+		Poll(ctx, []Server{{Name: "s", Do: f.do, Backends: map[string][]string{"qwen3.8-flash-next": {"b1", "b2"}}}}, 10*time.Millisecond, nil, set, testsupport.DiscardLogger())
 	}()
 
 	want := discovery.Model{ID: "qwen3.8-flash-next", ContextLength: 262144,
@@ -64,5 +65,25 @@ func waitUntil(t *testing.T, cond func() bool) {
 			t.Fatal("condition not reached")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestRequestRefreshCooldown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	refresh := make(chan struct{})
+	done := make(chan bool, 1)
+	start := time.Now()
+	go func() { done <- waitForRefresh(ctx, refresh, 20*time.Millisecond, time.Hour) }()
+	select {
+	case refresh <- struct{}{}:
+		if time.Since(start) < 20*time.Millisecond {
+			t.Fatal("refreshed during cooldown")
+		}
+	case <-ctx.Done():
+		t.Fatal("stale snapshot did not accept refresh")
+	}
+	if !<-done {
+		t.Fatal("refresh canceled")
 	}
 }

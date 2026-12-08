@@ -500,33 +500,15 @@ func (g *Registry) serve(a *attachment) {
 	var registered []Model
 	ref := &refusal{Reason: reasonNoModels}
 	for _, m := range models {
-		if m.public != "" {
-			// A register entry, validated with the key and again by
-			// filterRegister; the alias is the public name.
-			if err := g.router.AddDynamic(m.public, a.name, m.Model, a.keyID, a.affinity()); err != nil {
-				g.log.Warn("connector model ignored", "connector", a.name, "model", m.public, "upstream", m.ID, "error", err)
-				ref.addModel(m.public, routeRefusal(err))
+		public := m.public
+		if public == "" {
+			var err error
+			public, err = config.ConnectorRegisteredName(a.ns, m.ID, "")
+			if err != nil {
+				g.log.Warn("connector model ignored", "connector", a.name, "model", m.ID, "error", err)
+				ref.addModel(m.ID, err.Error())
 				continue
 			}
-			registered = append(registered, Model{Name: m.public, ContextLength: m.ContextLength})
-			continue
-		}
-		if !validConnectorModelID(m.ID) {
-			g.log.Warn("connector model ignored: ids must be ASCII letters, digits or ._:@+/-", "connector", a.name, "model", m.ID)
-			ref.addModel(m.ID, "ids must be ASCII letters, digits or ._:@+/-")
-			continue
-		}
-		if a.ns == config.ConnectorNamespaceWildcard && strings.Contains(m.ID, "/") {
-			// Unprefixed names must not look like another namespace's.
-			g.log.Warn("connector model ignored: a * connector key cannot register names containing /", "connector", a.name, "model", m.ID)
-			ref.addModel(m.ID, "a * connector key cannot register names containing /")
-			continue
-		}
-		public := config.ConnectorModelName(a.ns, m.ID)
-		if err := config.ValidateModelName(public); err != nil {
-			g.log.Warn("connector model ignored", "connector", a.name, "model", public, "error", err)
-			ref.addModel(public, "invalid model name")
-			continue
 		}
 		if err := g.router.AddDynamic(public, a.name, m.Model, a.keyID, a.affinity()); err != nil {
 			g.log.Warn("connector model ignored", "connector", a.name, "model", public, "error", err)

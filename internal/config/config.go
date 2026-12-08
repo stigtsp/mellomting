@@ -422,8 +422,19 @@ type Limits struct {
 // operator's to make, so it is off by default.
 const ModelsCompatVLLM = "vllm"
 
+// DiscoversModels reports whether any configured server supplies live routes.
+func (c *Config) DiscoversModels() bool {
+	for _, b := range c.Backends {
+		if b.Namespace != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Backend is one OpenAI-compatible inference server (PLAN §15, §17).
 type Backend struct {
+	Namespace string `yaml:"-"` // Namespace for live discovery, empty for an explicit mapping.
 	// Server names the source server this backend was generated from.
 	// Backends sharing a server share its admission: the server is one
 	// engine with one capacity, however many public models route to it.
