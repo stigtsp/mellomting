@@ -11,6 +11,7 @@ agent's config.
 | [opencode](https://opencode.ai) v2 | plugin, from this repository | `/connect` |
 | [pi](https://pi.dev) | extension (pi package), with `pi install` | `/login` |
 | [maki](https://maki.sh) | Lua package in maki's package directory | `maki auth login` |
+| [Codex](https://github.com/openai/codex) | provider and a profile per model, in `~/.codex` | the installer, in `config.toml` |
 
 Nothing below asks for the API key on the command line; each agent's own
 login stores it. The examples use `https://edge.example`; put your edge's
@@ -81,6 +82,32 @@ The installer writes a package to
 exactly the listed edges. Run the installer again to add an edge, or after
 updating this repository, since it copies the plugin; rewritten files keep
 a `.bak` copy.
+
+## Codex
+
+```sh
+npx github:stigtsp/mellomting --agent codex https://edge.example
+codex -p mt-edge_example-lab-qwen3
+```
+
+Codex has no plugin API for providers, and reads model lists only in its
+own catalog format, so this one differs from the others:
+
+- The installer asks for the key (without echo; or pipe it in), lists the
+  edge's models with it, and writes it into `~/.codex/config.toml` as the
+  provider's `experimental_bearer_token`. The file is made 0600, and so is
+  the `.bak` copy of the one it replaces.
+- Each chat model with tools gets a profile,
+  `~/.codex/mt-<id>-<model>.config.toml`, with its context window; the
+  installer prints their names. Models added to the edge later need the
+  installer run again, which also removes the profiles of models it no
+  longer lists.
+- The provider table is the installer's, from its header to the next
+  table; everything else in `config.toml` is left as it was.
+- Codex speaks only the Responses API, so a model behind a server without
+  `/v1/responses` (older Ollama) does not work in it.
+
+`CODEX_HOME` moves `~/.codex`.
 
 ## Trying a checkout
 

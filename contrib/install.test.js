@@ -52,8 +52,8 @@ test("withPlugin keeps one entry, keeping an earlier spelling unless --source na
 
 test("--agent is required and must be one the installer knows", (t) => {
   const { install } = sandbox(t)
-  assert.throws(() => install("https://edge.example"), /--agent must be opencode or maki/)
-  assert.throws(() => install("--agent", "codex", "https://edge.example"), /--agent must be/)
+  assert.throws(() => install("https://edge.example"), /--agent must be opencode, maki or codex/)
+  assert.throws(() => install("--agent", "goose", "https://edge.example"), /--agent must be/)
   assert.throws(() => install("--agent", "maki"), /usage/)
   assert.throws(() => install("--agent", "maki", "https://a.example", "https://b.example"), /usage/)
   assert.throws(() => install("--agent", "maki", "https://a.example", "--name"), /--name needs a value/)

@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // Sets up a coding agent to use a Mellomting edge:
 //
-//   npx github:stigtsp/mellomting --agent opencode|maki https://edge.example
+//   npx github:stigtsp/mellomting --agent opencode|maki|codex https://edge.example
 //
 // Running it again adds another edge, or updates one already listed. It
-// never asks for the API key: each agent's own login stores it.
+// never asks for the API key, except for Codex: each other agent's own
+// login stores it.
 //
 //   opencode  adds the plugin to opencode.json
 //   maki      writes a package into maki's package directory, with a
 //             plugin.toml that lets it reach exactly the listed edges
+//   codex     reads the key from standard input, lists the edge's models
+//             with it, and writes a provider holding the key and a
+//             profile per model (codex.js); run it again for new models
 //
 // pi needs no installer: `pi install` fetches the package and its
 // /mellomting command adds edges, so --agent pi says that instead.
@@ -22,7 +26,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeF
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { edgeFromArgs, edgeList, edgeOptions, edges, withEdge } from "./shared/edges.js"
+import { codexHome, codexModels, writeCodex } from "./codex.js"
+import { edgeFromArgs, edgeList, edgeOptions, edges, listModels, withEdge } from "./shared/edges.js"
 
 // Where opencode installs the code from, and where pi does. Written here
 // rather than read from package.json, whose repository field npm rewrites
@@ -230,12 +235,64 @@ function flag(args, name) {
 }
 
 const usage =
-  "usage: npx github:stigtsp/mellomting --agent opencode|maki https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
+  "usage: npx github:stigtsp/mellomting --agent opencode|maki|codex https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
+
+// readKey reads the API key from standard input: typed at a terminal
+// without echo, or piped.
+export async function readKey(stdin = process.stdin, stderr = process.stderr) {
+  if (!stdin.isTTY) {
+    let text = ""
+    for await (const chunk of stdin) text += chunk
+    return text.trim()
+  }
+  stderr.write("API key for the edge: ")
+  stdin.setRawMode(true)
+  stdin.setEncoding("utf8")
+  let key = ""
+  try {
+    for await (const chunk of stdin) {
+      for (const c of chunk) {
+        if (c === "\r" || c === "\n") return key.trim()
+        if (c === "\u0003") throw new Error("interrupted")
+        if (c === "\u007f" || c === "\b") key = key.slice(0, -1)
+        else key += c
+      }
+    }
+    return key.trim()
+  } finally {
+    stdin.setRawMode(false)
+    stdin.pause()
+    stderr.write("\n")
+  }
+}
+
+// codexMain installs one edge for Codex. Unlike the other agents it needs
+// the key now: Codex has no login for it, and the model list is read
+// with it.
+async function codexMain(edge, env, log, getKey, fetchModels) {
+  const [checked] = edges(edgeOptions([edge]))
+  const key = await getKey()
+  if (key === "") throw new Error("no API key given on standard input")
+  let listed
+  try {
+    listed = await fetchModels(checked, key)
+  } catch (err) {
+    throw new Error(`cannot list models at ${checked.api}/models: ${err.cause?.message ?? err.message}`)
+  }
+  const models = codexModels(listed)
+  if (models.length === 0) throw new Error(`${checked.api}/models lists no chat model with tools, which Codex needs`)
+  const home = codexHome(env)
+  const names = writeCodex(home, checked, key, models)
+  log(`added ${checked.api} for codex: ${path.join(home, "config.toml")} and ${names.length} profile${names.length === 1 ? "" : "s"}:\n`)
+  for (const n of names) log(`  codex -p ${n}`)
+  log("\nrun it again when the edge's models change")
+  return 0
+}
 
 export const piInstead = `pi needs no installer. In a shell: pi install ${sources.pi}
 then in pi: /mellomting https://edge.example, and /login`
 
-export function main(argv, env = process.env, log = console.log) {
+export function main(argv, env = process.env, log = console.log, getKey = readKey, fetchModels = listModels) {
   const args = argv.slice(2)
   const agentName = flag(args, "--agent")
   if (agentName === "pi") {
@@ -243,7 +300,8 @@ export function main(argv, env = process.env, log = console.log) {
     return 0
   }
   const agent = agents[agentName]
-  if (!agent) throw new Error(`--agent must be opencode or maki (or pi, which needs no installer)\n${usage}`)
+  if (!agent && agentName !== "codex")
+    throw new Error(`--agent must be opencode, maki or codex (or pi, which needs no installer)\n${usage}`)
   const source = flag(args, "--source")
   let parsed
   try {
@@ -252,6 +310,10 @@ export function main(argv, env = process.env, log = console.log) {
     throw new Error(`${err.message}\n${usage}`)
   }
   const { edge, explicit } = parsed
+  if (agentName === "codex") {
+    if (source !== undefined) throw new Error("--source is for opencode")
+    return codexMain(edge, env, log, getKey, fetchModels)
+  }
   const baseURL = edge.baseURL
   const p = paths(env)
   const known = agent.read(p, source)
@@ -272,7 +334,7 @@ export function main(argv, env = process.env, log = console.log) {
 // npx runs the script through a node_modules/.bin symlink.
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
-    process.exitCode = main(process.argv)
+    process.exitCode = await main(process.argv)
   } catch (err) {
     console.error(`error: ${err.message}`)
     process.exitCode = 1

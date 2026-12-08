@@ -88,7 +88,7 @@ service.
   or [Let's Encrypt](docs/OPERATIONS.md#acme-certificates).
 - Attach inference servers the proxy cannot dial, such as a GPU instance
   behind NAT: [Agents](docs/OPERATIONS.md#agents).
-- Use it from opencode, pi or maki:
+- Use it from opencode, pi, maki or Codex:
   [Coding agent integrations](contrib/README.md).
 
 ## Documentation

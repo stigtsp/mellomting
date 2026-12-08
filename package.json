@@ -1,7 +1,7 @@
 {
   "name": "mellomting-agents",
   "version": "0.2.0",
-  "description": "Coding agent integrations for a Mellomting edge: an opencode plugin, a pi extension and a maki plugin",
+  "description": "Coding agent integrations for a Mellomting edge: an opencode plugin, a pi extension, a maki plugin and a Codex installer",
   "private": true,
   "type": "module",
   "keywords": ["pi-package"],
@@ -11,6 +11,7 @@
   "bin": { "mellomting-agents": "contrib/install.js" },
   "files": [
     "contrib/install.js",
+    "contrib/codex.js",
     "contrib/shared/edges.js",
     "contrib/opencode/index.js",
     "contrib/pi/index.js",
