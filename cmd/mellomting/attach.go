@@ -106,7 +106,7 @@ var machineIDPaths = []string{"/etc/machine-id", "/var/lib/dbus/machine-id"}
 // hostID is this machine's identity for the edge: a hash of its machine
 // ID, so the raw ID (which other programs use) never leaves it, as
 // sd_id128_get_machine_app_specific does. Without one (macOS) the seed
-// stands in: one machine, unless a system and a user agent both run.
+// stands in: one machine, unless a system and a user connector both run.
 func hostID(paths []string, seed string) string {
 	src := ""
 	for _, p := range paths {

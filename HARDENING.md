@@ -146,7 +146,7 @@ They are off by default (`connectors.enabled`).
   256 KiB per stream from them.
 - **Limits:** attachments per key and in total, models per attachment, and
   each attachment's concurrency and queue are all bounded.
-- **Revocation:** revoking, disabling, expiring, rotating or re-scoping an
+- **Revocation:** revoking, disabling, expiring, rotating or re-scoping a
   connector key detaches its connectors.
 - **Confidentiality:** a connector sees the prompts routed to it, so grant a
   namespace only to a connector you would trust with them.

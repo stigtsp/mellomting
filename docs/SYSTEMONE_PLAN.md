@@ -286,16 +286,16 @@ Two things were weighed for the amendment:
 admission fields already are, so an explicit `false` can be told from
 unset. `config show-effective` prints the resolved value.
 
-### D13. Agents relay /v1/systemone
+### D13. Connectors relay /v1/systemone
 
 Amendment, 2026-11-24 (Brev pilot). The decision models the pilot serves
 run where the edge cannot reach them, which is the case PLAN §104 exists
 for. Ollama, the runtime the pilot settled on for 16 GB cards, serves
 `/v1/systemone` beside the OpenAI routes on one port and lists its
-decision models in `/v1/models`, so an agent attaches them like any other
+decision models in `/v1/models`, so a connector attaches them like any other
 model.
 
-- The agent relays `POST /v1/systemone` with its other allow-listed
+- The connector relays `POST /v1/systemone` with its other allow-listed
   routes (PLAN §11.3), exact path only.
 - Attached models stay untyped, and type gating (§D2) lets an untyped
   model reach every operation. A chat call to a decision model, or a
@@ -303,10 +303,10 @@ model.
   refusal reaches the client through error relay. Type gating would only
   have refused it one hop earlier.
 - Attached backends relay their rejection messages as configured servers
-  do by default (§D12). The agent already chooses the whole body of every
+  do by default (§D12). The connector already chooses the whole body of every
   answer, so its bounded, sanitized message discloses nothing new.
 - An attachment keeps the generation bounds (30m request), so a slow or
-  queued decision call is not cut at 30s. `agents.max_concurrency`
+  queued decision call is not cut at 30s. `connectors.max_concurrency`
   applies as for any attachment; a serial server queues the rest itself.
 - A decision server with no `/v1/models` cannot attach. Serve it as a
   configured `type: decision` server, or put a server with a model list
@@ -316,7 +316,7 @@ model.
   `/mellomting/model-types` path the edge read on attach. It needed a
   second list for Ollama, which serves both kinds from one port, and a
   server in the wrong list failed the attach on the edge with nothing
-  shown on the agent.
+  shown on the connector.
 
 ### D14. A configurable request bound
 
@@ -345,7 +345,7 @@ which delays the calls behind it further.
   in Mellomting's queue, which does not count against the bound and
   sends nothing the server would compute for a client that has gone.
 - An attached server keeps the generation bounds (§D13), so the bound
-  needs no agent counterpart.
+  needs no connector counterpart.
 
 ## Implementation
 

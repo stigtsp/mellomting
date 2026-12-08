@@ -88,7 +88,7 @@ func columns(v View) []col {
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
-			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER CONNECTOR", w: 10, flex: true, drop: 1}}
+			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
 		// The kinds of tokens outlast the request counts and the hour.
 		return []col{{title: "NAME", w: 14, grow: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true, drop: 5},
@@ -231,7 +231,7 @@ func keyName(m *Model, id string) string {
 	return name
 }
 
-// keyRows lists the client keys: every key in the store that is not an
+// keyRows lists the client keys: every key in the store that is not a
 // connector's, and any key series beyond them (the folded "(other)").
 func keyRows(m *Model) []row {
 	seen := map[string]bool{}
@@ -358,7 +358,7 @@ func modelRows(m *Model) []row {
 	return rows
 }
 
-// server is one row of the Servers view: a configured server or an
+// server is one row of the Servers view: a configured server or a
 // connector attachment.
 type server struct {
 	name, kind       string
@@ -679,7 +679,7 @@ func finishedColumns() []col {
 	return []col{{title: "KEY", w: 16}, {title: "MODEL", w: 18}, {title: "SERVER", w: 12, drop: 5}, {title: "STATUS", w: 6, right: true},
 		{title: "RESULT", w: 18}, {title: "TOOK", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 4},
 		{title: "TOKENS IN → OUT", w: 15, right: true, drop: 3}, {title: "BYTES OUT", w: 9, right: true, drop: 2},
-		{title: "ENDED", w: 8, right: true}, {title: "USER CONNECTOR", w: 10, flex: true, drop: 1}}
+		{title: "ENDED", w: 8, right: true}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 }
 
 // dayRows is the Usage page by day: the last usagehist.Days days over

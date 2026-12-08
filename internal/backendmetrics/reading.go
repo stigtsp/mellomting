@@ -30,7 +30,7 @@ type Reading struct {
 	Preemptions      float64       `json:"preemptions_total,omitempty"`
 	Loaded           []LoadedModel `json:"loaded,omitempty"`
 	At               time.Time     `json:"at"`
-	// Detail is what top shows beyond load; nil when none is known. An
+	// Detail is what top shows beyond load; nil when none is known. A
 	// connector sends it only to an edge that asks (see Basic).
 	Detail *Detail `json:"detail,omitempty"`
 	// GPUs are the connector's host's, when its operator enabled

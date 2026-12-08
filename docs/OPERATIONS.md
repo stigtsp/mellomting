@@ -162,7 +162,7 @@ in the edge's `/v1/models` and leave when it disconnects.
 The connector waits for its server, detaches while the server is down, and
 reconnects by itself after a network or edge failure. `mellomting connector
 check` tests the key and the servers without the daemon. To rotate the key,
-replace `connector.key` and restart the service. Revoking, disabling or
+replace the file `attach.key_file` names and restart the service. Revoking, disabling or
 expiring the key on the edge detaches its connectors at once.
 
 Stopping the service drains: the edge stops routing to it at once, and
@@ -196,7 +196,7 @@ Less common:
   the edge's reason for each.
 - A TLS terminator or reverse proxy in front of the edge must pass HTTP/1.1
   `Upgrade` requests through. CDNs and WAFs may not: see
-  `docs/AGENT_INTERMEDIARIES.md` (open problem).
+  `docs/CONNECTOR_INTERMEDIARIES.md` (open problem).
 
 On the edge, `connector attached` and `connector detached` log lines give each
 connector's models, the detach reason and the requests served, and `mellomting

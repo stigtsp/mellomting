@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-func connector() Connector {
-	return Connector{
+func agent() Agent {
+	return Agent{
 		BinaryPath:  "/b/mellomting",
 		ConfigPath:  "/c/config.yaml",
 		LogPath:     "/l/mellomting.log",
@@ -18,7 +18,7 @@ func connector() Connector {
 	}
 }
 
-func render(t *testing.T, a Connector) string {
+func render(t *testing.T, a Agent) string {
 	t.Helper()
 	out, err := Render(a)
 	if err != nil {
@@ -28,7 +28,7 @@ func render(t *testing.T, a Connector) string {
 }
 
 func TestRenderArgs(t *testing.T) {
-	out := render(t, connector())
+	out := render(t, agent())
 	at := 0
 	for _, want := range []string{
 		"<key>Label</key>", "<string>mellomting</string>",
@@ -68,7 +68,7 @@ func TestRenderExitTimeout(t *testing.T) {
 		{1500 * time.Millisecond, "20"},
 		{90*time.Second + time.Millisecond, "101"},
 	} {
-		a := connector()
+		a := agent()
 		a.GracePeriod = tc.grace
 		want := "<key>ExitTimeOut</key>\n\t<integer>" + tc.want + "</integer>"
 		if out := render(t, a); !strings.Contains(out, want) {
@@ -78,7 +78,7 @@ func TestRenderExitTimeout(t *testing.T) {
 }
 
 func TestRenderEscapes(t *testing.T) {
-	a := connector()
+	a := agent()
 	a.ConfigPath = "/Users/a & b/<c>/config.yaml"
 	out := render(t, a)
 	if !strings.Contains(out, "/Users/a &amp; b/&lt;c&gt;/config.yaml") {
@@ -101,12 +101,12 @@ func TestRenderEscapes(t *testing.T) {
 }
 
 func TestRenderRejectsRelative(t *testing.T) {
-	for _, mut := range []func(*Connector){
-		func(a *Connector) { a.BinaryPath = "mellomting" },
-		func(a *Connector) { a.ConfigPath = "config.yaml" },
-		func(a *Connector) { a.LogPath = "" },
+	for _, mut := range []func(*Agent){
+		func(a *Agent) { a.BinaryPath = "mellomting" },
+		func(a *Agent) { a.ConfigPath = "config.yaml" },
+		func(a *Agent) { a.LogPath = "" },
 	} {
-		a := connector()
+		a := agent()
 		mut(&a)
 		if _, err := Render(a); err == nil {
 			t.Errorf("%+v accepted", a)
@@ -125,7 +125,7 @@ func TestPaths(t *testing.T) {
 
 func TestInstallWritesPlist(t *testing.T) {
 	home := t.TempDir()
-	a := connector()
+	a := agent()
 	a.LogPath = LogPath(home)
 	plist := PlistPath(home)
 	if err := Install(a, plist); err != nil {
@@ -167,7 +167,7 @@ func TestInstallRefusesSymlink(t *testing.T) {
 	if err := os.Symlink(target, plist); err != nil {
 		t.Fatal(err)
 	}
-	a := connector()
+	a := agent()
 	a.LogPath = LogPath(home)
 	if err := Install(a, plist); err == nil {
 		t.Fatal("symlinked plist replaced")

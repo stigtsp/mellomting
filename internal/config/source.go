@@ -171,7 +171,9 @@ type sourceDoc struct {
 	Responses  Responses  `yaml:"responses"`
 	Retry      Retry      `yaml:"retry"`
 	Routing    Routing    `yaml:"routing,omitempty"`
-	Connectors Connectors `yaml:"connectors,omitempty"`
+	// Connectors is a pointer so that a section given with its defaults
+	// counts as given when both names are.
+	Connectors *Connectors `yaml:"connectors,omitempty"`
 	// Agents is connectors under the feature's former name, read so a
 	// configuration written before the rename still loads.
 	Agents  *Connectors             `yaml:"agents,omitempty"`
@@ -203,10 +205,10 @@ func normalizeSource(doc sourceDoc) (*Config, error) {
 func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server string) string) (*Config, error) {
 	var errs []string
 	if doc.Agents != nil {
-		if doc.Connectors != (Connectors{}) {
+		if doc.Connectors != nil {
 			errs = append(errs, "agents: the former name of connectors; give only connectors")
 		}
-		doc.Connectors = *doc.Agents
+		doc.Connectors = doc.Agents
 	}
 	cfg := &Config{
 		Version:    doc.Version,
@@ -220,7 +222,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		Responses:  doc.Responses,
 		Retry:      doc.Retry,
 		Routing:    doc.Routing,
-		Connectors: doc.Connectors,
+		Connectors: doc.connectors(),
 		Attach:     doc.Attach,
 		Backends:   make(map[string]Backend, len(doc.Servers)),
 		Models:     make(map[string]Model, len(doc.Models)),
@@ -233,7 +235,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	// With connectors enabled, an edge may serve only attached models; a
 	// daemon that attaches serves no clients at all.
 	errs = append(errs, attachExcludes(doc)...)
-	needModels := !doc.Connectors.Enabled && doc.Attach == nil
+	needModels := !doc.connectors().Enabled && doc.Attach == nil
 	if len(doc.Servers) == 0 && needModels {
 		errs = append(errs, "servers: at least one server is required")
 	}
@@ -438,4 +440,12 @@ func effectiveConnectors(a Connectors) *Connectors {
 		return nil
 	}
 	return &a
+}
+
+// connectors is the connectors section, its zero value when absent.
+func (d sourceDoc) connectors() Connectors {
+	if d.Connectors == nil {
+		return Connectors{}
+	}
+	return *d.Connectors
 }

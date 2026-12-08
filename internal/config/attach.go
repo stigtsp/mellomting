@@ -12,7 +12,7 @@ import (
 // the edge.
 const maxAttachServers = 16
 
-// Attach makes the daemon a connector (PLAN §104): it dials an edge with an
+// Attach makes the daemon a connector (PLAN §104): it dials an edge with a
 // connector key and serves the edge's requests from local inference servers,
 // one attachment per server, and does nothing else.
 type Attach struct {
@@ -91,7 +91,7 @@ func attachExcludes(doc sourceDoc) []string {
 	}{
 		{"server", doc.Server}, {"auth", doc.Auth}, {"accounting", doc.Accounting},
 		{"limits", doc.Limits}, {"responses", doc.Responses}, {"retry", doc.Retry}, {"routing", doc.Routing},
-		{"connectors", doc.Connectors}, {"servers", doc.Servers}, {"models", doc.Models},
+		{"connectors", doc.connectors()}, {"servers", doc.Servers}, {"models", doc.Models},
 		{"security.backend_network", doc.Security.BackendNetwork},
 	}
 	var errs []string

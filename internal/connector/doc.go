@@ -8,7 +8,7 @@
 //	GET /v1/agent/attach HTTP/1.1
 //	Authorization: Bearer sk-...
 //	Connection: Upgrade
-//	Upgrade: mellomting-connector/1
+//	Upgrade: mellomting-agent/1
 //
 // After "101 Switching Protocols" the roles reverse: the edge is the
 // HTTP/2 client and the connector the HTTP/2 server, speaking prior-knowledge

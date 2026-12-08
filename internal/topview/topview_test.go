@@ -416,8 +416,8 @@ func TestPlainNoEscapes(t *testing.T) {
 func TestUsageMapsBackendsToServers(t *testing.T) {
 	m, _ := simModel(t)
 	h := writeUsage(t, []string{
-		usageLine(simStart.Add(-time.Hour), "k-connectors", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 100),
-		usageLine(simStart.Add(-time.Hour), "k-connectors", "chat-large", "auto-gpu1-bbbbbbbbbbbb", 50),
+		usageLine(simStart.Add(-time.Hour), "k-agents", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 100),
+		usageLine(simStart.Add(-time.Hour), "k-agents", "chat-large", "auto-gpu1-bbbbbbbbbbbb", 50),
 		usageLine(simStart.Add(-2*time.Hour), "k-index", "chat-large", "connector-lab-6", 7),
 	})
 	m.SetUsage(h, "")
@@ -775,7 +775,7 @@ func TestNavigationKeys(t *testing.T) {
 func TestUsageByDay(t *testing.T) {
 	m, _ := simModel(t)
 	m.SetUsage(writeUsage(t, []string{
-		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-connectors","model":"m1","backend":"auto-gpu1-aaaaaaaaaaaa","input_tokens":80,"cached_tokens":20,"output_tokens":20,"reasoning_tokens":5,"charged_tokens":100,"status":200,"usage_status":"exact"}` + "\n",
+		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-agents","model":"m1","backend":"auto-gpu1-aaaaaaaaaaaa","input_tokens":80,"cached_tokens":20,"output_tokens":20,"reasoning_tokens":5,"charged_tokens":100,"status":200,"usage_status":"exact"}` + "\n",
 		`{"time":"` + simStart.AddDate(0, 0, -20).Format(time.RFC3339) + `","key_id":"k-index","model":"m2","backend":"b","charged_tokens":7,"status":200,"usage_status":"exact"}` + "\n",
 		// A key since deleted, its id longer than the detail's name column.
 		`{"time":"` + simStart.Add(-20*time.Minute).Format(time.RFC3339) + `","key_id":"k-retired-batch-importer","model":"m2","backend":"b","charged_tokens":3,"status":200,"usage_status":"exact"}` + "\n",

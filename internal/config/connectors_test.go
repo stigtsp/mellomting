@@ -111,8 +111,12 @@ func TestLegacyAgentsSection(t *testing.T) {
 	if !cfg.Connectors.Enabled || cfg.Connectors.MaxConcurrency != 6 {
 		t.Fatalf("connectors %+v", cfg.Connectors)
 	}
-	_, err = Parse([]byte(connectorsBase + "agents:\n  enabled: true\nconnectors:\n  enabled: true\n"))
-	if err == nil || !strings.Contains(err.Error(), "give only connectors") {
-		t.Fatalf("both sections: %v", err)
+	// Both names are refused whatever the new section says: one that
+	// turns connectors off must not lose to a leftover agents: block.
+	for _, conn := range []string{"connectors:\n  enabled: true\n", "connectors:\n  enabled: false\n", "connectors: {}\n"} {
+		_, err = Parse([]byte(connectorsBase + "agents:\n  enabled: true\n" + conn))
+		if err == nil || !strings.Contains(err.Error(), "give only connectors") {
+			t.Fatalf("both sections, %q: %v", conn, err)
+		}
 	}
 }

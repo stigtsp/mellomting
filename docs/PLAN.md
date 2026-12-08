@@ -4578,9 +4578,9 @@ configuration also means a restart per model.
   and the sandbox grants TCP connect to the edge's and servers' ports,
   the resolver when one of them is named by hostname, and nothing else.
   Connectors and clients share the edge's listener; there is no second port.
-- It authenticates with an **connector key** and requests
+- It authenticates with a **connector key** and requests
   `GET /v1/agent/attach` over HTTP/1.1 with `Connection: Upgrade` and
-  `Upgrade: mellomting-connector/1`. The proxy answers
+  `Upgrade: mellomting-agent/1`. The proxy answers
   `101 Switching Protocols`.
 - The roles then reverse: the proxy is the HTTP/2 client and the connector the
   HTTP/2 server, speaking prior-knowledge HTTP/2 over that connection.

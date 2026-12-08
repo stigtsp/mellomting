@@ -175,7 +175,7 @@ config claiming more output than context passes silently.
 
 Each field is omitted when zero, so the response never asserts a limit it does
 not know. `context_length` and `max_output_tokens` are the spelling OpenRouter
-uses, LiteLLM added to its own `/v1/models`, and agentgateway#3345 proposes as
+uses, LiteLLM added to its own `/v1/models`, and connectorgateway#3345 proposes as
 the convention.
 
 `max_output_tokens` is Mellomting's policy cap, not a claim about the model:
@@ -209,7 +209,7 @@ Both are omitted when no server reports anything; an empty
 `supported_parameters` means a server reported and listed neither. A model
 served by several replicas carries what every reporting replica has, the
 same rule as the window. The edge reads its configured servers at startup
-and every minute (`internal/modelinfo`); an agent reads its own and serves
+and every minute (`internal/modelinfo`); a connector reads its own and serves
 the result in its discovery list. Parsing is advisory: a malformed field is
 ignored rather than failing the list, unlike the window.
 
@@ -265,7 +265,7 @@ $ opencode
 
 **Known cost, to be documented rather than worked around:** discovered models
 arrive with tools disabled, so each model a user wants to drive as a coding
-agent needs a `capabilities.tools: true` entry under that provider's `models`
+connector needs a `capabilities.tools: true` entry under that provider's `models`
 map. A new model therefore appears automatically but is not immediately
 tool-capable. This is one reason §7 exists.
 

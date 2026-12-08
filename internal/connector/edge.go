@@ -633,7 +633,7 @@ func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // maxConnectorRetryAfter caps the backoff a connector can ask clients for.
 const maxConnectorRetryAfter = 60
 
-// sanitizeHeaders bounds the response headers the proxy relays from an
+// sanitizeHeaders bounds the response headers the proxy relays from a
 // connector, whose operator is not the edge's (PLAN §104.6): only the
 // content types an inference API answers with, and a short numeric
 // Retry-After.

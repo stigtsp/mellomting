@@ -822,7 +822,7 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 
 // The ingress's per-source connection cap is an eighth of max_connections,
 // but never under ingressSourceFloor or over max_connections. It counts
-// in-flight requests and SSE streams as well as idle sockets, since only an
+// in-flight requests and SSE streams as well as idle sockets, since only a
 // connector attach hijacks its connection: the floor keeps a host's parallel
 // streams under a small max_connections from being cut off at accept,
 // while one host can no longer hold the whole cap. Trusted proxies, which

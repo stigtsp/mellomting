@@ -136,7 +136,7 @@ func installLaunchd(prefix, configPath string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
 	}
-	// The plist names the file explicitly, so what the connector loads never
+	// The plist names the file explicitly, so what the agent loads never
 	// depends on launchd's environment.
 	abs, err := filepath.Abs(resolved)
 	if err != nil {
@@ -162,18 +162,18 @@ func installLaunchd(prefix, configPath string) int {
 	if code != 0 {
 		return code
 	}
-	connector := launchd.Connector{
+	agent := launchd.Agent{
 		BinaryPath:  dest,
 		ConfigPath:  abs,
 		LogPath:     launchd.LogPath(home),
 		GracePeriod: cfg.Shutdown.GracePeriod.Duration(),
 	}
 	plist := launchd.PlistPath(home)
-	if err := launchd.Install(connector, plist); err != nil {
+	if err := launchd.Install(agent, plist); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
 	}
-	fmt.Fprint(os.Stdout, launchdNextSteps(plist, connector.LogPath))
+	fmt.Fprint(os.Stdout, launchdNextSteps(plist, agent.LogPath))
 	return 0
 }
 
@@ -253,7 +253,7 @@ func checkLaunchdHost(goos string, euid int) error {
 		return errors.New("LaunchAgents exist only on macOS; on Linux use --systemd")
 	}
 	if euid == 0 {
-		return errors.New("a LaunchAgent belongs to a user; run this as the user who will run the connector, without sudo")
+		return errors.New("a LaunchAgent belongs to a user; run this as the user who will run the agent, without sudo")
 	}
 	return nil
 }

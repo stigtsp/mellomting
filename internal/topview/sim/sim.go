@@ -40,7 +40,7 @@ type key struct {
 }
 
 var keys = []key{
-	{id: "k-connectors", name: "coding_agents", share: 0.42, conc: 8, rps: 10, burst: 20,
+	{id: "k-agents", name: "coding_agents", share: 0.42, conc: 8, rps: 10, burst: 20,
 		models: []string{"chat-large", "chat-fast"}, remote: "192.0.2.10", ua: "agent-runner/2.1 (host 192.0.2.10)"},
 	{id: "k-index", name: "doc_indexer", share: 0.24, conc: 8, rps: 10, burst: 20,
 		models: []string{"chat-large"}, remote: "198.51.100.7", ua: "python-httpx/0.28.1"},
@@ -170,7 +170,7 @@ func (s *Sim) second() {
 	}
 	// The screenshot's case: coding_agents at its concurrency bound.
 	for range poisson(r, 3.2+2*math.Sin(float64(s.now.Unix())/23)) {
-		s.store.Refuse(stats.KeyConcurrency, "k-connectors", "coding_agents", "", "")
+		s.store.Refuse(stats.KeyConcurrency, "k-agents", "coding_agents", "", "")
 	}
 	if s.now.Unix()%60 < 12 {
 		for range poisson(r, 3) {
@@ -224,10 +224,10 @@ func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 	return stats.Gauges{
 		GlobalInflight: s.inflight(),
 		Keys: map[string]stats.KeyGauge{
-			"k-connectors": {Name: "coding_agents", Inflight: 8, AtLimit: true},
-			"k-index":      {Name: "doc_indexer", Inflight: cpan, AtLimit: cpan >= 8},
-			"k-batch":      {Name: "batch_jobs", Inflight: 1 + r.IntN(3)},
-			"k-lab":        {Name: "notebooks", Inflight: r.IntN(3)},
+			"k-agents": {Name: "coding_agents", Inflight: 8, AtLimit: true},
+			"k-index":  {Name: "doc_indexer", Inflight: cpan, AtLimit: cpan >= 8},
+			"k-batch":  {Name: "batch_jobs", Inflight: 1 + r.IntN(3)},
+			"k-lab":    {Name: "notebooks", Inflight: r.IntN(3)},
 		},
 		Servers: map[string]stats.ServerGauge{
 			"gpu1": {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37), HasKV: true,
@@ -289,7 +289,7 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 	}
 	hour := now.Truncate(time.Hour).Add(time.Hour)
 	day := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
-	inflightOf := map[string]int{"k-connectors": 8, "k-index": min(8, 4+int(load(now)/18)), "k-batch": 2, "k-lab": 1}
+	inflightOf := map[string]int{"k-agents": 8, "k-index": min(8, 4+int(load(now)/18)), "k-batch": 2, "k-lab": 1}
 	for _, k := range keys {
 		ki := adminapi.KeyInfo{ID: k.id, Name: k.name, Connector: k.connector, ConcurrentRequests: k.conc,
 			RequestsPerSecond: k.rps, Burst: k.burst, Inflight: inflightOf[k.id], TokensPerHour: k.tph}

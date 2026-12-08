@@ -48,7 +48,7 @@ already tried by a retry, is skipped like a full one.
 
 A configured replica's identity is its server name. An attached connector's is
 its instance ID, so its sessions survive a reattach: the connector keeps a
-random seed in its state directory (`connector-instance`) and sends
+random seed in its state directory (`agent-instance`) and sends
 `hex(sha256(seed ‖ 0 ‖ server URL)[:16])` as `Mellomting-Instance` when it
 attaches. A connector without a seed, or with an invalid ID, is placed by its
 attachment name and loses its sessions when it reconnects.

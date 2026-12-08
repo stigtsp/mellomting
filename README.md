@@ -76,8 +76,8 @@ systemctl enable --now mellomting
 `init --edge` checks the key with the edge before it writes
 `/etc/mellomting/connector.key`. A model the server calls `qwen3` appears on
 the edge as `lab/qwen3`; `mellomting top` on the edge shows the
-attachment. To change the key, replace `connector.key` and restart the
-service.
+attachment. To change the key, replace the file `attach.key_file` names and
+restart the service.
 
 ## Next steps
 

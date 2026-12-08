@@ -389,7 +389,7 @@ var requestColumns = []column[inflight.Record]{
 	{"IN", func(r inflight.Record) string { return byteCount(r.BytesIn) }},
 	{"OUT", func(r inflight.Record) string { return byteCount(r.BytesOut) }},
 	{"CLIENT", func(r inflight.Record) string { return orDash(r.Remote) }},
-	{"USER-CONNECTOR", func(r inflight.Record) string { return truncate(r.UserAgent, maxTopUserAgent) }},
+	{"USER-AGENT", func(r inflight.Record) string { return truncate(r.UserAgent, maxTopUserAgent) }},
 	// The connector a request was routed to, so a stuck stream can be tied
 	// to the instance serving it.
 	{"CONNECTOR", func(r inflight.Record) string {

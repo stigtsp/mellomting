@@ -15,7 +15,7 @@ import (
 // key ids and names, the connector key's namespace and attachments, and
 // client addresses.
 var sensitive = []string{
-	"k-connectors", "coding_agents", "k-index", "doc_indexer", "k-batch", "batch_jobs", "k-ops", "dashboard",
+	"k-agents", "coding_agents", "k-index", "doc_indexer", "k-batch", "batch_jobs", "k-ops", "dashboard",
 	"k-lab", "notebooks", "k-connector", "lab", "connector-lab-3", "connector-lab-6", "connector-lab",
 	"192.0.2.10", "198.51.100.7", "2001:db8::17", "192.0.2.44", "198.51.100.23", "203.0.113.50", "203.0.113.24",
 }
@@ -86,7 +86,7 @@ func wordRe(names ...string) *regexp.Regexp {
 func TestRedactionSweep(t *testing.T) {
 	m, _ := simModel(t)
 	m.SetUsage(writeUsage(t, []string{
-		usageLine(simStart.Add(-30*60e9), "k-connectors", "chat-large", "connector-lab-6", 100),
+		usageLine(simStart.Add(-30*60e9), "k-agents", "chat-large", "connector-lab-6", 100),
 		usageLine(simStart.Add(-90*60e9), "k-index", "lab/chat-large", "connector-lab-3", 50),
 		usageLine(simStart.Add(-3*24*3600e9), "k-retired", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 7),
 		// A connector key revoked before top started: nothing but its
