@@ -1,8 +1,11 @@
 # Model Metadata and Client Bootstrap Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+This plan records the proposed client bootstrap and metadata work. Current
+model discovery is described in [Operations](OPERATIONS.md#model-metadata);
+shipped client integrations are listed in [contrib](../contrib/README.md).
 
-**Goal:** A user given a base URL and an API key gets every model Mellomting serves, with correct context and output limits, without hand-maintaining a model list.
+**Goal:** Clients discover the models their key can access, along with the
+context and output limits available for each.
 
 **Architecture:** Discovery captures each backend's `max_model_len` and reconciles it across replicas; config records it as `policy.context_length`; `/v1/models` emits `context_length` and `max_output_tokens`. opencode v2 discovers Mellomting through an opt-in vLLM-dialect mode; opencode stable gets an authenticated endpoint that emits its provider block. A per-model `policy.body` injects request defaults so reasoning variants can be aliases.
 
@@ -15,7 +18,7 @@
 - Go standard library; no new dependency (AGENTS.md, PLAN §88).
 - Match neighbouring code and comment density (AGENTS.md "Writing"). Comments explain why, not what.
 - Every change passes `make check` (gofmt, build, vet incl. `-tags integration`, test, `-race`, staticcheck under `GOOS=linux`, govulncheck).
-- Commit messages: imperative, lower-case subject, no attribution trailers (memory rule).
+- Commit messages: imperative, lower-case subject, no attribution trailers.
 - The backend answering discovery is untrusted: every new parsed field is bounded and fails closed (PLAN D7).
 - `/v1/models` and the new endpoint never expose a backend URL, backend name, upstream model ID, filesystem path, or the caller's key.
 - Decision models (`type: decision`, `docs/SYSTEMONE_PLAN.md` §D9) are hidden from the opencode-facing `/v1/models` view the same way embedding models are: no chat card to list, so the `owned_by` filter drops them.

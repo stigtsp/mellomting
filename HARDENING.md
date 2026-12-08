@@ -49,11 +49,11 @@ handshakes, and an RSA handshake costs the server several times the CPU.
 ACME already issues P-256 certificates.
 
 `server.tls.acme` obtains and renews certificates over HTTP-01 instead. It
-is a convenience, not the hardened profile. With it:
+changes the listener, process privileges, and outbound network policy:
 
 - **Port 80** is a separate server with no API route: it answers pending
-  challenges only for a configured Host, serves `robots.txt`, refuses
-  `/v1/` with 403 so a key sent over plain HTTP is not carried into working,
+  challenges only for a configured Host, serves `robots.txt`, returns
+  403 for `/v1/` requests,
   and redirects other `GET`/`HEAD` to HTTPS on a configured domain, never
   one taken from the request. It has short timeouts, no request body and
   its own connection cap, total and per source address. The ingress caps

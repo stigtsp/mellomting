@@ -1,8 +1,8 @@
 # Session affinity
 
-Inference engines keep their prefix cache per replica. An agentic client
-re-sends the whole growing conversation on every turn, so a turn that
-reaches a different replica from the last one recomputes the prefix. On
+Each inference replica has its own prefix cache. When a client resends a
+conversation, routing the next turn to the same replica lets the engine
+reuse the cached prefix. On
 one vLLM replica in the Brev pilot (2026-11-16) 74% of prompt tokens were
 cache hits; with N replicas and no affinity about (N−1)/N of follow-up
 turns miss.

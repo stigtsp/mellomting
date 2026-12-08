@@ -1,26 +1,13 @@
 # Mellomting UX Simplification Plan
 
-Status: ready for implementation
-Created: 2026-09-03
-Scope: operator-facing CLI, setup flow, generated configuration, errors, and
-documentation
+September 2026 implementation plan. The ledger records the original rollout.
+For current commands see [Operations](OPERATIONS.md). Local proxy setup now
+validates server URLs offline and discovers models during service (PLAN §15).
 
 ## 1. Objective
 
-Make the first successful Mellomting request substantially easier without
-making the proxy less explicit, less auditable, or less secure.
-
-The desired mental model remains:
-
-> A small authenticated inference router, not an AI platform.
-
-The primary usability problem is that a new operator currently encounters too
-many implementation details and too much explanatory output before the first
-request: configuration structure, the users file, HMAC pepper generation,
-model ACLs, Landlock behavior, install modes, several validation commands, and
-long inventories of completed operations.
-
-This work should establish two short, well-supported journeys:
+Reduce initial setup to creating the configuration, issuing a key, and starting
+the daemon. The examples below record the commands proposed at the time.
 
 ### Local journey (Linux with supported Landlock)
 

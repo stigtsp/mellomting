@@ -1,10 +1,8 @@
 # Coding agent integrations
 
-Lists a Mellomting edge's models in a coding agent, with what `/v1/models`
-reports of each (see [Model metadata](../docs/OPERATIONS.md#model-metadata)):
-context window, output cap, tool calling, image input, and a thinking
-switch for models that reason. New models appear without editing the
-agent's config.
+These integrations read the models your key can use from `/v1/models`.
+When the proxy reports them, the client also gets context and output limits,
+tool support, input modalities, and reasoning support. See [Model metadata](../docs/OPERATIONS.md#model-metadata).
 
 | Agent | What is installed | Key stored by |
 |-------|-------------------|---------------|
@@ -13,9 +11,7 @@ agent's config.
 | [maki](https://maki.sh) | Lua package in maki's package directory | `maki auth login` |
 | [Codex](https://github.com/openai/codex) | provider and a profile per model, in `~/.codex` | the installer, in `config.toml` |
 
-Nothing below asks for the API key on the command line; each agent's own
-login stores it. The examples use `https://edge.example`; put your edge's
-address there.
+Use your proxy's address in place of `https://edge.example`.
 
 ## opencode
 

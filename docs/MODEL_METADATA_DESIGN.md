@@ -7,9 +7,8 @@ opencode v2, pi and maki; see `contrib/README.md`.
 
 ## Goal
 
-A user given a base URL and an API key gets every model that Mellomting
-serves, with correct context and output limits, without hand-maintaining a
-model list. Adding a model to Mellomting makes it appear in their client.
+Given a base URL and an API key, a client can list the models the key
+can access and read their advertised context and output limits.
 
 The reference client is opencode. Sections 1–3 and 5 are client-agnostic; §4
 and §6 are opencode-specific and ship no software from this repo.
@@ -541,8 +540,7 @@ verifies them before the knob is built; §6 serves v2 too if they fail.
 indifferent to that. §4 is one enum value and one route alias, cheap to
 revise or remove.
 
-**The tools gap may make §4 unsatisfying in practice.** It is accepted
-deliberately, and §7 records what to do about it.
+Section 7 covers tool support that the vLLM compatibility mode cannot advertise.
 
 **`models_compat` invites growth.** It is one enum with one value, not a
 general compatibility framework. A second client wanting a third dialect is a

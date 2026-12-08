@@ -1,28 +1,8 @@
 # Differential Security Review
 
-## Executive Summary
-
-| Severity | Count |
-|---|---:|
-| Critical | 0 |
-| High | 0 |
-| Medium | 1 |
-| Low | 0 |
-
-**Overall risk:** Medium  
-**Recommendation:** Conditional approval
-
-> **Status: resolved.** The single Medium finding was fixed in `b3d5bd1` — an existing
-> config's auth paths are now honoured rather than overwritten, per the `D15`
-> auth-artifact contract in `internal/systemd/systemd.go`. The conditions attached to
-> the approval above have been met; this report is retained as history.
-
-The generated pepper and empty users store are cryptographically and
-permission-wise sound for the default scaffold. The blocking correctness gap
-is that re-provisioning preserves an existing config but ignores the auth paths
-that config selects.
-
-**Key metrics:**
+The review found one medium-severity provisioning defect. Reinstallation
+preserved the configuration but ignored its custom auth paths. Commit
+`b3d5bd1` fixed the defect in `internal/systemd/systemd.go`.
 
 - Review range: `origin/main..HEAD` (`63afcb1`, `c8fa854`, `cfa0fc9`)
 - Files analyzed: 12/12 changed files
@@ -221,13 +201,6 @@ not alter validation branches or accepted values.
 
 ## Methodology and Limitations
 
-**Strategy:** Focused differential review of a medium Go codebase (89 Go files),
-with deep analysis of the privileged/authentication changes and surface review
-of low-risk text/scaffold changes.
-
-Techniques included baseline/current comparison, commit history inspection,
-caller search, trust-boundary and invariant reconstruction, adversarial misuse
-analysis, test-gap analysis, and all locally available quality gates. The
-review did not execute `Provision.Run` on a real Linux systemd host as root;
-host mutations were assessed from implementation and unit tests. Confidence is
-high for the reviewed diff and medium for host-specific integration behavior.
+The review compared the three commits with their baseline, traced callers
+of the provisioning code, and ran the local quality gates. It did not run
+`Provision.Run` as root on a Linux systemd host; host changes were assessed from source and unit tests.

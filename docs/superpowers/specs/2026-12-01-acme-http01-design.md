@@ -15,9 +15,6 @@ A public listener attracts scrapers, so two small unauthenticated responses
 come with it: a configurable answer for `/`, and a fixed `robots.txt` that
 disallows everything. Neither may add attack surface.
 
-The guiding rule is simple, stable and unsurprising: few settings, fixed
-behaviour, and nothing that can flood a CA however things go wrong.
-
 ## Goals
 
 - ACME HTTP-01 against a configurable directory URL; Let's Encrypt

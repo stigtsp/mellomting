@@ -1,8 +1,6 @@
 # Interactive `top` Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
-**Goal:** Replace `mellomting top` with a btop-quality interactive viewer backed by rolling daemon statistics, refusals by limit, limits beside usage, vLLM metrics (configured servers and agents) and accounting history.
+**Goal:** Replace `mellomting top` with an interactive terminal viewer backed by rolling daemon statistics, refusals by limit, limits beside usage, vLLM metrics (configured servers and agents) and accounting history.
 
 **Architecture:** The daemon gains `internal/stats` (per-second ring buffers, bounded series) fed from the request path's existing end-of-request and refusal points plus a 1 Hz gauge sampler, published on the admin socket as `GET /stats?since=`. `internal/backendmetrics` reads vLLM `/metrics` for configured servers (edge) and local servers (agent, served on demand over the attachment). `top` becomes a client that accumulates that data, reads `usage.jsonl` itself, and renders through a small in-repo TUI layer (`internal/topview`).
 

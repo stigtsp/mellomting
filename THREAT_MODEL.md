@@ -1,7 +1,5 @@
 # Threat model
 
-This summarizes the threats and limits defined in [the design](docs/PLAN.md).
-
 ## Assumptions
 
 1. Clients are untrusted. Threats include:

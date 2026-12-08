@@ -61,10 +61,7 @@ the inference servers themselves report.
   crashes or is killed by SIGTERM/SIGINT.
 - An existing configuration or users file that stops loading.
 
-## Quality bar
-
-`top` is a high-quality TUI, on a par with btop, not a table that
-redraws. Concretely:
+## Terminal rendering and input
 
 - No flicker or tearing: diff-based redraw, one write per frame, cursor
   hidden, synchronized-update escape (`CSI ? 2026 h/l`) where supported.

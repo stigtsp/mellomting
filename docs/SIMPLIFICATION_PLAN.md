@@ -11,23 +11,10 @@ adopted, `redactURL` moved to a new `internal/redact` leaf standardised on
 
 ## 1. Objective
 
-Make the codebase modern, simple, and elegant on Go 1.27 without weakening a
-single security property. Three outcomes, in priority order:
-
-1. **Delete what is not needed** — dead code, dead parameters, dead packages,
-   and duplication that has already drifted.
-2. **Say each thing once** — one redaction function, one error envelope, one
-   atomic-write recipe, one error taxonomy, one request outcome.
-3. **Adopt the modern idiom** where it is genuinely clearer, and record the
-   places where the older form is deliberately kept.
-
-The measure of success is not lines removed. It is that a security reviewer can
-read a control once and know it applies everywhere.
+Remove dead code and consolidate duplicated security controls. Use Go 1.27
+idioms where they make the code easier to audit.
 
 ## 2. Non-negotiable constraints
-
-These bound every task below. A task that cannot be done within them is not
-done.
 
 - The security invariants (PLAN §4) and the fail-closed posture are unchanged.
 - **Exactly one JSON re-encode of the request body must survive.** Verified:

@@ -1,7 +1,6 @@
 # Security review, 2026-12-01
 
-**Status: resolved or accepted.** See *Resolution* at the end for what
-was done with each finding.
+**Status: resolved or accepted.** The resolution section records the disposition of each finding.
 
 - Reviewed commit `8c80043`, against `docs/PLAN.md`.
 - Host darwin/arm64, Go 1.27.4. Linux-only code was read, not executed.

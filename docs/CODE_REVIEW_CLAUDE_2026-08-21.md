@@ -6,7 +6,6 @@
 > reproductions here describe commit `62aa81d` and do **not** apply to current `main` —
 > e.g. T-X1's `singlePossibleBackend` fallback no longer exists; the Responses
 > retrieve/cancel path now fails closed (`internal/proxy/proxy.go`, fixed in `b4beec4`).
-> Kept for provenance. This is not a live disclosure.
 
 **Status: complete.** Four rounds were run: security by boundary slice (12 reviewers), stability and
 concurrency, spec conformance and code quality, and adversarial verification in which two reviewers were

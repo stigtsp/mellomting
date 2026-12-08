@@ -1,10 +1,5 @@
 # API compatibility
 
-Mellomting accepts OpenAI-compatible requests and forwards them to configured
-inference servers. This page lists what clients can observe of it.
-See [Configuration](CONFIGURATION.md) for settings and
-[the design](PLAN.md) for the full contract.
-
 ## Endpoints
 
 ```text
@@ -28,7 +23,8 @@ Mellomting checks the top-level routing and policy fields: `model`, `stream`,
 fields pass through, including tools, structured output, reasoning parameters,
 and server extensions. JSON formatting may change when the body is re-encoded.
 
-The outbound `model` is replaced with the configured `upstream_model`.
+The proxy sends the upstream model ID reported by the server or selected
+by an explicit `upstream_model` mapping.
 Response bodies are relayed without rewriting model names; a backend may
 return its own model name.
 

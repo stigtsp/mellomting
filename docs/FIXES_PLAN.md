@@ -1,23 +1,8 @@
 # Mellomting — Bug-fix remediation plan
 
-Derived from the security/stability review in
-`docs/CODE_REVIEW_CLAUDE_2026-08-21.md` (reviewed commit `62aa81d`, Phase 6).
-This document is the working checklist for fixing every confirmed finding.
-
-## How to use this document
-
-Each section is a **task** that an agent (or human) can execute independently.
-Every task has the same shape:
-
-1. **Fix** — the concrete code change, with file anchors.
-2. **Verify** — the automated and/or manual step(s) that prove the problem is
-   actually fixed. Do not mark a task done until its verification passes.
-3. **Done when** — the acceptance criterion.
-
-Tasks are ordered **by severity, then by dependency** (fix the root cause before
-the symptom). Later tasks may depend on earlier ones; where they do, that is
-noted. Run the full quality gate (`gofmt -l .`, `go build ./...`,
-`go test ./...`, `go test -race ./...`, `go vet ./...`) after every task.
+Remediation checklist for the [review of commit `62aa81d`](CODE_REVIEW_CLAUDE_2026-08-21.md).
+Tasks are ordered by severity and dependency. Each records the change,
+verification, and acceptance criterion. Run the full quality gate after each fix.
 
 > **Baseline before starting:** confirm the failing state first so the fix can
 > be shown to change behaviour. Many findings are reproduced by a specific

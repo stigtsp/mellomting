@@ -1,8 +1,7 @@
 # Connector attach behind proxies and WAFs (open problem)
 
-**Status:** noted 2026-11-15 during the Brev pilot. Nothing is decided or
-implemented, and nothing here amends PLAN.md. Desk analysis only: the
-claims about Cloudflare are **unverified** and need a test.
+Brev pilot notes, 2026-11-15. Cloudflare behavior was not tested. The
+attachment protocol is specified in PLAN §104.
 
 ## The problem
 
@@ -12,7 +11,7 @@ A connector attaches with an HTTP/1.1 upgrade to a custom protocol token
 ```
 GET /v1/agent/attach HTTP/1.1
 Connection: Upgrade
-Upgrade: mellomting-connector/1
+Upgrade: mellomting-agent/1
 ```
 
 After `101 Switching Protocols` the connection carries prior-knowledge

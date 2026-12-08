@@ -1,14 +1,9 @@
 # Security policy
 
-Mellomting's security boundary is documented in:
-
-- `docs/PLAN.md` §4 — security invariants (the contract)
-- `THREAT_MODEL.md` — the threat model
-- `HARDENING.md` — the controls and deployment hardening
+See [the threat model](THREAT_MODEL.md) for assumptions, [Hardening](HARDENING.md)
+for deployment controls, and [the design](docs/PLAN.md) §4 for security invariants.
 
 ## Reporting a vulnerability
-
-Report security issues privately:
 
 1. Open the **Security** tab of this repository and choose
    **Report a vulnerability** (private disclosure).
@@ -16,9 +11,8 @@ Report security issues privately:
    and a minimal reproduction if you have one. Remove API keys, credentials,
    and private prompts before sharing configuration or logs.
 
-This is a small project maintained on a best-effort basis. There is no
-guaranteed response time, but reports are read and answered. Please do not
-disclose a vulnerability before it has been addressed or a decision is made.
+Maintainers respond on a best-effort basis. Keep reports private until
+the issue is addressed or a disclosure decision is made.
 
 ## Out of scope
 
@@ -39,8 +33,9 @@ vulnerabilities:
 - No web UI and no management HTTP API — configuration and API keys are
   managed by offline CLI commands over local files.
 - No database and no plugin system.
-- No telemetry. Outbound requests serve configured inference backends or
-  explicit model discovery during setup.
+- Mellomting sends no telemetry. It contacts inference servers for model
+  discovery, inference, and operational metadata. Connectors dial their
+  configured edge. Enabling ACME also permits certificate issuance and renewal.
 
 ## Verifying your deployment
 
