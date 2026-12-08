@@ -12,10 +12,10 @@ flowchart LR
     c["Clients"]
     subgraph d["Local network"]
         m["Mellomting"]
-        s@{ shape: procs, label: "servers (vLLM, SGLang, Ollama)" }
+        s@{ shape: procs, label: "servers<br/><small>vLLM, SGLang, Ollama</small>" }
     end
     subgraph n["Behind NAT"]
-        h@{ shape: procs, label: "connector + server" }
+        h@{ shape: procs, label: "connector + server<br/><small>vLLM, SGLang, Ollama</small>" }
     end
     c -->|API key| m
     m --> s
