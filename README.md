@@ -7,9 +7,9 @@ by model.
 ```mermaid
 flowchart LR
     accTitle: How requests reach inference servers through Mellomting
-    accDescr: Clients such as opencode, pi and maki send requests with an API key to Mellomting, which forwards them to one or more inference servers on its local network, or to one or more hosts behind NAT, each running a connector next to its inference server. A connector dials out to Mellomting over HTTPS and requests come back over that connection.
+    accDescr: Clients such as OpenCode, pi and Maki send requests with an API key to Mellomting, which forwards them to one or more inference servers on its local network, or to one or more hosts behind NAT, each running a connector next to its inference server. A connector dials out to Mellomting over HTTPS and requests come back over that connection.
 
-    c["Clients<br/><small>opencode, pi, maki</small>"]
+    c["Clients<br/><small>OpenCode, pi, Maki</small>"]
     subgraph d["Local network"]
         m["Mellomting"]
         s@{ shape: procs, label: "servers<br/><small>vLLM, SGLang, Ollama</small>" }
