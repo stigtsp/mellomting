@@ -5,14 +5,14 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────╮
 │  KEY              MODEL                SERVER       PHASE         AGE        │
-│▶ doc_indexer      chat-large           agent-lab-6  streaming   2m40s        │
-│  doc_indexer      chat-large           agent-lab-6  waiting     2m04s        │
-│  doc_indexer      chat-large           agent-lab-6  waiting     1m17s        │
-│  doc_indexer      chat-large           agent-lab-6  waiting     1m00s        │
+│▶ doc_indexer      chat-large           connector-l… streaming   2m40s        │
+│  doc_indexer      chat-large           connector-l… waiting     2m04s        │
+│  doc_indexer      chat-large           connector-l… waiting     1m17s        │
+│  doc_indexer      chat-large           connector-l… waiting     1m00s        │
 │  coding_agents    chat-fast            gpu1         streaming     56s        │
 │  coding_agents    chat-large           gpu1         waiting       55s        │
-│  doc_indexer      chat-large           agent-lab-6  waiting       47s        │
-│  doc_indexer      chat-large           agent-lab-6  streaming     46s        │
+│  doc_indexer      chat-large           connector-l… waiting       47s        │
+│  doc_indexer      chat-large           connector-l… streaming     46s        │
 │  coding_agents    chat-fast            gpu1         streaming     39s        │
 │  coding_agents    chat-fast            gpu1         streaming     27s        │
 │  coding_agents    chat-fast            gpu1         waiting       16s        │

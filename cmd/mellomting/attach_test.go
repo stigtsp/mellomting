@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/systemd"
 	"mellomting/internal/testsupport"
 )
@@ -50,7 +50,7 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// One binary, two roles: an edge daemon accepting agents, and a daemon
+// One binary, two roles: an edge daemon accepting connectors, and a daemon
 // that only attaches a local server to it. A client reaches the server
 // through the edge, and stopping the attaching daemon detaches it.
 func TestServeAttachOnlyEndToEnd(t *testing.T) {
@@ -65,7 +65,7 @@ func TestServeAttachOnlyEndToEnd(t *testing.T) {
 	if err := os.WriteFile(pepperPath, pepper, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	agentKey, agentID, err := auth.Generate("lab")
+	connectorKey, connectorID, err := auth.Generate("lab")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestServeAttachOnlyEndToEnd(t *testing.T) {
 	}
 	err = auth.Update(usersPath, func(uf *auth.UsersFile) error {
 		uf.Keys = append(uf.Keys,
-			auth.Key{ID: agentID, Name: "lab", SecretHash: auth.FormatHashValue(auth.Hash(pepper, agentKey)), Enabled: true, Agent: "lab"},
+			auth.Key{ID: connectorID, Name: "lab", SecretHash: auth.FormatHashValue(auth.Hash(pepper, connectorKey)), Enabled: true, Connector: "lab"},
 			auth.Key{ID: clientID, Name: "alice", SecretHash: auth.FormatHashValue(auth.Hash(pepper, clientKey)), Enabled: true, Models: []string{"lab/*"}},
 		)
 		return nil
@@ -93,13 +93,13 @@ auth:
 security:
   landlock: {mode: disabled}
   seatbelt: {mode: disabled}
-agents:
+connectors:
   enabled: true
 `, port, usersPath, pepperPath))
 	startServe(t, bin, edgeCfg)
 
-	keyPath := filepath.Join(dir, "agent.key")
-	writeFile(t, keyPath, agentKey+"\n")
+	keyPath := filepath.Join(dir, "connector.key")
+	writeFile(t, keyPath, connectorKey+"\n")
 	attachCfg := filepath.Join(dir, "attach.yaml")
 	writeFile(t, attachCfg, fmt.Sprintf(`version: 1
 security:
@@ -176,7 +176,7 @@ func TestInitEdgeDryRun(t *testing.T) {
 	}
 	a := cfg.Attach
 	dir := filepath.Dir(cfgPath)
-	if cfg.ServesClients() || a == nil || a.KeyFile != filepath.Join(dir, "agent.key") ||
+	if cfg.ServesClients() || a == nil || a.KeyFile != filepath.Join(dir, "connector.key") ||
 		a.CAFile != filepath.Join(dir, "edge-ca.pem") || len(a.Servers) != 1 || a.Servers[0] != defaultAttachServer {
 		t.Fatalf("rendered attach section: %+v", a)
 	}
@@ -202,7 +202,7 @@ func TestCommitAttachFiles(t *testing.T) {
 	}
 	set := func(dir string) []commitFile {
 		return []commitFile{
-			{path: filepath.Join(dir, "agent.key"), data: []byte("key\n")},
+			{path: filepath.Join(dir, "connector.key"), data: []byte("key\n")},
 			{path: filepath.Join(dir, "backend.key"), data: []byte("token\n")},
 			{path: filepath.Join(dir, "edge-ca.pem"), data: []byte("pem")},
 			{path: filepath.Join(dir, "config.yaml"), data: []byte("version: 1\n")},
@@ -280,7 +280,7 @@ func TestAttachOptionsCarryMetricsSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opts[0].Metrics {
-		t.Fatal("attach.metrics: false not passed to the agent")
+		t.Fatal("attach.metrics: false not passed to the connector")
 	}
 	a.Metrics = nil
 	if opts, _ = attachOptionsWithKey(a, "key", testsupport.DiscardLogger()); !opts[0].Metrics {
@@ -307,7 +307,7 @@ func TestInitEdgeDryRunUser(t *testing.T) {
 		t.Fatalf("rendered configuration: %v\n%s", err, out)
 	}
 	dir := filepath.Join(xdg, "mellomting")
-	if cfg.Attach == nil || cfg.Attach.KeyFile != filepath.Join(dir, "agent.key") {
+	if cfg.Attach == nil || cfg.Attach.KeyFile != filepath.Join(dir, "connector.key") {
 		t.Fatalf("rendered attach section: %+v", cfg.Attach)
 	}
 	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
@@ -351,11 +351,11 @@ func TestAttachNextSteps(t *testing.T) {
 		// install --launchd refuses root and needs --config.
 		{"root on macOS", config.DefaultConfigPath, false, false, true, "darwin",
 			[]string{"mellomting serve\n"}, []string{"launchd"}},
-		{"user with --config on macOS", "/u/agent.yaml", false, false, false, "darwin",
-			[]string{"install --launchd --config /u/agent.yaml"}, nil},
+		{"user with --config on macOS", "/u/connector.yaml", false, false, false, "darwin",
+			[]string{"install --launchd --config /u/connector.yaml"}, nil},
 		// The unit serves only the default path.
-		{"root with unit, other path", "/srv/agent.yaml", true, false, true, "linux",
-			[]string{"mellomting serve --config /srv/agent.yaml"}, []string{"systemctl"}},
+		{"root with unit, other path", "/srv/connector.yaml", true, false, true, "linux",
+			[]string{"mellomting serve --config /srv/connector.yaml"}, []string{"systemctl"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := attachNextSteps(tc.path, tc.unit, tc.user, tc.root, tc.goos)
@@ -373,9 +373,9 @@ func TestAttachNextSteps(t *testing.T) {
 	}
 }
 
-// The agent's seed is made once and reused, so each server's instance
+// The connector's seed is made once and reused, so each server's instance
 // survives a restart; servers get different instances, and a seed that
-// cannot be kept leaves the agents without one.
+// cannot be kept leaves the connectors without one.
 func TestSetInstances(t *testing.T) {
 	state := t.TempDir()
 	getenv := func(k string) string {
@@ -384,14 +384,14 @@ func TestSetInstances(t *testing.T) {
 		}
 		return ""
 	}
-	mk := func() []agent.Options {
+	mk := func() []connector.Options {
 		a, _ := url.Parse("http://127.0.0.1:8000")
 		b, _ := url.Parse("http://127.0.0.1:8001")
-		return []agent.Options{{Backend: a}, {Backend: b}}
+		return []connector.Options{{Backend: a}, {Backend: b}}
 	}
 	first := mk()
 	setInstances(first, false, getenv, testsupport.DiscardLogger())
-	if !agent.ValidInstance(first[0].Instance) || !agent.ValidInstance(first[1].Instance) || first[0].Instance == first[1].Instance {
+	if !connector.ValidInstance(first[0].Instance) || !connector.ValidInstance(first[1].Instance) || first[0].Instance == first[1].Instance {
 		t.Fatalf("instances %q %q", first[0].Instance, first[1].Instance)
 	}
 	seedPath := filepath.Join(state, "mellomting", instanceFile)

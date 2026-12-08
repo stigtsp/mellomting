@@ -35,7 +35,7 @@ func TestParseNvidiaSMI(t *testing.T) {
 	}
 }
 
-// An agent's GPU figures are bounded like the rest of its report.
+// A connector's GPU figures are bounded like the rest of its report.
 func TestSanitizeGPUs(t *testing.T) {
 	big, nan := 1e300, math.NaN()
 	util := 400.0

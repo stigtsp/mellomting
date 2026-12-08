@@ -47,8 +47,8 @@ func (m *Model) serverGPUs(s *server) ([]backendmetrics.GPU, bool) {
 // anyGPUs reports whether some server reports GPUs: the Serving panel
 // has GPU columns only then.
 func (m *Model) anyGPUs() bool {
-	for i := range m.St.Agents {
-		if r := m.St.Agents[i].Metrics; r != nil && len(r.GPUs) > 0 {
+	for i := range m.St.Connectors {
+		if r := m.St.Connectors[i].Metrics; r != nil && len(r.GPUs) > 0 {
 			return true
 		}
 	}
@@ -180,7 +180,7 @@ func (m *Model) powerCell(s *server) cell {
 	return txt(fmt.Sprintf("%.1fkW", w/1000))
 }
 
-// gpuSection is an agent's host's GPUs as a table across the pane,
+// gpuSection is a connector's host's GPUs as a table across the pane,
 // the model and driver in its heading when every GPU shares them, then
 // a line for each GPU held down or losing data to ECC.
 func gpuSection(r *backendmetrics.Reading) section {

@@ -35,7 +35,7 @@ func TestSimAdvancesWithClock(t *testing.T) {
 	if next.Stats.Seq != first.Stats.Seq+3 || len(next.Stats.Global.Buckets) != 3 {
 		t.Fatalf("seq %d → %d, %d new buckets", first.Stats.Seq, next.Stats.Seq, len(next.Stats.Global.Buckets))
 	}
-	if first.Stats.Global.Refusals["key_concurrency"] == 0 || len(first.Agents) != 1 || first.Agents[0].Metrics.Waiting < 16 {
+	if first.Stats.Global.Refusals["key_concurrency"] == 0 || len(first.Connectors) != 1 || first.Connectors[0].Metrics.Waiting < 16 {
 		t.Fatal("the screenshot scenario is missing")
 	}
 }
@@ -53,7 +53,7 @@ func TestSimScriptedIncidents(t *testing.T) {
 		for _, srv := range st.Servers {
 			cooldown = cooldown || len(srv.Health) > 0
 		}
-		queueing = queueing || st.Agents[0].Metrics.Waiting > 0
+		queueing = queueing || st.Connectors[0].Metrics.Waiting > 0
 	}
 	if !dropped || !cooldown || !queueing {
 		t.Fatalf("dropped=%v cooldown=%v queueing=%v", dropped, cooldown, queueing)

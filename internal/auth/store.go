@@ -55,35 +55,39 @@ type Key struct {
 	ExpiresAt  *time.Time `yaml:"expires_at"`
 	Models     []string   `yaml:"models,omitempty"`
 	Limits     KeyLimits  `yaml:"limits,omitempty"`
-	// Agent makes this an agent key (PLAN §104): it may attach a
+	// Connector makes this a connector key (PLAN §104): it may attach a
 	// daemon (an attach section) and register models under this namespace, and
-	// may do nothing else. An agent key has no model ACL; a client key
+	// may do nothing else. A connector key has no model ACL; a client key
 	// has no namespace.
+	Connector string `yaml:"connector,omitempty"`
+	// Agent is Connector under the feature's former name: ParseUsers moves
+	// it there, so a users file written before the rename still loads,
+	// and the file is written back with connector.
 	Agent string `yaml:"agent,omitempty"`
-	// Register, on an agent key, is the allowlist of advertised ids its
-	// agents may register, each optionally under an alias (PLAN §104.4).
+	// Register, on a connector key, is the allowlist of advertised ids its
+	// connectors may register, each optionally under an alias (PLAN §104.4).
 	// Absent: every advertised id, under the namespace.
-	Register []AgentModel `yaml:"register,omitempty"`
+	Register []ConnectorModel `yaml:"register,omitempty"`
 }
 
-// AgentModel is one register entry: the id the agent's server advertises
+// ConnectorModel is one register entry: the id the connector's server advertises
 // (and receives upstream) and the optional public alias.
-type AgentModel struct {
+type ConnectorModel struct {
 	ID string `yaml:"id"`
 	As string `yaml:"as,omitempty"`
 }
 
-// IsAgent reports whether this is an agent key (PLAN §104).
-func (k *Key) IsAgent() bool { return k.Agent != "" }
+// IsConnector reports whether this is a connector key (PLAN §104).
+func (k *Key) IsConnector() bool { return k.Connector != "" }
 
 // Allows reports whether the key may use the public model (PLAN §31).
 // The "*" wildcard is explicit and easy to spot in review (PLAN §77).
 //
 // An entry ending in "/*" grants every model under that namespace
 // (PLAN §104): "exp1/*" allows "exp1/qwen" but not "exp1" or "exp10/x".
-// An agent key allows no model at all.
+// A connector key allows no model at all.
 func (k *Key) Allows(model string) bool {
-	if k.IsAgent() {
+	if k.IsConnector() {
 		return false
 	}
 	for _, m := range k.Models {
@@ -147,6 +151,16 @@ func ParseUsers(data []byte) (*UsersFile, error) {
 	if err := dec.Decode(&uf); err != nil {
 		return nil, err
 	}
+	for i := range uf.Keys {
+		k := &uf.Keys[i]
+		if k.Agent == "" {
+			continue
+		}
+		if k.Connector != "" {
+			return nil, fmt.Errorf("key %s: agent is the former name of connector; give only connector", k.ID)
+		}
+		k.Connector, k.Agent = k.Agent, ""
+	}
 	if err := validateUsers(&uf); err != nil {
 		return nil, err
 	}
@@ -182,14 +196,14 @@ func validateUsers(uf *UsersFile) error {
 		if _, err := ParseHashValue(k.SecretHash); err != nil {
 			return fmt.Errorf("key %s: %v", k.ID, err)
 		}
-		if k.Agent != "" {
-			if err := config.ValidateAgentNamespace(k.Agent); err != nil {
+		if k.Connector != "" {
+			if err := config.ValidateConnectorNamespace(k.Connector); err != nil {
 				return fmt.Errorf("key %s: %v", k.ID, err)
 			}
 			if len(k.Models) != 0 {
-				return fmt.Errorf("key %s: an agent key has no models list", k.ID)
+				return fmt.Errorf("key %s: a connector key has no models list", k.ID)
 			}
-			if err := ValidateRegister(k.Agent, k.Register); err != nil {
+			if err := ValidateRegister(k.Connector, k.Register); err != nil {
 				return fmt.Errorf("key %s: %v", k.ID, err)
 			}
 		} else {
@@ -197,7 +211,7 @@ func validateUsers(uf *UsersFile) error {
 				return fmt.Errorf("key %s: models list must not be empty", k.ID)
 			}
 			if len(k.Register) != 0 {
-				return fmt.Errorf("key %s: only an agent key has a register list", k.ID)
+				return fmt.Errorf("key %s: only a connector key has a register list", k.ID)
 			}
 		}
 		if err := validateLimits(&k.Limits); err != nil {
@@ -207,17 +221,17 @@ func validateUsers(uf *UsersFile) error {
 	return nil
 }
 
-// ValidateRegister checks an agent key's register list (PLAN §104.4):
+// ValidateRegister checks a connector key's register list (PLAN §104.4):
 // valid ids and aliases, no id listed twice, and no two entries sharing
 // a public name. An empty list is valid and means "every advertised id".
-func ValidateRegister(ns string, reg []AgentModel) error {
-	if len(reg) > config.MaxAgentRegister {
-		return fmt.Errorf("register: at most %d entries, got %d", config.MaxAgentRegister, len(reg))
+func ValidateRegister(ns string, reg []ConnectorModel) error {
+	if len(reg) > config.MaxConnectorRegister {
+		return fmt.Errorf("register: at most %d entries, got %d", config.MaxConnectorRegister, len(reg))
 	}
 	ids := make(map[string]bool, len(reg))
 	names := make(map[string]string, len(reg))
 	for _, r := range reg {
-		public, err := config.AgentRegisteredName(ns, r.ID, r.As)
+		public, err := config.ConnectorRegisteredName(ns, r.ID, r.As)
 		if err != nil {
 			return err
 		}
@@ -340,13 +354,13 @@ func (s *Store) HasID(id string) bool {
 
 // Active reports whether a key record authenticated earlier is still in
 // force unchanged: present, enabled and unexpired, with the same secret
-// and the same agent namespace and register list. Attached agents are
+// and the same connector namespace and register list. Attached connectors are
 // re-checked against it so revoking, disabling, expiring, rotating or
-// re-scoping an agent key detaches its agents (PLAN §104); an agent
+// re-scoping a connector key detaches its connectors (PLAN §104); a connector
 // re-attaches on its own and registers under the new list.
 func (s *Store) Active(k *Key) bool {
 	cur, ok := s.byID[k.ID]
-	if !ok || !cur.Enabled || cur.SecretHash != k.SecretHash || cur.Agent != k.Agent || !slices.Equal(cur.Register, k.Register) {
+	if !ok || !cur.Enabled || cur.SecretHash != k.SecretHash || cur.Connector != k.Connector || !slices.Equal(cur.Register, k.Register) {
 		return false
 	}
 	return cur.ExpiresAt == nil || !s.now().After(*cur.ExpiresAt)

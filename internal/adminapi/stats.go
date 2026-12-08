@@ -3,8 +3,8 @@ package adminapi
 import (
 	"encoding/json"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
+	"mellomting/internal/connector"
 	"mellomting/internal/inflight"
 	"mellomting/internal/logging"
 	"mellomting/internal/stats"
@@ -32,9 +32,9 @@ type Stats struct {
 	Servers []ServerInfo `json:"servers"`
 	// Models is each configured model's routing; an attached model,
 	// absent here, is always least-inflight.
-	Models   []ModelInfo       `json:"models,omitempty"`
-	Agents   []agent.Record    `json:"agents"`
-	Requests []inflight.Record `json:"requests"`
+	Models     []ModelInfo        `json:"models,omitempty"`
+	Connectors []connector.Record `json:"connectors"`
+	Requests   []inflight.Record  `json:"requests"`
 	// Recent is the last requests to finish, newest first, at most
 	// inflight.RecentCap; empty from a daemon without the ring.
 	Recent []inflight.Finished `json:"recent,omitempty"`
@@ -68,7 +68,7 @@ type AccountingInfo struct {
 type KeyInfo struct {
 	ID                 string  `json:"id"`
 	Name               string  `json:"name"`
-	Agent              string  `json:"agent,omitempty"`
+	Connector          string  `json:"connector,omitempty"`
 	ConcurrentRequests int     `json:"concurrent_requests,omitempty"`
 	RequestsPerSecond  float64 `json:"requests_per_second,omitempty"`
 	Burst              int     `json:"burst,omitempty"`
@@ -81,8 +81,8 @@ type KeyInfo struct {
 	DayResetsMillis    int64   `json:"day_resets_ms,omitempty"`
 }
 
-// ServerInfo is one inference server (Kind "configured") or agent
-// attachment (Kind "agent"): the edge's admission beside the server's
+// ServerInfo is one inference server (Kind "configured") or connector
+// attachment (Kind "connector"): the edge's admission beside the server's
 // own report.
 type ServerInfo struct {
 	Name           string                  `json:"name"`
@@ -124,7 +124,7 @@ type StatsSource interface {
 func marshalStats(st Stats) ([]byte, error) {
 	base := st
 	base.Stats.Series, base.Recent, base.Logs = nil, nil, nil
-	base.Keys, base.Servers, base.Agents, base.Requests = nil, nil, nil, nil
+	base.Keys, base.Servers, base.Connectors, base.Requests = nil, nil, nil, nil
 	envelope, err := json.Marshal(base)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func marshalStats(st Stats) ([]byte, error) {
 	st.Requests = fitRows(st.Requests, "requests", &left, &st.OmittedRows)
 	st.Keys = fitRows(st.Keys, "keys", &left, &st.OmittedRows)
 	st.Servers = fitRows(st.Servers, "servers", &left, &st.OmittedRows)
-	st.Agents = fitRows(st.Agents, "agents", &left, &st.OmittedRows)
+	st.Connectors = fitRows(st.Connectors, "connectors", &left, &st.OmittedRows)
 	if len(st.OmittedRows) > 0 {
 		st.Stats.Truncated = true
 	}

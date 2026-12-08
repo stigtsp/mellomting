@@ -124,14 +124,15 @@ func TestTailAppendsAndRotation(t *testing.T) {
 	}
 }
 
-func TestFoldsAgentAttachments(t *testing.T) {
+func TestFoldsConnectorAttachments(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "usage.jsonl")
+	// agent-: the prefix before the rename, from a log written then.
 	write(t, p, line(now, "k", "m", "agent-lab-3", 1, 1, 2, "exact"),
-		line(now, "k", "m", "agent-lab-7", 1, 1, 2, "exact"),
+		line(now, "k", "m", "connector-lab-7", 1, 1, 2, "exact"),
 		line(now, "k", "m", "qwen@gpu1", 1, 1, 2, "exact"))
 	h, _ := Open(p, now)
 	rows := h.Totals(ByServer, time.Hour, now)
-	if r := total(rows, "agent-lab"); r.Requests != 2 || len(rows) != 2 {
+	if r := total(rows, "connector-lab"); r.Requests != 2 || len(rows) != 2 {
 		t.Fatalf("rows %+v", rows)
 	}
 }
@@ -257,8 +258,8 @@ func TestBreakdown(t *testing.T) {
 		line(now, "k1", "m1", "auto-gpu1-6a1d0c3e9b27", 1, 1, 2, "exact"),
 		line(now, "k1", "m1", "auto-gpu2-6a1d0c3e9b27", 1, 1, 5, "exact"),
 		line(now, "k1", "m2", "auto-gpu1-0f9e8d7c6b5a", 1, 1, 3, "exact"),
-		line(now, "k2", "m1", "agent-lab-4", 1, 1, 7, "exact"),
-		line(now.Add(-2*time.Hour), "k2", "m2", "agent-lab-4", 1, 1, 1, "exact"))
+		line(now, "k2", "m1", "connector-lab-4", 1, 1, 7, "exact"),
+		line(now.Add(-2*time.Hour), "k2", "m2", "connector-lab-4", 1, 1, 1, "exact"))
 	h, err := Open(p, now)
 	if err != nil {
 		t.Fatal(err)
@@ -280,9 +281,9 @@ func TestBreakdown(t *testing.T) {
 		{ByKey, "k1", ByModel, Span, "m1:2/7 m2:1/3"},
 		{ByKey, "k1", ByServer, Span, "gpu1:2/5 gpu2:1/5"},
 		{ByModel, "m1", ByKey, Span, "k1:2/7 k2:1/7"},
-		{ByServer, "agent-lab", ByModel, Span, "m1:1/7 m2:1/1"},
-		{ByServer, "agent-lab", ByModel, time.Hour, "m1:1/7"},
-		{ByModel, "m2", ByServer, Span, "gpu1:1/3 agent-lab:1/1"},
+		{ByServer, "connector-lab", ByModel, Span, "m1:1/7 m2:1/1"},
+		{ByServer, "connector-lab", ByModel, time.Hour, "m1:1/7"},
+		{ByModel, "m2", ByServer, Span, "gpu1:1/3 connector-lab:1/1"},
 		{ByKey, "k1", ByKey, Span, ""},
 		{ByKey, "nobody", ByModel, Span, ""},
 	} {
@@ -464,11 +465,11 @@ func TestRefreshAfterLargeAppend(t *testing.T) {
 	}
 }
 
-func TestAgentModelRetention(t *testing.T) {
+func TestConnectorModelRetention(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "usage.jsonl")
 	var rows strings.Builder
 	for i := range maxIDs {
-		rows.WriteString(line(now, "k", fmt.Sprintf("old/model%d", i), "agent-old-1", 1, 1, 2, "exact"))
+		rows.WriteString(line(now, "k", fmt.Sprintf("old/model%d", i), "connector-old-1", 1, 1, 2, "exact"))
 	}
 	write(t, p, rows.String())
 	h, err := Open(p, now)
@@ -480,7 +481,7 @@ func TestAgentModelRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = io.WriteString(f, line(later, "k", "new/model", "agent-new-1", 1, 1, 2, "exact"))
+	_, err = io.WriteString(f, line(later, "k", "new/model", "connector-new-1", 1, 1, 2, "exact"))
 	f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +489,7 @@ func TestAgentModelRetention(t *testing.T) {
 	if err := h.Refresh(later); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.AgentModels(); len(got) != 1 || got[0] != "new/model" {
+	if got := h.ConnectorModels(); len(got) != 1 || got[0] != "new/model" {
 		t.Fatalf("retained models = %v", got)
 	}
 }

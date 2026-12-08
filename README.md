@@ -7,11 +7,11 @@ by model.
 ```mermaid
 flowchart TD
     accTitle: How Mellomting routes requests
-    accDescr: Apps and coding agents call Mellomting using the OpenAI-compatible API. Mellomting routes each inference request directly to a server or through an agent to a private server.
+    accDescr: Apps and coding agents call Mellomting using the OpenAI-compatible API. Mellomting routes each inference request directly to a server or through a connector to a private server.
 
     client("Apps and coding agents") -->|OpenAI-compatible API| proxy("Mellomting")
     proxy -->|Direct| server("Inference server")
-    proxy -->|Via agent| private("Private inference server")
+    proxy -->|Via connector| private("Private inference server")
 
     classDef endpoint fill:transparent,stroke:#748697,stroke-width:1.5px
     classDef router fill:#174F63,stroke:#5093A6,stroke-width:2px,color:#FFFFFF,font-weight:700
@@ -19,7 +19,7 @@ flowchart TD
     class proxy router
 ```
 
-For a server behind NAT, the same binary runs as an agent and opens an
+For a server behind NAT, the same binary runs as a connector and opens an
 outbound connection to the proxy. Mellomting needs no database and sends
 no telemetry.
 
@@ -49,18 +49,18 @@ curl http://127.0.0.1:8080/v1/models \
 Use `http://127.0.0.1:8080/v1` as the base URL in your OpenAI-compatible
 client, with that key and a model returned by `/v1/models`.
 
-## Quick start with agents
+## Quick start with connectors
 
 An edge with a public name and a Let's Encrypt certificate, which
-inference servers elsewhere attach to as [agents](docs/OPERATIONS.md#agents),
+inference servers elsewhere attach to as [connectors](docs/OPERATIONS.md#connectors),
 from the [Debian package](docs/OPERATIONS.md#debian-package). As root on
 the edge, with ports 80 and 443 reachable from the internet:
 
 ```sh
 apt-get install ./mellomting_<version>_<arch>.deb
-mellomting init --agents --host edge.example.org --acme
+mellomting init --connectors --host edge.example.org --acme
 systemctl enable --now mellomting
-mellomting key create gpu_lab --agent lab      # prints the agent key
+mellomting key create gpu_lab --connector lab      # prints the connector key
 mellomting key create alice --models 'lab/*'   # a client key for its models
 ```
 
@@ -68,15 +68,15 @@ As root next to the inference server, here vLLM on port 8000:
 
 ```sh
 apt-get install ./mellomting_<version>_<arch>.deb
-echo "$AGENT_KEY" | mellomting init --edge https://edge.example.org \
+echo "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
   --server http://127.0.0.1:8000
 systemctl enable --now mellomting
 ```
 
 `init --edge` checks the key with the edge before it writes
-`/etc/mellomting/agent.key`. A model the server calls `qwen3` appears on
+`/etc/mellomting/connector.key`. A model the server calls `qwen3` appears on
 the edge as `lab/qwen3`; `mellomting top` on the edge shows the
-attachment. To change the key, replace `agent.key` and restart the
+attachment. To change the key, replace `connector.key` and restart the
 service.
 
 ## Next steps
@@ -87,7 +87,7 @@ service.
 - Serve HTTPS with [your own certificate](docs/CONFIGURATION.md#listener-and-tls)
   or [Let's Encrypt](docs/OPERATIONS.md#acme-certificates).
 - Attach inference servers the proxy cannot dial, such as a GPU instance
-  behind NAT: [Agents](docs/OPERATIONS.md#agents).
+  behind NAT: [Connectors](docs/OPERATIONS.md#connectors).
 - Use it from opencode, pi, maki or Codex:
   [Coding agent integrations](contrib/README.md).
 

@@ -15,9 +15,9 @@ import (
 	"strings"
 	"sync"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/securefile"
 	"mellomting/internal/systemd"
 	"mellomting/internal/version"
@@ -25,10 +25,10 @@ import (
 
 // attachOptions reads what the attach section names (the keys, the edge
 // CA and the system trust store) before the sandbox, and returns one
-// agent.Options per server (PLAN §104). The trust store is preloaded for
+// connector.Options per server (PLAN §104). The trust store is preloaded for
 // the reason buildDaemon preloads it: crypto/x509 would otherwise read it
 // on the first handshake, after confinement.
-func attachOptions(a *config.Attach, log *slog.Logger) ([]agent.Options, error) {
+func attachOptions(a *config.Attach, log *slog.Logger) ([]connector.Options, error) {
 	key, err := readSecret(a.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("attach.key_file: %w", err)
@@ -36,8 +36,8 @@ func attachOptions(a *config.Attach, log *slog.Logger) ([]agent.Options, error) 
 	return attachOptionsWithKey(a, key, log)
 }
 
-// attachOptionsWithKey is attachOptions with the agent key in hand.
-func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]agent.Options, error) {
+// attachOptionsWithKey is attachOptions with the connector key in hand.
+func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]connector.Options, error) {
 	edge, err := config.ParseEdgeURL(a.Edge)
 	if err != nil {
 		return nil, fmt.Errorf("attach.edge: %w", err)
@@ -58,37 +58,39 @@ func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]age
 			return nil, fmt.Errorf("attach.ca_file: %w", err)
 		}
 	}
-	opts := make([]agent.Options, 0, len(a.Servers))
+	opts := make([]connector.Options, 0, len(a.Servers))
 	for _, s := range a.Servers {
 		u, err := backend.ParseBaseURL(s)
 		if err != nil {
 			return nil, fmt.Errorf("attach.servers: %w", err)
 		}
-		opts = append(opts, agent.Options{
+		opts = append(opts, connector.Options{
 			Edge:           edge,
 			Key:            key,
 			Backend:        u,
 			BackendKey:     backendKey,
 			RootCAs:        roots,
 			BackendRootCAs: system,
-			UserAgent:      "mellomting-agent/" + version.String(),
+			UserAgent:      "mellomting-connector/" + version.String(),
 			Metrics:        a.MetricsEnabled(),
 			MaxConcurrency: a.MaxConcurrency,
-			Log:            log.With("component", "agent", "backend", u.Redacted()),
+			Log:            log.With("component", "connector", "backend", u.Redacted()),
 		})
 	}
 	return opts, nil
 }
 
-// instanceFile holds this machine's agent seed in the state directory.
+// instanceFile holds this machine's connector seed in the state directory.
+// It keeps the feature's former name, so an upgraded connector keeps its
+// seed, and with it its sessions.
 const instanceFile = "agent-instance"
 
-// setInstances gives each server's agent its instance ID: a hash of a
+// setInstances gives each server's connector its instance ID: a hash of a
 // random seed kept in the state directory and the server's URL, so it
 // survives restarts and differs between two machines that run the same
-// key against the same local URL. Without a seed the agents send none and
+// key against the same local URL. Without a seed the connectors send none and
 // the edge ranks them by attachment, which a reattach changes.
-func setInstances(opts []agent.Options, system bool, getenv func(string) string, log *slog.Logger) {
+func setInstances(opts []connector.Options, system bool, getenv func(string) string, log *slog.Logger) {
 	seed := setInstanceIDs(opts, system, getenv, log)
 	if host := hostID(machineIDPaths, seed); host != "" {
 		for i := range opts {
@@ -127,18 +129,18 @@ func hostID(paths []string, seed string) string {
 
 // setInstanceIDs sets each server's instance ID and returns the seed,
 // or "" without one.
-func setInstanceIDs(opts []agent.Options, system bool, getenv func(string) string, log *slog.Logger) string {
+func setInstanceIDs(opts []connector.Options, system bool, getenv func(string) string, log *slog.Logger) string {
 	dir := systemd.StateDir
 	if !system {
 		var err error
 		if dir, err = userStateDir(getenv); err != nil {
-			log.Warn("agent instance unavailable; sessions move on reattach", "error", err.Error())
+			log.Warn("connector instance unavailable; sessions move on reattach", "error", err.Error())
 			return ""
 		}
 	}
 	seed, err := instanceSeed(filepath.Join(dir, instanceFile))
 	if err != nil {
-		log.Warn("agent instance unavailable; sessions move on reattach", "path", filepath.Join(dir, instanceFile), "error", err.Error())
+		log.Warn("connector instance unavailable; sessions move on reattach", "path", filepath.Join(dir, instanceFile), "error", err.Error())
 		return ""
 	}
 	for i := range opts {
@@ -168,7 +170,7 @@ func instanceSeed(path string) (string, error) {
 	seed := hex.EncodeToString(b)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return instanceSeed(path) // another agent wrote it first
+		return instanceSeed(path) // another connector wrote it first
 	}
 	if err != nil {
 		return "", err
@@ -206,17 +208,17 @@ func readSecret(path string) (string, error) {
 	return s, nil
 }
 
-// attachments runs one agent per server until stopped.
+// attachments runs one connector per server until stopped.
 type attachments struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-func startAttachments(opts []agent.Options, log *slog.Logger) *attachments {
+func startAttachments(opts []connector.Options, log *slog.Logger) *attachments {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &attachments{cancel: cancel}
 	for _, o := range opts {
-		a.wg.Go(func() { agent.Run(ctx, o) })
+		a.wg.Go(func() { connector.Run(ctx, o) })
 	}
 	log.Info("attaching", "edge", opts[0].Edge.Redacted(), "servers", len(opts))
 	return a

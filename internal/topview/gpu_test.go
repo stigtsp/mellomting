@@ -49,10 +49,10 @@ func TestGPUOverview(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	set := func(temp float64, throttle uint64, at int64) {
 		m.St.NowMillis = at
-		m.St.Agents[0].Metrics.GPUs = []backendmetrics.GPU{{Index: 0, Util: f(9), TempC: f(temp), PowerW: f(250), Throttle: throttle}}
+		m.St.Connectors[0].Metrics.GPUs = []backendmetrics.GPU{{Index: 0, Util: f(9), TempC: f(temp), PowerW: f(250), Throttle: throttle}}
 		m.noteGPUs()
 	}
-	s := m.server("agent-lab-6")
+	s := m.server("connector-lab-6")
 	t0 := m.St.NowMillis
 	m.gpu = nil // the simulation's own throttled GPU
 
@@ -93,7 +93,7 @@ func TestGPUOverview(t *testing.T) {
 	if tr, _ := m.gpuTrouble(s.name); tr != "" {
 		t.Fatalf("hold outlived gpuHeldFor: %q", tr)
 	}
-	m.St.Agents[0].Metrics.GPUs[0].ECCErrors = f(3)
+	m.St.Connectors[0].Metrics.GPUs[0].ECCErrors = f(3)
 	m.noteGPUs()
 	if tr, st := m.gpuTrouble(s.name); st != bad || !strings.Contains(tr, "3 uncorrected ECC") {
 		t.Fatalf("ecc %q", tr)
@@ -110,7 +110,7 @@ func TestServingColumnsAlign(t *testing.T) {
 			if strings.Contains(l, "BUSY TEMP") {
 				head = l
 			}
-			if strings.Contains(l, "agent-lab-6 ⇄") {
+			if strings.Contains(l, "connector-lab-6 ⇄") {
 				lab = l
 			}
 		}

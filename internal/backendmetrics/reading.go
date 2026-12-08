@@ -31,10 +31,10 @@ type Reading struct {
 	Loaded           []LoadedModel `json:"loaded,omitempty"`
 	At               time.Time     `json:"at"`
 	// Detail is what top shows beyond load; nil when none is known. An
-	// agent sends it only to an edge that asks (see Basic).
+	// connector sends it only to an edge that asks (see Basic).
 	Detail *Detail `json:"detail,omitempty"`
-	// GPUs are the agent's host's, when its operator enabled
-	// attach.gpus; an agent sends them only to an edge that asks (see
+	// GPUs are the connector's host's, when its operator enabled
+	// attach.gpus; a connector sends them only to an edge that asks (see
 	// Basic).
 	GPUs []GPU `json:"gpus,omitempty"`
 
@@ -81,7 +81,7 @@ func (r *Reading) detail() *Detail {
 }
 
 // Basic is r in the shape edges older than Detail decode: their decoder
-// refuses unknown fields, so an agent sends the rest only when asked.
+// refuses unknown fields, so a connector sends the rest only when asked.
 func (r Reading) Basic() Reading {
 	r.Detail, r.GPUs = nil, nil
 	if r.Loaded != nil {

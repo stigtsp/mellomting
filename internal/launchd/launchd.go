@@ -24,9 +24,9 @@ const Label = "mellomting"
 // SIGTERM and SIGKILL when a job is stopped.
 const defaultExitTimeOut = 20
 
-// Agent is what the LaunchAgent runs. Every path must be absolute: launchd
+// Connector is what the LaunchAgent runs. Every path must be absolute: launchd
 // starts jobs in /, so a relative path would resolve against it.
-type Agent struct {
+type Connector struct {
 	BinaryPath  string
 	ConfigPath  string
 	LogPath     string
@@ -57,7 +57,7 @@ func exitTimeOut(grace time.Duration) int {
 // ProcessType is left unset. That applies launchd's "light resource
 // limits" to CPU and disk I/O, of which a relay uses little; network I/O
 // is not throttled. Interactive is the opt-out if that proves wrong.
-func Render(a Agent) ([]byte, error) {
+func Render(a Connector) ([]byte, error) {
 	for _, p := range [...]struct{ name, path string }{
 		{"binary", a.BinaryPath}, {"config", a.ConfigPath}, {"log", a.LogPath},
 	} {
@@ -86,7 +86,7 @@ func Render(a Agent) ([]byte, error) {
 	}
 	b.WriteString("\t</array>\n")
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
-	// KeepAlive restarts the agent after a crash; `launchctl bootout`
+	// KeepAlive restarts the connector after a crash; `launchctl bootout`
 	// still stops it for good.
 	b.WriteString("\t<key>KeepAlive</key>\n\t<true/>\n")
 	fmt.Fprintf(&b, "\t<key>ExitTimeOut</key>\n\t<integer>%d</integer>\n", exitTimeOut(a.GracePeriod))
@@ -102,7 +102,7 @@ func Render(a Agent) ([]byte, error) {
 // atomically and refusing a symlink, and creates the log directory. It
 // does not load the job: like install --systemd, it leaves starting the
 // daemon to the operator.
-func Install(a Agent, plistPath string) error {
+func Install(a Connector, plistPath string) error {
 	data, err := Render(a)
 	if err != nil {
 		return err

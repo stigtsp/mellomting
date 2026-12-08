@@ -46,23 +46,23 @@ leaves moves only its own sessions, and one that joins takes a share
 without moving sessions between the others. A replica in cooldown, or
 already tried by a retry, is skipped like a full one.
 
-A configured replica's identity is its server name. An attached agent's is
-its instance ID, so its sessions survive a reattach: the agent keeps a
-random seed in its state directory (`agent-instance`) and sends
+A configured replica's identity is its server name. An attached connector's is
+its instance ID, so its sessions survive a reattach: the connector keeps a
+random seed in its state directory (`connector-instance`) and sends
 `hex(sha256(seed ‖ 0 ‖ server URL)[:16])` as `Mellomting-Instance` when it
-attaches. An agent without a seed, or with an invalid ID, is placed by its
+attaches. A connector without a seed, or with an invalid ID, is placed by its
 attachment name and loses its sessions when it reconnects.
 
 The request log's `affinity` field is `home`, `spill`, or empty when the
 request was not placed by session.
 
-## Agents with several servers
+## Connectors with several servers
 
-An agent relays one local server per attachment, so the edge places each.
-To let a future agent that spreads one attachment over several servers do
-the same, the edge sends attached agents `Mellomting-Affinity`: a token
+A connector relays one local server per attachment, so the edge places each.
+To let a future connector that spreads one attachment over several servers do
+the same, the edge sends attached connectors `Mellomting-Affinity`: a token
 equal for the requests of one session, derived from the digest, and
-revealing neither the session ID nor the key. The agent strips it before
+revealing neither the session ID nor the key. The connector strips it before
 its server; a configured server never receives it.
 
 ## Limits

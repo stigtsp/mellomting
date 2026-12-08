@@ -599,9 +599,9 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 		}
 	}
 
-	var agentLines []line
-	if a := s.agent; a != nil {
-		agentLines = []line{
+	var connectorLines []line
+	if a := s.connector; a != nil {
+		connectorLines = []line{
 			{{"key ", dim}, {m.nameT(a.KeyName), term.Style{}}, {" · namespace ", dim}, {m.nameT(a.Namespace), term.Style{}}},
 			{{"from ", dim}, {a.Remote, term.Style{}}, {" · " + a.State + " · attached " + dur(ms(a.AgeMillis)), dim}},
 			plain("%d requests, %d got no response · %d streams open", a.Requests, a.Failures, a.Streams),
@@ -614,7 +614,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	}
 	models := strings.Join(shown, ", ")
 	if models == "" {
-		models = "none yet" // an agent still discovering its server's models
+		models = "none yet" // a connector still discovering its server's models
 	}
 	keys := map[string]int{}
 	for _, r := range m.St.Requests {
@@ -643,7 +643,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 		toks = append(toks, l)
 	}
 	return []section{{title: "LOAD", lines: load}, {title: "ENGINE", lines: engLines}, {title: "TOKENS", lines: toks},
-		m.hostSection(s), {title: "LATENCY", lines: latencyLines(m, h)}, {title: "AGENT", lines: agentLines}, {title: "SERVES", lines: serves}}, gs
+		m.hostSection(s), {title: "LATENCY", lines: latencyLines(m, h)}, {title: "CONNECTOR", lines: connectorLines}, {title: "SERVES", lines: serves}}, gs
 }
 
 func (f *frame) modelDetail(name string) ([]section, []graph) {
@@ -835,8 +835,8 @@ func (f *frame) usageDetail(name string) ([]line, []graph) {
 		if u.d7.Unknown > 0 {
 			lines = append(lines, line{{fmt.Sprintf("no usage reported for %s requests in 7 days; each was charged the reservation", num(float64(u.d7.Unknown))), warn}})
 		}
-		if f.ui.UsageDim == int(usagehist.ByServer) && strings.HasPrefix(name, "agent-") {
-			lines = append(lines, plain("every attachment of this agent key, reconnects included"))
+		if f.ui.UsageDim == int(usagehist.ByServer) && strings.HasPrefix(name, "connector-") {
+			lines = append(lines, plain("every attachment of this connector key, reconnects included"))
 		}
 		for by := range usagehist.Dim(len(usageDims)) {
 			if by != usagehist.Dim(f.ui.UsageDim) {

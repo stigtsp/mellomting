@@ -92,7 +92,7 @@ func PadLeft(s string, cells int) string {
 	return strings.Repeat(" ", max(cells-Width(s), 0)) + s
 }
 
-// Sanitize makes text from a client, a backend or an agent safe to
+// Sanitize makes text from a client, a backend or a connector safe to
 // print: escape sequences, C0 and C1 controls, DEL and bidirectional
 // overrides are dropped, and invalid UTF-8 becomes U+FFFD.
 func Sanitize(s string) string {

@@ -163,18 +163,18 @@ func TestSessionAffinityOnlyLeastInflight(t *testing.T) {
 	}
 }
 
-// An agent that reattaches gets a new backend name but keeps its
+// A connector that reattaches gets a new backend name but keeps its
 // instance, and so its sessions.
 func TestSessionAffinityAcrossReattach(t *testing.T) {
-	r := agentsOnlyRouter(t)
+	r := connectorsOnlyRouter(t)
 	add := func(name, instance string) {
 		t.Helper()
 		if err := r.AddDynamic("ns/m", name, discovery.Model{ID: "m"}, "k1", instance); err != nil {
 			t.Fatal(err)
 		}
 	}
-	add("agent-k-1", "aaaa")
-	add("agent-k-2", "bbbb")
+	add("connector-k-1", "aaaa")
+	add("connector-k-2", "bbbb")
 	homes := map[int]string{}
 	for i := range 50 {
 		tg, err := r.Select("ns/m", nil, session(i))
@@ -183,14 +183,14 @@ func TestSessionAffinityAcrossReattach(t *testing.T) {
 		}
 		homes[i] = tg.Backend
 	}
-	// agent-k-1 drops and comes back as agent-k-3.
-	r.RemoveDynamic("agent-k-1")
-	add("agent-k-3", "aaaa")
+	// connector-k-1 drops and comes back as connector-k-3.
+	r.RemoveDynamic("connector-k-1")
+	add("connector-k-3", "aaaa")
 	for i := range 50 {
 		tg, _ := r.Select("ns/m", nil, session(i))
 		want := homes[i]
-		if want == "agent-k-1" {
-			want = "agent-k-3"
+		if want == "connector-k-1" {
+			want = "connector-k-3"
 		}
 		if tg.Backend != want {
 			t.Fatalf("session %d: %s after reattach, want %s", i, tg.Backend, want)

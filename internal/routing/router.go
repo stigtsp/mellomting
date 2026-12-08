@@ -89,7 +89,7 @@ type replica struct {
 	name     string
 	upstream string
 	// affinity is what session affinity ranks the replica by: a stable
-	// identity, so a session keeps its replica across an agent's
+	// identity, so a session keeps its replica across a connector's
 	// reattach, when its backend name changes. The backend name for
 	// configured replicas, whose names are stable.
 	affinity string
@@ -123,9 +123,9 @@ type Router struct {
 	picked map[string]map[string]uint64
 	picks  uint64
 
-	// Attached-agent models (PLAN §104): public name -> its owning key
+	// Attached-connector models (PLAN §104): public name -> its owning key
 	// and replicas, each an attachment's backend. Static models are
-	// immutable and take precedence; this table changes as agents attach
+	// immutable and take precedence; this table changes as connectors attach
 	// and detach.
 	dynMu sync.RWMutex
 	dyn   map[string]dynModel
@@ -136,7 +136,7 @@ type Router struct {
 	static   map[string]discovery.Model
 }
 
-// dynModel is one attached model: the agent key that registered it and
+// dynModel is one attached model: the connector key that registered it and
 // the attachments serving it.
 type dynModel struct {
 	owner    string
@@ -144,20 +144,20 @@ type dynModel struct {
 }
 
 var (
-	// ErrStaticModel is returned when an attached agent advertises a
+	// ErrStaticModel is returned when an attached connector advertises a
 	// name a configured model already uses: configuration always wins.
 	ErrStaticModel = errors.New("model name is configured statically")
-	// ErrModelOwned is returned when another agent key already serves
+	// ErrModelOwned is returned when another connector key already serves
 	// the name: replicas may only join a name their own key registered,
 	// so one key cannot intercept another key's traffic.
-	ErrModelOwned = errors.New("model name is served by another agent key")
+	ErrModelOwned = errors.New("model name is served by another connector key")
 )
 
-// AddDynamic routes publicModel to an attached agent's backend, which
-// serves it as card.ID (PLAN §104). owner is the agent key's ID:
+// AddDynamic routes publicModel to an attached connector's backend, which
+// serves it as card.ID (PLAN §104). owner is the connector key's ID:
 // attachments of the same key may serve one name, balanced
 // least-inflight; another key cannot join it. card carries what the
-// agent's server reports of the model. affinity is the attachment's
+// connector's server reports of the model. affinity is the attachment's
 // stable identity for session affinity, "" for the backend name.
 func (r *Router) AddDynamic(publicModel, backendName string, card discovery.Model, owner, affinity string) error {
 	if _, ok := r.models[publicModel]; ok {
@@ -240,7 +240,7 @@ func (r *Router) Info(publicModel string) Info {
 	return info
 }
 
-// RemoveDynamic drops every route to an attached agent's backend; a
+// RemoveDynamic drops every route to an attached connector's backend; a
 // model left without replicas disappears.
 func (r *Router) RemoveDynamic(backendName string) {
 	r.dynMu.Lock()
@@ -252,7 +252,7 @@ func (r *Router) RemoveDynamic(backendName string) {
 		}
 		if len(m.replicas) == 1 {
 			delete(r.dyn, name)
-			// Its pick history goes with it, or names an agent
+			// Its pick history goes with it, or names a connector
 			// registered and dropped would pile up.
 			r.rrMu.Lock()
 			delete(r.picked, name)
@@ -286,7 +286,7 @@ func (r *Router) lookup(publicModel string) (modelEntry, bool) {
 // inflight reports current per-backend load for least-inflight; it may
 // be nil (treated as zero load).
 func New(cfg *config.Config, load func(string) Load) (*Router, error) {
-	if len(cfg.Models) == 0 && !cfg.Agents.Enabled {
+	if len(cfg.Models) == 0 && !cfg.Connectors.Enabled {
 		return nil, errors.New("routing: at least one public model is required")
 	}
 	if load == nil {
@@ -467,7 +467,7 @@ func (r *Router) bySession(model string, reps []replica, eligible func(replica) 
 		if c := cmp.Compare(b.score, a.score); c != 0 {
 			return c
 		}
-		// Two attachments of one agent share an identity while the old
+		// Two attachments of one connector share an identity while the old
 		// one drains; the name keeps the order total.
 		return cmp.Or(cmp.Compare(reps[a.i].affinity, reps[b.i].affinity), cmp.Compare(reps[a.i].name, reps[b.i].name))
 	})

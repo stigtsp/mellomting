@@ -13,7 +13,7 @@ import (
 )
 
 // silentTransport never answers: it holds every request until its
-// context ends, like an attached agent whose server hangs.
+// context ends, like an attached connector whose server hangs.
 type silentTransport struct{}
 
 func (silentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -34,9 +34,9 @@ func (answeringTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func injectedClient(t *testing.T, rt http.RoundTripper) *Client {
 	t.Helper()
 	c, err := New(Options{
-		Name: "agent-test-1",
+		Name: "connector-test-1",
 		Cfg: config.Backend{
-			BaseURL: "http://agent.invalid", MaxConcurrency: 1, QueueSize: 1,
+			BaseURL: "http://connector.invalid", MaxConcurrency: 1, QueueSize: 1,
 			QueueTimeout:  config.Duration(time.Second),
 			HeaderTimeout: config.Duration(150 * time.Millisecond), RequestTimeout: config.Duration(400 * time.Millisecond),
 			StreamIdleTimeout: config.Duration(time.Second),
@@ -51,9 +51,9 @@ func injectedClient(t *testing.T, rt http.RoundTripper) *Client {
 	return c
 }
 
-// An injected transport (an attached agent) gets the same header bounds
+// An injected transport (an attached connector) gets the same header bounds
 // as a dialing one: header_timeout for streams, request_timeout
-// otherwise. Without them a silent agent would hold its admission slot
+// otherwise. Without them a silent connector would hold its admission slot
 // until the client gave up.
 func TestInjectedTransportHeaderTimeouts(t *testing.T) {
 	for _, c := range []struct {

@@ -219,7 +219,7 @@ func TestTopSimulateOnce(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
-	for _, want := range []string{"in flight", "ATTENTION", "coding_agents", "refused", "agent-lab-6", "REQUESTS"} {
+	for _, want := range []string{"in flight", "ATTENTION", "coding_agents", "refused", "connector-lab-6", "REQUESTS"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -242,7 +242,7 @@ func TestTopRedactFlag(t *testing.T) {
 func TestTopOldDaemonFallback(t *testing.T) {
 	old := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/inflight" {
-			w.Write([]byte(`{"requests":[{"request_id":"r1","key_id":"k","key_name":"old-key","remote":"192.0.2.9:1","endpoint":"/v1/chat/completions","phase":"waiting","age_ms":1500}],"agents":null}`))
+			w.Write([]byte(`{"requests":[{"request_id":"r1","key_id":"k","key_name":"old-key","remote":"192.0.2.9:1","endpoint":"/v1/chat/completions","phase":"waiting","age_ms":1500}],"connectors":null}`))
 			return
 		}
 		http.NotFound(w, r)

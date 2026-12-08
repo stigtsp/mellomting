@@ -27,8 +27,8 @@ func series(e stats.Export, dim, id string) *stats.SeriesExport {
 }
 
 func TestRequestRecordedInStats(t *testing.T) {
-	p, _ := agentProxy(t, []string{"agent-a-1"}, func(cfg *config.Config) fakeAgents {
-		return fakeAgents{"agent-a-1": agentClient(t, cfg, "agent-a-1")}
+	p, _ := connectorProxy(t, []string{"connector-a-1"}, func(cfg *config.Config) fakeConnectors {
+		return fakeConnectors{"connector-a-1": connectorClient(t, cfg, "connector-a-1")}
 	})
 	st, later := steppedStore()
 	p.SetStats(st)
@@ -41,19 +41,19 @@ func TestRequestRecordedInStats(t *testing.T) {
 	if b.OK != 1 || b.TokensIn != 1 || b.TokensOut != 1 || b.BytesOut == 0 {
 		t.Fatalf("global bucket %+v", b)
 	}
-	for _, want := range [][2]string{{"key", "K1"}, {"model", "lab/m"}, {"server", "agent-a-1"}} {
+	for _, want := range [][2]string{{"key", "K1"}, {"model", "lab/m"}, {"server", "connector-a-1"}} {
 		if series(e, want[0], want[1]) == nil {
 			t.Errorf("no %s series %q", want[0], want[1])
 		}
 	}
 }
 
-// An attached agent's usage claim is scaled to what accounting charged,
-// so a lying agent cannot inflate the graphs (PLAN §104.6).
+// An attached connector's usage claim is scaled to what accounting charged,
+// so a lying connector cannot inflate the graphs (PLAN §104.6).
 func TestUntrustedTokensScaledToCharge(t *testing.T) {
-	p, _ := agentProxy(t, []string{"agent-a-1"}, func(cfg *config.Config) fakeAgents {
+	p, _ := connectorProxy(t, []string{"connector-a-1"}, func(cfg *config.Config) fakeConnectors {
 		c, err := backend.New(backend.Options{
-			Name: "agent-a-1", Cfg: config.AgentBackend(cfg.Agents), Network: backend.Policy{Mode: "loopback-only"},
+			Name: "connector-a-1", Cfg: config.ConnectorBackend(cfg.Connectors), Network: backend.Policy{Mode: "loopback-only"},
 			MaxResponseBytes: cfg.Server.MaxResponseBytes, Log: testsupport.DiscardLogger(), Untrusted: true,
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				body := `{"id":"x","object":"chat.completion","choices":[],"usage":{"prompt_tokens":900000000,"completion_tokens":100000000,"total_tokens":1000000000}}`
@@ -64,7 +64,7 @@ func TestUntrustedTokensScaledToCharge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fakeAgents{"agent-a-1": c}
+		return fakeConnectors{"connector-a-1": c}
 	})
 	st, later := steppedStore()
 	p.SetStats(st)
@@ -91,7 +91,7 @@ func TestUntrustedTokensScaledToCharge(t *testing.T) {
 }
 
 func TestDrainingRecordedAsRefusal(t *testing.T) {
-	p, _ := agentProxy(t, nil, func(*config.Config) fakeAgents { return fakeAgents{} })
+	p, _ := connectorProxy(t, nil, func(*config.Config) fakeConnectors { return fakeConnectors{} })
 	st, later := steppedStore()
 	p.SetStats(st)
 	p.BeginDraining()
@@ -117,12 +117,12 @@ func TestScaleTokensNoOverflow(t *testing.T) {
 	}
 }
 
-// flakyAgent is an attached agent whose first answer is 503 while
+// flakyConnector is an attached connector whose first answer is 503 while
 // *fail is set, and a chat completion after.
-func flakyAgent(t *testing.T, cfg *config.Config, name string, fail *bool) *backend.Client {
+func flakyConnector(t *testing.T, cfg *config.Config, name string, fail *bool) *backend.Client {
 	t.Helper()
 	c, err := backend.New(backend.Options{
-		Name: name, Cfg: config.AgentBackend(cfg.Agents), Network: backend.Policy{Mode: "loopback-only"},
+		Name: name, Cfg: config.ConnectorBackend(cfg.Connectors), Network: backend.Policy{Mode: "loopback-only"},
 		MaxResponseBytes: cfg.Server.MaxResponseBytes, Log: testsupport.DiscardLogger(), Untrusted: true,
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			status, body := 200, `{"id":"x","object":"chat.completion","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
@@ -145,18 +145,18 @@ func flakyAgent(t *testing.T, cfg *config.Config, name string, fail *bool) *back
 func TestRetriesAndFallbacksRecorded(t *testing.T) {
 	for _, c := range []struct {
 		name               string
-		agents             []string
+		connectors         []string
 		retries, fallbacks uint32
 	}{
-		{"same backend", []string{"agent-a-1"}, 1, 0},
-		{"other backend", []string{"agent-a-1", "agent-a-2"}, 1, 1},
+		{"same backend", []string{"connector-a-1"}, 1, 0},
+		{"other backend", []string{"connector-a-1", "connector-a-2"}, 1, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fail := true
-			p, _ := agentProxy(t, c.agents, func(cfg *config.Config) fakeAgents {
-				table := fakeAgents{}
-				for _, name := range c.agents {
-					table[name] = flakyAgent(t, cfg, name, &fail)
+			p, _ := connectorProxy(t, c.connectors, func(cfg *config.Config) fakeConnectors {
+				table := fakeConnectors{}
+				for _, name := range c.connectors {
+					table[name] = flakyConnector(t, cfg, name, &fail)
 				}
 				return table
 			})
@@ -186,8 +186,8 @@ func TestRetriesAndFallbacksRecorded(t *testing.T) {
 // model string.
 func TestRecentRequestsKept(t *testing.T) {
 	fail := false
-	p, _ := agentProxy(t, []string{"agent-a-1"}, func(cfg *config.Config) fakeAgents {
-		return fakeAgents{"agent-a-1": flakyAgent(t, cfg, "agent-a-1", &fail)}
+	p, _ := connectorProxy(t, []string{"connector-a-1"}, func(cfg *config.Config) fakeConnectors {
+		return fakeConnectors{"connector-a-1": flakyConnector(t, cfg, "connector-a-1", &fail)}
 	})
 	p.inflight = inflight.New()
 	run(t, p, http.MethodPost, "/v1/chat/completions", `{"model":"lab/m","messages":[{"role":"user","content":"secret prompt"}]}`, labKey())
@@ -199,12 +199,12 @@ func TestRecentRequestsKept(t *testing.T) {
 		t.Fatalf("recent %+v", got)
 	}
 	unknown, failed, ok := got[0], got[1], got[2]
-	if ok.Status != 200 || ok.ErrorClass != "ok" || ok.Model != "lab/m" || ok.Server != "agent-a-1" ||
+	if ok.Status != 200 || ok.ErrorClass != "ok" || ok.Model != "lab/m" || ok.Server != "connector-a-1" ||
 		ok.KeyID != "K1" || ok.Endpoint != "POST /v1/chat/completions" || ok.TokensIn+ok.TokensOut == 0 ||
 		ok.BytesOut == 0 || ok.RequestID == "" || ok.FinishedMillis == 0 {
 		t.Fatalf("success %+v", ok)
 	}
-	if failed.Status < 500 || failed.ErrorClass == "ok" || failed.Server != "agent-a-1" || failed.TokensIn+failed.TokensOut != 0 {
+	if failed.Status < 500 || failed.ErrorClass == "ok" || failed.Server != "connector-a-1" || failed.TokensIn+failed.TokensOut != 0 {
 		t.Fatalf("failure %+v", failed)
 	}
 	if unknown.Model != "" || unknown.Status < 400 {
@@ -218,8 +218,8 @@ func TestRecentRequestsKept(t *testing.T) {
 // A pick of a detached replica reached no backend: skipping it is not
 // a fallback.
 func TestDetachedPickNotAFallback(t *testing.T) {
-	p, _ := agentProxy(t, []string{"agent-a-1", "agent-a-2"}, func(cfg *config.Config) fakeAgents {
-		return fakeAgents{"agent-a-2": agentClient(t, cfg, "agent-a-2")}
+	p, _ := connectorProxy(t, []string{"connector-a-1", "connector-a-2"}, func(cfg *config.Config) fakeConnectors {
+		return fakeConnectors{"connector-a-2": connectorClient(t, cfg, "connector-a-2")}
 	})
 	st, later := steppedStore()
 	p.SetStats(st)
@@ -243,8 +243,8 @@ func steppedStore() (*stats.Store, func()) {
 // not become a stats series, or junk names would pin memory and push
 // real models into (other).
 func TestUnknownModelNotASeries(t *testing.T) {
-	p, _ := agentProxy(t, []string{"agent-a-1"}, func(cfg *config.Config) fakeAgents {
-		return fakeAgents{"agent-a-1": agentClient(t, cfg, "agent-a-1")}
+	p, _ := connectorProxy(t, []string{"connector-a-1"}, func(cfg *config.Config) fakeConnectors {
+		return fakeConnectors{"connector-a-1": connectorClient(t, cfg, "connector-a-1")}
 	})
 	st, later := steppedStore()
 	p.SetStats(st)
@@ -263,7 +263,7 @@ func TestUnknownModelNotASeries(t *testing.T) {
 // An exhausted request-memory budget is not a drain: top must name the
 // limit that refused, not tell the operator the daemon is stopping.
 func TestBodyBudgetRefusalNamed(t *testing.T) {
-	p, _ := agentProxy(t, nil, func(*config.Config) fakeAgents { return fakeAgents{} })
+	p, _ := connectorProxy(t, nil, func(*config.Config) fakeConnectors { return fakeConnectors{} })
 	st, later := steppedStore()
 	p.SetStats(st)
 	p.budget = newBudget(1)
@@ -283,7 +283,7 @@ func TestServerName(t *testing.T) {
 	p := &Proxy{cfg: &config.Config{Backends: map[string]config.Backend{
 		"auto-gpu1-6a1d0c3e9b27": {Server: "gpu1"}, "b1": {},
 	}}}
-	for in, want := range map[string]string{"auto-gpu1-6a1d0c3e9b27": "gpu1", "b1": "b1", "agent-lab-6": "agent-lab-6"} {
+	for in, want := range map[string]string{"auto-gpu1-6a1d0c3e9b27": "gpu1", "b1": "b1", "connector-lab-6": "connector-lab-6"} {
 		if got := p.serverName(in); got != want {
 			t.Errorf("serverName(%q) = %q, want %q", in, got, want)
 		}

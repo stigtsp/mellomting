@@ -6,21 +6,21 @@ import (
 	"strings"
 	"time"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/auth"
+	"mellomting/internal/connector"
 )
 
-// handleAttach upgrades an agent's connection and hands it to the agent
+// handleAttach upgrades a connector's connection and hands it to the connector
 // registry (PLAN §104). It runs after authentication and the global and
 // pre-auth limits; the per-key limits do not apply, since the request
 // ends here and the connection is no longer an HTTP request.
 func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.Key, remote string) {
-	if s.agents == nil {
+	if s.connectors == nil {
 		writeErr(w, http.StatusNotFound, "invalid_request_error", "not_found", msgNotFound)
 		return
 	}
-	if !key.IsAgent() {
-		s.attachRefused("not an agent key", key, remote)
+	if !key.IsConnector() {
+		s.attachRefused("not a connector key", key, remote)
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return
 	}
@@ -30,14 +30,14 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 		return
 	}
 	if r.ProtoMajor != 1 || !headerHasToken(r.Header, "Connection", "upgrade") ||
-		!strings.EqualFold(r.Header.Get("Upgrade"), agent.UpgradeProtocol) {
-		w.Header().Set("Upgrade", agent.UpgradeProtocol)
-		writeErr(w, http.StatusUpgradeRequired, "invalid_request_error", "upgrade_required", "attach requires an HTTP/1.1 upgrade to "+agent.UpgradeProtocol)
+		!strings.EqualFold(r.Header.Get("Upgrade"), connector.UpgradeProtocol) {
+		w.Header().Set("Upgrade", connector.UpgradeProtocol)
+		writeErr(w, http.StatusUpgradeRequired, "invalid_request_error", "upgrade_required", "attach requires an HTTP/1.1 upgrade to "+connector.UpgradeProtocol)
 		return
 	}
 	// The slot is claimed before the upgrade: a full cap is a 503 the
-	// agent understands, never a 101 followed by a dropped connection.
-	res, limit := s.agents.Reserve(key, remote, r.Header)
+	// connector understands, never a 101 followed by a dropped connection.
+	res, limit := s.connectors.Reserve(key, remote, r.Header)
 	if limit != "" {
 		s.attachRefused("limit "+limit, key, remote)
 		writeErr(w, http.StatusServiceUnavailable, "overload_error", "server_overloaded", msgOverload)
@@ -46,14 +46,14 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		res.Cancel()
-		s.log.Error("agent attach: hijack failed", "remote", remote, "error", err)
+		s.log.Error("connector attach: hijack failed", "remote", remote, "error", err)
 		writeErr(w, http.StatusInternalServerError, "api_error", "internal", "internal error")
 		return
 	}
 	// The connection now outlives this request: drop the server's read
 	// deadline, which would otherwise sever it.
 	_ = conn.SetDeadline(time.Time{})
-	if _, err := fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", agent.UpgradeProtocol); err != nil {
+	if _, err := fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", connector.UpgradeProtocol); err != nil {
 		res.Cancel()
 		_ = conn.Close()
 		return
@@ -66,7 +66,7 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 	res.Attach(conn, brw.Reader)
 }
 
-// attachRefused logs a refused attach, by a key that is not an agent key
+// attachRefused logs a refused attach, by a key that is not a connector key
 // or one at an attachment cap: the client only sees a 401 or 503, and an
 // operator enrolling machines needs to see which key and why.
 // Rate-limited like "auth rejected" (PLAN §33), since a valid key can
@@ -76,7 +76,7 @@ func (s *Server) attachRefused(reason string, key *auth.Key, remote string) {
 		s.attachDropped.Add(1)
 		return
 	}
-	s.log.Warn("agent attach refused", "reason", reason, "key", key.Name, "remote", remote,
+	s.log.Warn("connector attach refused", "reason", reason, "key", key.Name, "remote", remote,
 		"suppressed", s.attachDropped.Swap(0))
 }
 

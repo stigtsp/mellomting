@@ -261,7 +261,7 @@ func TestAdmissionAndTimeoutFailuresDifferInClass(t *testing.T) {
 
 // TestCancelledRequestReleasesAdmission: a client that goes away while
 // queued must free its slot immediately. A deep queue is only safe if
-// abandoned work leaves it — otherwise an agent's retries would fill it
+// abandoned work leaves it — otherwise a connector's retries would fill it
 // with requests nobody is waiting for.
 func TestCancelledRequestReleasesAdmission(t *testing.T) {
 	t.Parallel()

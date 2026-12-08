@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
+	"mellomting/internal/connector"
 	"mellomting/internal/topview/term"
 )
 
 // A host is one machine: it runs one or more servers, each serving one
-// or more models. Only agents say which machine they are on (their
+// or more models. Only connectors say which machine they are on (their
 // host ID, the same for each of their servers); a configured server is
 // its own row. The GPUs are the host's, so they are shown once, here.
 
@@ -27,14 +27,14 @@ type host struct {
 	gpus    []backendmetrics.GPU
 }
 
-func hostKey(a *agent.Record) string { return a.KeyName + "\x00" + a.Host }
+func hostKey(a *connector.Record) string { return a.KeyName + "\x00" + a.Host }
 
-// hosts are the attached agents grouped by machine, by label.
+// hosts are the attached connectors grouped by machine, by label.
 func hosts(m *Model) []host {
 	byID := map[string]*host{}
 	var order []string
-	for i := range m.St.Agents {
-		a := &m.St.Agents[i]
+	for i := range m.St.Connectors {
+		a := &m.St.Connectors[i]
 		if a.Host == "" {
 			continue
 		}
@@ -84,10 +84,10 @@ func (m *Model) host(id string) *host {
 
 // hostOf is the host a server is on, or nil.
 func (m *Model) hostOf(s *server) *host {
-	if s == nil || s.agent == nil || s.agent.Host == "" {
+	if s == nil || s.connector == nil || s.connector.Host == "" {
 		return nil
 	}
-	return m.host(hostKey(s.agent))
+	return m.host(hostKey(s.connector))
 }
 
 // gpuSummary is a host's GPUs in a cell: count, mean busy, hottest, in

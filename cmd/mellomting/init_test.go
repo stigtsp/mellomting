@@ -214,11 +214,11 @@ func TestParseInitArguments(t *testing.T) {
 		}
 	})
 
-	t.Run("agents need no servers", func(t *testing.T) {
+	t.Run("connectors need no servers", func(t *testing.T) {
 		t.Parallel()
 		got, err := parseInitArguments(true, "", defaultInitListen, "required", false, false, nil)
-		if err != nil || !got.Agents || len(got.Servers) != 0 {
-			t.Fatalf("got %+v, %v; want agents and no servers", got, err)
+		if err != nil || !got.Connectors || len(got.Servers) != 0 {
+			t.Fatalf("got %+v, %v; want connectors and no servers", got, err)
 		}
 	})
 
@@ -1766,9 +1766,9 @@ func TestInitTarget(t *testing.T) {
 	}
 }
 
-// An edge that agents alone attach to: no servers, no models, no
+// An edge that connectors alone attach to: no servers, no models, no
 // backend network, and a configuration serve accepts.
-func TestRenderInitAgentsOnly(t *testing.T) {
+func TestRenderInitConnectorsOnly(t *testing.T) {
 	withInitPepper(t, make([]byte, auth.PepperBytes))
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	args, err := parseInitArguments(true, cfgPath, defaultInitListen, "required", false, false, nil)
@@ -1779,7 +1779,7 @@ func TestRenderInitAgentsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `agents:
+	want := `connectors:
     enabled: true
 server:
     listen: 127.0.0.1:8080
@@ -1788,12 +1788,12 @@ version: 1
 	if string(got.Config) != want {
 		t.Fatalf("config:\n%s\nwant:\n%s", got.Config, want)
 	}
-	if !got.Normalized.Agents.Enabled || len(got.Normalized.Backends) != 0 {
-		t.Fatalf("normalized: agents %v, %d backends", got.Normalized.Agents.Enabled, len(got.Normalized.Backends))
+	if !got.Normalized.Connectors.Enabled || len(got.Normalized.Backends) != 0 {
+		t.Fatalf("normalized: connectors %v, %d backends", got.Normalized.Connectors.Enabled, len(got.Normalized.Backends))
 	}
 }
 
-// The edge for agents, over ACME: hosts and tls.acme, no plaintext opt-in.
+// The edge for connectors, over ACME: hosts and tls.acme, no plaintext opt-in.
 func TestRenderInitACMEEdge(t *testing.T) {
 	withInitPepper(t, make([]byte, auth.PepperBytes))
 	args, err := parseInitArguments(true, filepath.Join(t.TempDir(), "config.yaml"), ":443", "required", false, false, nil)
@@ -1805,7 +1805,7 @@ func TestRenderInitACMEEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `agents:
+	want := `connectors:
     enabled: true
 server:
     hosts:

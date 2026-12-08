@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mellomting/internal/agent"
+	"mellomting/internal/connector"
 )
 
 // The host ID hashes the machine ID, never sends it, and falls back to
@@ -17,14 +17,14 @@ func TestHostID(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := hostID([]string{filepath.Join(dir, "absent"), mid}, "seed1")
-	if !agent.ValidInstance(a) || a == "0123456789abcdef0123456789abcdef" {
+	if !connector.ValidInstance(a) || a == "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("host %q", a)
 	}
 	if b := hostID([]string{mid}, "seed2"); b != a {
 		t.Fatal("the seed changed a machine-id host")
 	}
 	s := hostID([]string{filepath.Join(dir, "absent")}, "seed1")
-	if !agent.ValidInstance(s) || s == a {
+	if !connector.ValidInstance(s) || s == a {
 		t.Fatalf("seed host %q", s)
 	}
 	if hostID(nil, "") != "" {

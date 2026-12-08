@@ -139,13 +139,13 @@ type Options struct {
 	// verification against a certificate that is in fact trusted.
 	RootCAs *x509.CertPool
 	// Transport, when set, carries every request instead of a dialing
-	// transport: an attached agent (PLAN §104) is reached over the
+	// transport: an attached connector (PLAN §104) is reached over the
 	// connection it opened, never by dialing out, so the egress policy,
 	// base URL host and connect timeout do not apply. The base URL only
 	// supplies the scheme and path prefix.
 	Transport http.RoundTripper
 	// Untrusted marks a backend whose operator is not this daemon's
-	// operator: an attached agent. The proxy bounds what such a backend
+	// operator: an attached connector. The proxy bounds what such a backend
 	// can claim (PLAN §104.6).
 	Untrusted bool
 }
@@ -170,7 +170,7 @@ type Client struct {
 	untrusted bool
 }
 
-// Untrusted reports whether the backend is an attached agent, whose
+// Untrusted reports whether the backend is an attached connector, whose
 // reported usage and headers the proxy must bound (PLAN §104.6).
 func (c *Client) Untrusted() bool { return c.untrusted }
 
@@ -829,8 +829,8 @@ func (c *Client) Inflight() int {
 func (c *Client) Admitted() int { return len(c.adm.conc) }
 
 // AffinityHeader carries a relayed request's session token from an edge
-// to an attached agent: equal for requests of one session, and unrelated
-// to the client's session ID and key. An agent placing requests across
+// to an attached connector: equal for requests of one session, and unrelated
+// to the client's session ID and key. A connector placing requests across
 // several local servers can keep a session on one; it strips the header
 // before the server.
 const AffinityHeader = "Mellomting-Affinity"

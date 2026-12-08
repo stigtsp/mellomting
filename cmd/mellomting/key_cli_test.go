@@ -351,14 +351,14 @@ func TestKeyCreateLimits(t *testing.T) {
 	}
 }
 
-// An agent key's --register list lands in the users file, and key list
+// A connector key's --register list lands in the users file, and key list
 // shows the public names with their upstream ids.
-func TestKeyCreateAgentRegister(t *testing.T) {
+func TestKeyCreateConnectorRegister(t *testing.T) {
 	bin, dir := keyCLIFixture(t)
 	cfg := filepath.Join(dir, "config.yaml")
 
 	code, out, errOut := runCLI(t, bin, dir,
-		"key", "create", "ollama_a", "-config", cfg, "-agent", "*",
+		"key", "create", "ollama_a", "-config", cfg, "-connector", "*",
 		"-register", "qwen3-coder:30b=coder,gpt-oss:20b")
 	if code != 0 {
 		t.Fatalf("create exit = %d: %s", code, errOut)
@@ -379,7 +379,7 @@ func TestKeyCreateAgentRegister(t *testing.T) {
 		}
 	}
 	code, out, _ = runCLI(t, bin, dir, "key", "list", "-config", cfg)
-	if code != 0 || !strings.Contains(out, "agent: coder (qwen3-coder:30b), gpt-oss:20b") {
+	if code != 0 || !strings.Contains(out, "connector: coder (qwen3-coder:30b), gpt-oss:20b") {
 		t.Fatalf("key list: %d %q", code, out)
 	}
 }

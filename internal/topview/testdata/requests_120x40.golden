@@ -7,14 +7,14 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────────────────────────────────────────────╮
 │  KEY              REMOTE               MODEL                SERVER       PHASE         AGE IN PHASE   TTFB BYTES OUT │
-│▶ doc_indexer      198.51.100.7:58249   chat-large           agent-lab-6  streaming   2m40s    2m39s  415ms   31.5 KB │
-│  doc_indexer      198.51.100.7:50452   chat-large           agent-lab-6  waiting     2m04s    2m03s      –       0 B │
-│  doc_indexer      198.51.100.7:42136   chat-large           agent-lab-6  waiting     1m17s    1m16s      –       0 B │
-│  doc_indexer      198.51.100.7:40654   chat-large           agent-lab-6  waiting     1m00s      59s      –       0 B │
+│▶ doc_indexer      198.51.100.7:58249   chat-large           connector-l… streaming   2m40s    2m39s  415ms   31.5 KB │
+│  doc_indexer      198.51.100.7:50452   chat-large           connector-l… waiting     2m04s    2m03s      –       0 B │
+│  doc_indexer      198.51.100.7:42136   chat-large           connector-l… waiting     1m17s    1m16s      –       0 B │
+│  doc_indexer      198.51.100.7:40654   chat-large           connector-l… waiting     1m00s      59s      –       0 B │
 │  coding_agents    192.0.2.10:54844     chat-fast            gpu1         streaming     56s      54s   1.4s    5.3 KB │
 │  coding_agents    192.0.2.10:48782     chat-large           gpu1         waiting       55s      54s      –       0 B │
-│  doc_indexer      198.51.100.7:57691   chat-large           agent-lab-6  waiting       47s      46s      –       0 B │
-│  doc_indexer      198.51.100.7:44738   chat-large           agent-lab-6  streaming     46s      45s  726ms     24 KB │
+│  doc_indexer      198.51.100.7:57691   chat-large           connector-l… waiting       47s      46s      –       0 B │
+│  doc_indexer      198.51.100.7:44738   chat-large           connector-l… streaming     46s      45s  726ms     24 KB │
 │  coding_agents    192.0.2.10:49952     chat-fast            gpu1         streaming     39s      37s   1.5s   34.2 KB │
 │  coding_agents    192.0.2.10:44543     chat-fast            gpu1         streaming     27s      25s   1.3s   21.1 KB │
 │  coding_agents    192.0.2.10:45218     chat-fast            gpu1         waiting       16s      15s      –       0 B │

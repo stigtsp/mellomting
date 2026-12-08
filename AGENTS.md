@@ -72,7 +72,7 @@ written in RFC 2119 terms (MUST / MUST NOT / SHOULD / MAY).
   a partial policy. Anything that needs a file, a device or a child process
   is opened or started before it. MPTCP is explicitly disabled on every
   listener/dialer (PLAN §61).
-- Attached agents are untrusted: the proxy bounds their usage claims,
+- Attached connectors are untrusted: the proxy bounds their usage claims,
   response headers and anything else they report.
 - Never return Go stack traces, filesystem paths, backend hostnames, or
   backend secrets in client-facing errors; use OpenAI-shaped JSON errors
@@ -215,14 +215,17 @@ open, and what is not obvious from there.
   backoff and order ceilings persisted so a restart never resets them).
   `serve` drops `CAP_NET_BIND_SERVICE` from every thread once its ports are
   bound, which is why a cgo build on Linux refuses `tls.acme`.
-- Agents (PLAN §104): `agent` holds both sides. The edge's `Registry`
+- Connectors (PLAN §104): `connector` holds both sides. The edge's `Registry`
   takes over connections upgraded on `/v1/agent/attach`, speaks reversed
   prior-knowledge HTTP/2, and registers the advertised models under the
-  agent key's namespace. The other end is `serve` with an `attach`
-  section. The agent sends a hashed machine ID so `top` groups host >
+  connector key's namespace. The other end is `serve` with an `attach`
+  section. The connector sends a hashed machine ID so `top` groups host >
   server > model, and its host's GPUs from an `nvidia-smi` child
-  (`agent/gpu.go`) started before the sandbox and not restarted if it
+  (`connector/gpu.go`) started before the sandbox and not restarted if it
   exits; the unit's `PrivateDevices=no` exists for that child.
+  Connectors were agents before: the wire names (`/v1/agent/*`,
+  `mellomting-agent/1`), the session-token label and the `agent-instance`
+  state file keep that name, and `agents:` and a key's `agent:` still load.
 - Operator's view (PLAN §43): `inflight` (registry of live requests),
   `stats`, `backendmetrics` (engine load reports), `modelinfo` (context
   window and the like, asked of the server), `adminapi` (JSON on
@@ -230,8 +233,8 @@ open, and what is not obvious from there.
   deliberately off the ingress), `topview` (`mellomting top`; `term`
   beneath it, `sim` behind `--simulate`).
 - Setup: `init` writes a configuration, to the XDG directories when not
-  root (PLAN §77a), for a proxy, for an agent (`--edge`) or for an edge
-  that serves agents alone (`--agents`); `discovery` finds the servers'
+  root (PLAN §77a), for a proxy, for a connector (`--edge`) or for an edge
+  that serves connectors alone (`--connectors`); `discovery` finds the servers'
   models. `install --systemd` (`systemd`) and `install --launchd`
   (`launchd`) provision the service. The scaffold `install` writes at
   `/etc/mellomting/config.yaml` is deliberately invalid until filled in,

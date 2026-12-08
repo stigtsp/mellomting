@@ -68,7 +68,7 @@ func ServiceGroup(dirGid, egid int) (gid int, ok bool) {
 // signals nothing: a new directory takes its parent's group (BSD
 // semantics), so one under /usr/local or /opt/homebrew inherits admin,
 // which every administrator belongs to, and adopting it would leave key
-// hashes and agent.key 0640 for all of them. No macOS install path sets
+// hashes and connector.key 0640 for all of them. No macOS install path sets
 // up a service group.
 const AdoptsServiceGroup = runtime.GOOS != "darwin"
 

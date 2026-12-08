@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
+	"mellomting/internal/connector"
 	"mellomting/internal/inflight"
 	"mellomting/internal/topview/term"
 	"mellomting/internal/usagehist"
@@ -88,7 +88,7 @@ func columns(v View) []col {
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
-			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
+			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER CONNECTOR", w: 10, flex: true, drop: 1}}
 	case Usage:
 		// The kinds of tokens outlast the request counts and the hour.
 		return []col{{title: "NAME", w: 14, grow: true}, {title: "REQ 1H", w: 7, right: true, drop: 4}, {title: "TOK 1H", w: 7, right: true, drop: 5},
@@ -176,7 +176,7 @@ func (m *Model) show(ui *UIState, s string) string {
 // and text builders need not carry it; the values themselves stay as
 // they are for lookups and sorting.
 
-// nameT masks a key's id or name, or an agent's name or namespace.
+// nameT masks a key's id or name, or a connector's name or namespace.
 func (m *Model) nameT(s string) string {
 	// The folded series of keys beyond the bound names nobody; the stats
 	// window folds under the same name as usage history.
@@ -232,7 +232,7 @@ func keyName(m *Model, id string) string {
 }
 
 // keyRows lists the client keys: every key in the store that is not an
-// agent's, and any key series beyond them (the folded "(other)").
+// connector's, and any key series beyond them (the folded "(other)").
 func keyRows(m *Model) []row {
 	seen := map[string]bool{}
 	var rows []row
@@ -285,8 +285,8 @@ func keyRows(m *Model) []row {
 	}
 	for i := range m.St.Keys {
 		k := &m.St.Keys[i]
-		if k.Agent != "" {
-			continue // an agent's attach key, not a client's
+		if k.Connector != "" {
+			continue // a connector's attach key, not a client's
 		}
 		add(k.ID, k.Name, k)
 	}
@@ -298,7 +298,7 @@ func keyRows(m *Model) []row {
 	return rows
 }
 
-// serversOf maps each model to the servers and agents serving it.
+// serversOf maps each model to the servers and connectors serving it.
 func serversOf(m *Model) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range m.St.Servers {
@@ -306,7 +306,7 @@ func serversOf(m *Model) map[string][]string {
 			out[model] = append(out[model], s.Name)
 		}
 	}
-	for _, a := range m.St.Agents {
+	for _, a := range m.St.Connectors {
 		for _, model := range a.Models {
 			out[model.Name] = append(out[model.Name], a.Name)
 		}
@@ -359,7 +359,7 @@ func modelRows(m *Model) []row {
 }
 
 // server is one row of the Servers view: a configured server or an
-// agent attachment.
+// connector attachment.
 type server struct {
 	name, kind       string
 	admitted, max    int
@@ -367,7 +367,7 @@ type server struct {
 	metrics          *backendmetrics.Reading
 	health           []adminapi.HealthInfo
 	models           []string
-	agent            *agent.Record
+	connector        *connector.Record
 }
 
 func servers(m *Model) []server {
@@ -376,14 +376,14 @@ func servers(m *Model) []server {
 		out = append(out, server{name: s.Name, kind: "config", admitted: s.Admitted, max: s.MaxConcurrency, queued: s.Queued,
 			queueMax: s.QueueSize, metrics: s.Metrics, health: s.Health, models: s.Models})
 	}
-	for i := range m.St.Agents {
-		a := &m.St.Agents[i]
+	for i := range m.St.Connectors {
+		a := &m.St.Connectors[i]
 		var models []string
 		for _, mo := range a.Models {
 			models = append(models, mo.Name)
 		}
-		out = append(out, server{name: a.Name, kind: "agent", admitted: a.Admitted, max: a.MaxConcurrency, queued: a.Queued,
-			metrics: a.Metrics, models: models, agent: a})
+		out = append(out, server{name: a.Name, kind: "connector", admitted: a.Admitted, max: a.MaxConcurrency, queued: a.Queued,
+			metrics: a.Metrics, models: models, connector: a})
 	}
 	return out
 }
@@ -432,7 +432,7 @@ func cooldown(s server, now time.Time) (time.Duration, string) {
 }
 
 // serverState is whether a server takes traffic: cooling down (some or
-// all of its models), an agent discovering or draining, or ok. rank
+// all of its models), a connector discovering or draining, or ok. rank
 // orders a load sort so a server out of rotation comes first.
 func serverState(s server, now time.Time) (text string, st term.Style, rank float64) {
 	if d, _ := cooldown(s, now); d > 0 {
@@ -448,7 +448,7 @@ func serverState(s server, now time.Time) (text string, st term.Style, rank floa
 		}
 		return text, bad, 10
 	}
-	if a := s.agent; a != nil && a.State != "" && a.State != "serving" {
+	if a := s.connector; a != nil && a.State != "" && a.State != "serving" {
 		return a.State, warn, 5
 	}
 	return "ok", dim, 0
@@ -679,7 +679,7 @@ func finishedColumns() []col {
 	return []col{{title: "KEY", w: 16}, {title: "MODEL", w: 18}, {title: "SERVER", w: 12, drop: 5}, {title: "STATUS", w: 6, right: true},
 		{title: "RESULT", w: 18}, {title: "TOOK", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 4},
 		{title: "TOKENS IN → OUT", w: 15, right: true, drop: 3}, {title: "BYTES OUT", w: 9, right: true, drop: 2},
-		{title: "ENDED", w: 8, right: true}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
+		{title: "ENDED", w: 8, right: true}, {title: "USER CONNECTOR", w: 10, flex: true, drop: 1}}
 }
 
 // dayRows is the Usage page by day: the last usagehist.Days days over

@@ -24,13 +24,13 @@ This summarizes the threats and limits defined in [the design](docs/PLAN.md).
    inference functionality they need, run as different unprivileged users,
    and keep admin/dev endpoints disabled (PLAN §67).
 
-4. Attached agents (PLAN §104) are backends that dial in, run by someone
-   other than the proxy's operator. An agent key authorizes serving models
-   under its namespace and nothing else. The agent sees every prompt
+4. Attached connectors (PLAN §104) are backends that dial in, run by someone
+   other than the proxy's operator. A connector key authorizes serving models
+   under its namespace and nothing else. The connector sees every prompt
    routed to it and chooses the responses. Its usage claims and response
    headers are bounded, its model names cannot shadow configured models or
    another key's, and attaching never makes the proxy dial out. Per
-   deployment, short-lived agent keys are advised (PLAN §104.7).
+   deployment, short-lived connector keys are advised (PLAN §104.7).
    A client's session ID steers which replica of a model it reaches, among
    those its key may use and only when one has room; the placement is
    keyed by the pepper, so it cannot be computed from outside to aim

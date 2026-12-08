@@ -204,7 +204,7 @@ var relayableUpstreamStatus = map[int]bool{
 // request; its text is on the debug attempt line logBackendFailure has
 // already written.
 //
-// An attached agent's backend always relays (SYSTEMONE_PLAN §D13). Its
+// An attached connector's backend always relays (SYSTEMONE_PLAN §D13). Its
 // operator already chooses the whole body of every answer it gives, so
 // the bounded, sanitized message of a rejection discloses nothing it
 // could not send anyway, and without it every rejection by an attached
@@ -227,7 +227,7 @@ func (p *Proxy) relayUpstreamDetail(e apiError, requestID, backendName string, e
 	return e
 }
 
-// attached reports whether backendName is an attached agent's backend.
+// attached reports whether backendName is an attached connector's backend.
 func (p *Proxy) attached(backendName string) bool {
 	if _, ok := p.clients[backendName]; ok {
 		return false

@@ -75,9 +75,9 @@ type initArguments struct {
 	SandboxMode string
 	DryRun      bool
 	Servers     []discovery.Server
-	// Agents enables agents (init --agents): the proxy accepts attaching
+	// Connectors enables connectors (init --connectors): the proxy accepts attaching
 	// servers, and --server becomes optional.
-	Agents bool
+	Connectors bool
 	// Hosts and ACME are server.hosts and server.tls.acme (init --host,
 	// --acme).
 	Hosts []string
@@ -117,12 +117,12 @@ func systemdUnitInstalled() bool {
 func initCmd(args []string) int {
 	fs := commandFlags("init", "Create configuration and key files from inference servers.\n"+
 		"With --edge, create a configuration that attaches the servers to that\n"+
-		"proxy instead; the agent key is read from standard input and checked\n"+
+		"proxy instead; the connector key is read from standard input and checked\n"+
 		"with the proxy first:\n\n"+
-		"  echo \"$AGENT_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
-		"With --agents, the proxy also accepts servers that attach themselves\n"+
+		"  echo \"$CONNECTOR_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
+		"With --connectors, the proxy also accepts servers that attach themselves\n"+
 		"(see init --edge on their side); --server is then optional, and an\n"+
-		"edge for agents alone needs none.\n\n"+
+		"edge for connectors alone needs none.\n\n"+
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
 		"$XDG_CONFIG_HOME/mellomting (default ~/.config/mellomting), for a daemon\n"+
 		"run as yourself; on macOS that is the only choice. Other commands find\n"+
@@ -130,7 +130,7 @@ func initCmd(args []string) int {
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
 	var servers serverList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
-	var dryRun, insecureEdge, user, agents, acme bool
+	var dryRun, insecureEdge, user, connectors, acme bool
 	var hosts serverList
 	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
 	addConfigFlags(fs, &configPath,
@@ -139,14 +139,14 @@ func initCmd(args []string) int {
 	fs.BoolVar(&user, "user", false, "insist on the per-user directories, the default when not root")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
-	fs.BoolVar(&agents, "agents", false, "accept servers that attach as agents; --server becomes optional")
+	fs.BoolVar(&connectors, "connectors", false, "accept servers that attach as connectors; --server becomes optional")
 	fs.Var(&hosts, "host", "DNS `NAME` the proxy is served under; repeat for several")
 	fs.BoolVar(&acme, "acme", false, "obtain certificates for the --host names over ACME; --listen defaults to :443")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
 	fs.StringVar(&edge, "edge", "", "attach the servers to the proxy at `URL` instead of serving them")
 	fs.StringVar(&caFile, "ca-file", "", "with --edge: PEM `PATH` of CAs for the proxy (default: system roots)")
 	fs.StringVar(&backendKeyFile, "backend-key-file", "", "with --edge: `PATH` of a bearer token for the servers")
-	fs.BoolVar(&insecureEdge, "insecure-edge", false, "with --edge: allow a plain http proxy off loopback (sends the agent key unencrypted)")
+	fs.BoolVar(&insecureEdge, "insecure-edge", false, "with --edge: allow a plain http proxy off loopback (sends the connector key unencrypted)")
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
 	}
@@ -187,7 +187,7 @@ func initCmd(args []string) int {
 	// A unit runs as the service account, which only root sets up;
 	// anyone else runs the daemon themselves.
 	unitInstalled := os.Geteuid() == 0 && systemdUnitInstalled()
-	for _, f := range []string{"agents", "host", "acme"} {
+	for _, f := range []string{"connectors", "host", "acme"} {
 		if edge != "" && set[f] {
 			fmt.Fprintf(os.Stderr, "mellomting: init: --%s is for the proxy; --edge attaches to one\n", f)
 			return 2
@@ -215,7 +215,7 @@ func initCmd(args []string) int {
 		}
 	}
 
-	parsed, err := parseInitArguments(agents, configPath, listen, sandboxMode, sandboxSet, dryRun, []string(servers))
+	parsed, err := parseInitArguments(connectors, configPath, listen, sandboxMode, sandboxSet, dryRun, []string(servers))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: init: %v\n", err)
 		return 2
@@ -358,7 +358,7 @@ func discoverInitServers(ctx context.Context, servers []discovery.Server, policy
 // credential contents.
 func printInitSummary(w io.Writer, args initArguments, aggregate discovery.Result) error {
 	if len(args.Servers) == 0 {
-		_, err := fmt.Fprintln(w, "no servers: models come from attaching agents")
+		_, err := fmt.Fprintln(w, "no servers: models come from attaching connectors")
 		return err
 	}
 	models := aggregate.SortedModels()
@@ -396,10 +396,10 @@ func printInitCompletion(w io.Writer, args initArguments) error {
 		sudo, run = "sudo ", "sudo systemctl enable --now "+systemd.UnitName
 	}
 	steps := []string{sudo + "mellomting key create local" + configFlag, run}
-	if args.Agents {
-		// The edge needs a key for its agents as well as a client key
+	if args.Connectors {
+		// The edge needs a key for its connectors as well as a client key
 		// for their namespace.
-		steps = []string{sudo + "mellomting key create lab --agent lab" + configFlag,
+		steps = []string{sudo + "mellomting key create lab --connector lab" + configFlag,
 			sudo + "mellomting key create local --models 'lab/*'" + configFlag, run}
 	}
 	_, err := fmt.Fprintf(w, "initialized %s\nnext:\n  %s\n", args.ConfigPath, strings.Join(steps, "\n  "))
@@ -409,7 +409,7 @@ func printInitCompletion(w io.Writer, args initArguments) error {
 	return err
 }
 
-func parseInitArguments(agents bool, configPath, listen, sandboxMode string, sandboxSet, dryRun bool, rawServers []string) (initArguments, error) {
+func parseInitArguments(connectors bool, configPath, listen, sandboxMode string, sandboxSet, dryRun bool, rawServers []string) (initArguments, error) {
 	var servers []discovery.Server
 	switch {
 	case len(rawServers) > 0:
@@ -417,8 +417,8 @@ func parseInitArguments(agents bool, configPath, listen, sandboxMode string, san
 		if servers, err = parseInitServers(rawServers); err != nil {
 			return initArguments{}, err
 		}
-	case !agents:
-		return initArguments{}, fmt.Errorf("at least one --server is required, or --agents for an edge that agents attach to\nexample: mellomting init --server http://127.0.0.1:8000")
+	case !connectors:
+		return initArguments{}, fmt.Errorf("at least one --server is required, or --connectors for an edge that connectors attach to\nexample: mellomting init --server http://127.0.0.1:8000")
 	}
 	if listen == "" {
 		listen = defaultInitListen
@@ -448,7 +448,7 @@ func parseInitArguments(agents bool, configPath, listen, sandboxMode string, san
 		SandboxMode: sandboxMode,
 		DryRun:      dryRun,
 		Servers:     servers,
-		Agents:      agents,
+		Connectors:  connectors,
 	}, nil
 }
 
@@ -790,8 +790,8 @@ func renderInitConfig(args initArguments, discovered discovery.Result, policy co
 	if len(servers) > 0 {
 		doc["servers"], doc["models"] = servers, models
 	}
-	if args.Agents {
-		doc["agents"] = map[string]any{"enabled": true}
+	if args.Connectors {
+		doc["connectors"] = map[string]any{"enabled": true}
 	}
 	out, err := yaml.Marshal(doc)
 	if err != nil {

@@ -97,8 +97,8 @@ func TestStatsSourceAssembles(t *testing.T) {
 	if len(s.Health) != 1 || s.Health[0].Model != "chat" || s.Health[0].CooldownUntilMillis == 0 {
 		t.Fatalf("health %+v", s.Health)
 	}
-	if st.Global.MaxInflight != 64 || st.Agents != nil {
-		t.Fatalf("global %+v agents %v", st.Global, st.Agents)
+	if st.Global.MaxInflight != 64 || st.Connectors != nil {
+		t.Fatalf("global %+v connectors %v", st.Global, st.Connectors)
 	}
 	q := src.live.Begin("req_1", key.ID, key.Name, "", "", "POST /v1/chat/completions")
 	q.Finish(inflight.Finished{Status: 502, ErrorClass: "backend_connect"})

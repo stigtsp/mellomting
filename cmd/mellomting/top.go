@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/inflight"
 	"mellomting/internal/topview"
 	"mellomting/internal/topview/sim"
@@ -46,7 +46,7 @@ func topCmd(args []string) int {
 	fs.DurationVar(&interval, "interval", time.Second, "refresh `INTERVAL`")
 	fs.BoolVar(&once, "once", false, "print one snapshot as plain text and exit")
 	fs.IntVar(&rows, "rows", 0, "most requests --once prints (default all)")
-	fs.BoolVar(&redact, "redact", false, "mask IP addresses, key and agent names but their first character (toggle with r)")
+	fs.BoolVar(&redact, "redact", false, "mask IP addresses, key and connector names but their first character (toggle with r)")
 	fs.BoolVar(&simulate, "simulate", false, "show a made-up busy daemon, to try the view without one")
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
@@ -331,15 +331,15 @@ func render(w io.Writer, snap adminapi.Snapshot, now time.Time, clear bool, maxR
 		fmt.Fprint(w, "\033[H\033[2J")
 	}
 	header := fmt.Sprintf("mellomting %s — %d in flight", now.Format(time.TimeOnly), len(snap.Requests))
-	if snap.Agents != nil {
-		header += fmt.Sprintf(", %s attached", plural(len(snap.Agents), "agent"))
+	if snap.Connectors != nil {
+		header += fmt.Sprintf(", %s attached", plural(len(snap.Connectors), "connector"))
 	}
 	fmt.Fprintf(w, "%s\n", header)
 
 	// The daemon sends requests oldest first, so a cut keeps the ones
 	// worth looking at.
 	writeTable(w, requestColumns, snap.Requests, maxRows)
-	writeTable(w, agentColumns, snap.Agents, 0)
+	writeTable(w, connectorColumns, snap.Connectors, 0)
 }
 
 // column is one column of a top table: its title and how to render a
@@ -389,33 +389,33 @@ var requestColumns = []column[inflight.Record]{
 	{"IN", func(r inflight.Record) string { return byteCount(r.BytesIn) }},
 	{"OUT", func(r inflight.Record) string { return byteCount(r.BytesOut) }},
 	{"CLIENT", func(r inflight.Record) string { return orDash(r.Remote) }},
-	{"USER-AGENT", func(r inflight.Record) string { return truncate(r.UserAgent, maxTopUserAgent) }},
-	// The agent a request was routed to, so a stuck stream can be tied
+	{"USER-CONNECTOR", func(r inflight.Record) string { return truncate(r.UserAgent, maxTopUserAgent) }},
+	// The connector a request was routed to, so a stuck stream can be tied
 	// to the instance serving it.
-	{"AGENT", func(r inflight.Record) string {
-		if agent.IsBackendName(r.Backend) {
+	{"CONNECTOR", func(r inflight.Record) string {
+		if connector.IsBackendName(r.Backend) {
 			return r.Backend
 		}
 		return "-"
 	}},
 }
 
-// agentColumns describe attached agents (PLAN §104). SLOTS is admitted
-// over the agent's max_concurrency; QUEUE waits for a slot; STREAMS are
-// responses still open on the agent's connection; FAIL counts requests
+// connectorColumns describe attached connectors (PLAN §104). SLOTS is admitted
+// over the connector's max_concurrency; QUEUE waits for a slot; STREAMS are
+// responses still open on the connector's connection; FAIL counts requests
 // that got no response at all.
-var agentColumns = []column[agent.Record]{
-	{"AGENT", func(a agent.Record) string { return a.Name }},
-	{"KEY", func(a agent.Record) string { return a.KeyName }},
-	{"REMOTE", func(a agent.Record) string { return orDash(a.Remote) }},
-	{"UP", func(a agent.Record) string { return age(a.AgeMillis) }},
-	{"STATE", func(a agent.Record) string { return a.State }},
-	{"SLOTS", func(a agent.Record) string { return fmt.Sprintf("%d/%d", a.Admitted, a.MaxConcurrency) }},
-	{"QUEUE", func(a agent.Record) string { return strconv.Itoa(a.Queued) }},
-	{"STREAMS", func(a agent.Record) string { return strconv.FormatInt(a.Streams, 10) }},
-	{"REQS", func(a agent.Record) string { return strconv.FormatInt(a.Requests, 10) }},
-	{"FAIL", func(a agent.Record) string { return strconv.FormatInt(a.Failures, 10) }},
-	{"MODELS", func(a agent.Record) string {
+var connectorColumns = []column[connector.Record]{
+	{"CONNECTOR", func(a connector.Record) string { return a.Name }},
+	{"KEY", func(a connector.Record) string { return a.KeyName }},
+	{"REMOTE", func(a connector.Record) string { return orDash(a.Remote) }},
+	{"UP", func(a connector.Record) string { return age(a.AgeMillis) }},
+	{"STATE", func(a connector.Record) string { return a.State }},
+	{"SLOTS", func(a connector.Record) string { return fmt.Sprintf("%d/%d", a.Admitted, a.MaxConcurrency) }},
+	{"QUEUE", func(a connector.Record) string { return strconv.Itoa(a.Queued) }},
+	{"STREAMS", func(a connector.Record) string { return strconv.FormatInt(a.Streams, 10) }},
+	{"REQS", func(a connector.Record) string { return strconv.FormatInt(a.Requests, 10) }},
+	{"FAIL", func(a connector.Record) string { return strconv.FormatInt(a.Failures, 10) }},
+	{"MODELS", func(a connector.Record) string {
 		names := make([]string, len(a.Models))
 		for i, m := range a.Models {
 			names[i] = m.Name
@@ -485,7 +485,7 @@ func truncate(s string, n int) string {
 // on the full view.
 func redactLegacy(red *topview.Redactor, snap *adminapi.Snapshot) {
 	mask := topview.Mask
-	red.Learn(nil, snap.Agents)
+	red.Learn(nil, snap.Connectors)
 	for i := range snap.Requests {
 		red.Key(snap.Requests[i].KeyID, snap.Requests[i].KeyName)
 		red.Served(snap.Requests[i].Model, snap.Requests[i].Backend)
@@ -498,8 +498,8 @@ func redactLegacy(red *topview.Redactor, snap *adminapi.Snapshot) {
 		r.Model = red.Model(r.Model)
 		r.Backend = red.Server(r.Backend)
 	}
-	for i := range snap.Agents {
-		a := &snap.Agents[i]
+	for i := range snap.Connectors {
+		a := &snap.Connectors[i]
 		a.Name, a.KeyName, a.Namespace = mask(a.Name), mask(a.KeyName), mask(a.Namespace)
 		a.Remote = topview.Addrs(a.Remote)
 		for j := range a.Models {

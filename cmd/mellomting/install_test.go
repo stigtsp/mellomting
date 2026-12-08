@@ -440,10 +440,10 @@ func TestInstallLaunchd(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	cfg := filepath.Join(home, "config.yaml")
-	key := filepath.Join(home, "agent.key")
+	key := filepath.Join(home, "connector.key")
 	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: "+key+"\n  servers: [\"http://127.0.0.1:11434\"]\nshutdown:\n  grace_period: 60s\n")
 
-	// Without its key the agent could not start: refused, nothing written.
+	// Without its key the connector could not start: refused, nothing written.
 	code, _, errOut := captureOutput(t, func() int {
 		return installCmd([]string{"--launchd", "--config", cfg})
 	})
@@ -451,9 +451,9 @@ func TestInstallLaunchd(t *testing.T) {
 		t.Fatalf("missing key: exit = %d, stderr %q", code, errOut)
 	}
 	if _, err := os.Stat(launchd.PlistPath(home)); !os.IsNotExist(err) {
-		t.Fatalf("plist written for an agent without its key: %v", err)
+		t.Fatalf("plist written for a connector without its key: %v", err)
 	}
-	if err := os.WriteFile(key, []byte("mt_agent_test\n"), 0o600); err != nil {
+	if err := os.WriteFile(key, []byte("mt_connector_test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -490,7 +490,7 @@ func TestInstallLaunchdRelativePrefix(t *testing.T) {
 	t.Setenv("HOME", home)
 	chdirIn(t, home)
 	cfg := filepath.Join(home, "config.yaml")
-	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/agent.key\n  servers: [\"http://127.0.0.1:11434\"]\n")
+	writeFile(t, cfg, "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /k/connector.key\n  servers: [\"http://127.0.0.1:11434\"]\n")
 	for _, prefix := range []string{"", "~/.local"} {
 		code, _, _ := captureOutput(t, func() int {
 			return installCmd([]string{"--launchd", "--config", cfg, "--prefix", prefix})
@@ -510,8 +510,8 @@ func TestInstallLaunchdRelativePrefix(t *testing.T) {
 // The preflight reads every file serve loads at startup, the CA included.
 func TestCheckStartupFilesAttachCA(t *testing.T) {
 	dir := t.TempDir()
-	key := filepath.Join(dir, "agent.key")
-	if err := os.WriteFile(key, []byte("mt_agent_test\n"), 0o600); err != nil {
+	key := filepath.Join(dir, "connector.key")
+	if err := os.WriteFile(key, []byte("mt_connector_test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Attach: &config.Attach{KeyFile: key, CAFile: filepath.Join(dir, "missing-ca.pem")}}

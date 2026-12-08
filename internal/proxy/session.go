@@ -57,13 +57,13 @@ func sessionDigest(key []byte, keyID, session string) []byte {
 	return m.Sum(nil)
 }
 
-// agentToken is the session token sent to an attached agent: equal for
+// connectorToken is the session token sent to an attached connector: equal for
 // one session, and derived from the digest under the edge's key, so the
-// agent learns neither the session ID, nor the key, nor the edge's
+// connector learns neither the session ID, nor the key, nor the edge's
 // placement.
-func agentToken(key, digest []byte) string {
+func connectorToken(key, digest []byte) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("agent-token\x00"))
+	m.Write([]byte("agent-token\x00")) // the former name: changing it would move every session
 	m.Write(digest)
 	return hex.EncodeToString(m.Sum(nil)[:16])
 }

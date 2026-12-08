@@ -7,14 +7,14 @@ import (
 	"unicode/utf8"
 
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
+	"mellomting/internal/connector"
 )
 
 // Redactor hides identifying text for screenshots and screen sharing,
 // keeping the first character so rows can still be told apart. Each
 // field is masked for what it is, where it is drawn: a key's id and
-// name, an agent's name and namespace always; a server only when it is
-// an agent; a model only in its namespace prefix. Matching names in
+// name, a connector's name and namespace always; a server only when it is
+// a connector; a model only in its namespace prefix. Matching names in
 // arbitrary text instead would also mask a server, a log message or a
 // key hint that shares a word with a key. Two scans remain for text no
 // field describes: every IP literal wherever it appears, and, in text
@@ -22,7 +22,7 @@ import (
 // unfamiliar log field), every name it has learned.
 type Redactor struct {
 	names map[string]bool // key ids and names, namespaces
-	ns    map[string]bool // agent namespaces
+	ns    map[string]bool // connector namespaces
 }
 
 // NewRedactor knows no names yet.
@@ -39,13 +39,13 @@ var (
 	seqSuffix = regexp.MustCompile(`-[0-9]+$`)
 )
 
-// Learn records key ids, names and agent namespaces.
-func (r *Redactor) Learn(keys []adminapi.KeyInfo, agents []agent.Record) {
+// Learn records key ids, names and connector namespaces.
+func (r *Redactor) Learn(keys []adminapi.KeyInfo, connectors []connector.Record) {
 	for _, k := range keys {
 		r.Key(k.ID, k.Name)
-		r.Namespace(k.Agent)
+		r.Namespace(k.Connector)
 	}
-	for _, a := range agents {
+	for _, a := range connectors {
 		r.Key(a.KeyName)
 		r.Namespace(a.Namespace)
 	}
@@ -60,8 +60,8 @@ func (r *Redactor) Key(names ...string) {
 	}
 }
 
-// Namespace records an agent key's namespace, which prefixes the names
-// of the models its agents serve.
+// Namespace records a connector key's namespace, which prefixes the names
+// of the models its connectors serve.
 func (r *Redactor) Namespace(ns string) {
 	if ns != "" {
 		r.ns[ns] = true
@@ -69,31 +69,31 @@ func (r *Redactor) Namespace(ns string) {
 	}
 }
 
-// agentName recognizes agent-<key>-<n> and usage history's agent-<key>
+// connectorName recognizes connector-<key>-<n> and usage history's connector-<key>
 // for a known key. Both readings are checked, so a key name that itself ends
 // in -<digits> cannot hide behind the sequence number.
-func (r *Redactor) agentName(s string) bool {
-	rest, ok := strings.CutPrefix(s, "agent-")
+func (r *Redactor) connectorName(s string) bool {
+	rest, ok := strings.CutPrefix(s, "connector-")
 	return ok && (r.names[rest] || r.names[seqSuffix.ReplaceAllString(rest, "")])
 }
 
-// Server masks a server's name if it is an agent's, which carries its
+// Server masks a server's name if it is a connector's, which carries its
 // key's name; a configured server's name is the operator's own. Every
-// attachment's backend, and usage history's fold of it, starts agent-
+// attachment's backend, and usage history's fold of it, starts connector-
 // (configured backends start auto-), so this needs nothing learned and
-// holds for an agent key gone before top started. A configured server
-// the operator named agent-... is masked too: the error that hides.
+// holds for a connector key gone before top started. A configured server
+// the operator named connector-... is masked too: the error that hides.
 func (r *Redactor) Server(s string) string {
-	if strings.HasPrefix(s, "agent-") {
+	if strings.HasPrefix(s, "connector-") {
 		return Mask(s)
 	}
 	return s
 }
 
-// Served learns from a model an agent served, named as the agent key's
+// Served learns from a model a connector served, named as the connector key's
 // namespace/model, that namespace.
 func (r *Redactor) Served(model, backend string) {
-	if !strings.HasPrefix(backend, "agent-") {
+	if !strings.HasPrefix(backend, "connector-") {
 		return
 	}
 	if ns, _, ok := strings.Cut(model, "/"); ok {
@@ -101,7 +101,7 @@ func (r *Redactor) Served(model, backend string) {
 	}
 }
 
-// Model masks a model name's namespace prefix, the agent key's.
+// Model masks a model name's namespace prefix, the connector key's.
 func (r *Redactor) Model(s string) string {
 	if ns, rest, ok := strings.Cut(s, "/"); ok && r.ns[ns] {
 		return Mask(ns) + "/" + rest
@@ -123,7 +123,7 @@ func (r *Redactor) Scan(s string) string {
 		return s
 	}
 	return word.ReplaceAllStringFunc(s, func(w string) string {
-		if r.names[w] || r.agentName(w) {
+		if r.names[w] || r.connectorName(w) {
 			return Mask(w)
 		}
 		return w

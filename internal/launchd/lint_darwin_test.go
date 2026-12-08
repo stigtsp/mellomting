@@ -14,7 +14,7 @@ func TestRenderLints(t *testing.T) {
 	if err != nil {
 		t.Skip("plutil not on PATH")
 	}
-	a := agent()
+	a := connector()
 	a.ConfigPath = "/Users/a & b/Application Support/<c>/config.yaml"
 	out, err := Render(a)
 	if err != nil {

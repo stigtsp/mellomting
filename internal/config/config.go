@@ -61,7 +61,7 @@ type Config struct {
 	Responses  Responses          `yaml:"responses"`
 	Retry      Retry              `yaml:"retry"`
 	Routing    Routing            `yaml:"routing,omitempty"`
-	Agents     Agents             `yaml:"agents,omitempty"`
+	Connectors Connectors         `yaml:"connectors,omitempty"`
 	Attach     *Attach            `yaml:"attach,omitempty"`
 	Backends   map[string]Backend `yaml:"backends"`
 	Models     map[string]Model   `yaml:"models"`
@@ -110,20 +110,20 @@ func (r Routing) SessionAffinityEnabled() bool {
 	return r.SessionAffinity == nil || *r.SessionAffinity
 }
 
-// Agents controls self-registering backends (PLAN §104): daemons
-// with an attach section that dial in with an agent key, attach over the
+// Connectors controls self-registering backends (PLAN §104): daemons
+// with an attach section that dial in with a connector key, attach over the
 // ingress listener, and serve the models their inference server
 // advertises under the key's namespace. Disabled by default: the attach
 // path is a 404 unless an operator turns it on.
-type Agents struct {
+type Connectors struct {
 	Enabled bool `yaml:"enabled"`
-	// MaxAttachments bounds concurrently attached agents across all
+	// MaxAttachments bounds concurrently attached connectors across all
 	// keys; each one holds a connection and a slot pool.
 	MaxAttachments int `yaml:"max_attachments,omitempty"`
-	// MaxAttachmentsPerKey bounds one agent key's share, so one
+	// MaxAttachmentsPerKey bounds one connector key's share, so one
 	// (possibly stolen) key cannot take every slot.
 	MaxAttachmentsPerKey int `yaml:"max_attachments_per_key,omitempty"`
-	// MaxConcurrency is each attachment's admission cap, the agent
+	// MaxConcurrency is each attachment's admission cap, the connector
 	// counterpart of a server's max_concurrency.
 	MaxConcurrency int `yaml:"max_concurrency,omitempty"`
 	// MaxModels bounds how many models one attachment may register.
@@ -134,12 +134,12 @@ type Agents struct {
 	QueueSize    int      `yaml:"queue_size,omitempty"`
 	QueueTimeout Duration `yaml:"queue_timeout,omitempty"`
 	// StreamIdleTimeout is the longest an attachment's stream may go
-	// without an event, the agent counterpart of a server's
+	// without an event, the connector counterpart of a server's
 	// stream_idle_timeout: a server that pauses running requests under
 	// memory pressure (SGLang retraction) can be silent for minutes.
 	StreamIdleTimeout Duration `yaml:"stream_idle_timeout,omitempty"`
 	// MaxQuotaTokens is the most one request to an attached model may
-	// count against a client key's token quota. An agent reports its
+	// count against a client key's token quota. A connector reports its
 	// own usage and chooses its response bytes, so the byte bound alone
 	// still let one padded response spend a whole budget (PLAN §104.7).
 	MaxQuotaTokens int64 `yaml:"max_quota_tokens,omitempty"`

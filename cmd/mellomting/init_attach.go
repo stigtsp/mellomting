@@ -20,7 +20,7 @@ import (
 
 // File names `init --edge` writes beside the configuration.
 const (
-	attachKeyName        = "agent.key"
+	attachKeyName        = "connector.key"
 	attachBackendKeyName = "backend.key"
 	attachCAName         = "edge-ca.pem"
 )
@@ -58,7 +58,7 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 	}
 	if u, err := config.ParseEdgeURL(a.edge); err == nil && u.Scheme == "http" &&
 		config.IsNonLoopbackHost(u.Hostname()) && !a.insecureEdge {
-		fmt.Fprintln(os.Stderr, "mellomting: init: --edge must be https unless it is a loopback address (the agent key would travel unencrypted); use --insecure-edge to override")
+		fmt.Fprintln(os.Stderr, "mellomting: init: --edge must be https unless it is a loopback address (the connector key would travel unencrypted); use --insecure-edge to override")
 		return 2
 	}
 	if err := a.sandbox.preflight(a.sandboxMode, sandboxSet, initSandboxCheck); err != nil {
@@ -76,7 +76,7 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 const defaultAttachServer = "http://127.0.0.1:8000"
 
 // runInitAttach writes a configuration that only attaches (PLAN §104):
-// the agent key from standard input, copies of the CA and backend key,
+// the connector key from standard input, copies of the CA and backend key,
 // and the attach section naming them. The key is checked with the edge
 // first, and nothing is written if it is refused. The copies sit beside
 // the configuration so the service account can read them wherever the
@@ -131,7 +131,7 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 	}
 
 	// Before the key is read and shown to the edge, so a rerun over an
-	// existing agent fails without contacting it. commitFiles checks
+	// existing connector fails without contacting it. commitFiles checks
 	// again; an unedited scaffold is replaced.
 	var existing []string
 	for _, p := range []string{abs, att.KeyFile, att.CAFile, att.BackendKeyFile} {
@@ -150,7 +150,7 @@ func runInitAttach(a initAttach, stdin io.Reader) int {
 
 	key, err := readKeyArg(stdin)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mellomting: init: agent key: %v\n", err)
+		fmt.Fprintf(os.Stderr, "mellomting: init: connector key: %v\n", err)
 		return 2
 	}
 	// Check against what serve will use, with the files not yet written:
@@ -244,7 +244,7 @@ func setScaffoldAside(path string) (restore func(committed bool), err error) {
 	}, nil
 }
 
-// readKeyArg reads the agent key from standard input and checks that it
+// readKeyArg reads the connector key from standard input and checks that it
 // is shaped like a Mellomting key.
 func readKeyArg(r io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, 4096))

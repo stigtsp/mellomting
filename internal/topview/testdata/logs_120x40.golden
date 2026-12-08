@@ -10,15 +10,15 @@
 │  Nov 17 20:14 INF configuration loaded  path=/etc/mellomting/config.yaml  origin=system                              │
 │  Nov 17 20:14 INF admin socket ready  address=/run/mellomting/admin.sock                                             │
 │  Nov 17 20:14 INF accounting enabled  path=/var/log/mellomting/usage.jsonl  fsync=interval  queue_size=4096          │
-│  Nov 17 20:14 INF agents enabled  max_attachments=16  max_concurrency=24  max_models=64                              │
+│  Nov 17 20:14 INF connectors enabled  max_attachments=16  max_concurrency=24  max_models=64                          │
 │  Nov 17 20:14 INF configuration loaded  backends=6  models=4  keys=5  accounting_enabled=true                        │
 │  Nov 17 20:14 INF sandbox enforced  backend=landlock  mode=required  kernel_abi=8  applied_abi=8  ipc_scoped=true  … │
 │  Nov 17 20:14 INF mellomting ready  version=1.4.0  network=tcp  address=0.0.0.0:8443  tls=true  backends=6  models=4 │
-│  Nov 17 20:15 INF agent attached  agent=agent-lab-3  key=lab  namespace=lab  remote=203.0.113.24  models=chat-large… │
+│  Nov 17 20:15 INF connector attached  connector=connector-lab-3  key=lab  namespace=lab  remote=203.0.113.24  model… │
 │  11:47:34.000 INF users reloaded  keys=5                                                                             │
-│  13:11:34.000 WRN agent model discovery failed  agent=agent-lab-3  key=lab  remote=203.0.113.24  error="GET /v1/mod… │
-│  13:11:54.000 INF agent detached  agent=agent-lab-3  key=lab  remote=203.0.113.24  reason="connection closed or los… │
-│  13:11:57.000 INF agent attached  agent=agent-lab-6  key=lab  namespace=lab  remote=203.0.113.24  models=chat-large… │
+│  13:11:34.000 WRN connector model discovery failed  connector=connector-lab-3  key=lab  remote=203.0.113.24  error=… │
+│  13:11:54.000 INF connector detached  connector=connector-lab-3  key=lab  remote=203.0.113.24  reason="connection c… │
+│  13:11:57.000 INF connector attached  connector=connector-lab-6  key=lab  namespace=lab  remote=203.0.113.24  model… │
 │▶ 13:23:25.000 WRN ×25 auth rejected  class=unknown_key  remote=203.0.113.50  suppressed=0                            │
 │                                                                                                                      │
 │                                                                                                                      │

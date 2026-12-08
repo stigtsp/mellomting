@@ -1250,19 +1250,19 @@ func TestChargedLostUsageCountsPrompt(t *testing.T) {
 	}
 }
 
-// S7 (SECURITY_REVIEW_2026-12-01): an attached agent chooses its
+// S7 (SECURITY_REVIEW_2026-12-01): an attached connector chooses its
 // response bytes, so the byte bound alone let one padded answer charge up
-// to max_response_bytes; agents.max_quota_tokens caps it.
+// to max_response_bytes; connectors.max_quota_tokens caps it.
 func TestChargedUntrustedCeiling(t *testing.T) {
 	padded := result{status: 200, usageStatus: accounting.UsageExact, untrusted: true, quotaCeiling: 1000,
 		bytesIn: 100, bytesOut: 64 << 20, usage: accounting.Usage{Total: 1 << 30, Present: true}}
 	if got := charged(padded); got != 1000 {
-		t.Fatalf("padded agent response: charged %d, want the ceiling 1000", got)
+		t.Fatalf("padded connector response: charged %d, want the ceiling 1000", got)
 	}
 	honest := padded
 	honest.usage.Total, honest.bytesOut = 50, 400
 	if got := charged(honest); got != 50 {
-		t.Fatalf("honest agent response: charged %d, want 50", got)
+		t.Fatalf("honest connector response: charged %d, want 50", got)
 	}
 	trusted := padded
 	trusted.untrusted = false

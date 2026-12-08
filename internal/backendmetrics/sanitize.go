@@ -6,12 +6,12 @@ import (
 	"unicode/utf8"
 )
 
-// MaxValue caps every figure taken from a server's or an agent's
+// MaxValue caps every figure taken from a server's or a connector's
 // report, so neither can draw absurd graphs or produce an +Inf that
 // /stats cannot encode.
 const MaxValue = 1e12
 
-// Sanitize checks a reading, from a server or an agent: a known engine,
+// Sanitize checks a reading, from a server or a connector: a known engine,
 // every figure finite and within [0, MaxValue], cache use at most
 // 100 %, at most MaxLoaded models with clean names.
 func Sanitize(r *Reading) error {

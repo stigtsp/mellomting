@@ -144,7 +144,7 @@ func TestBasicDropsDetail(t *testing.T) {
 	}
 }
 
-// Strings from a server or an agent are cleaned and bounded, figures
+// Strings from a server or a connector are cleaned and bounded, figures
 // clamped, and an empty Detail dropped.
 func TestSanitizeDetail(t *testing.T) {
 	r := Reading{Engine: "vllm", Detail: &Detail{Version: "1.0\x1b[31m" + strings.Repeat("x", 100), KVTokens: math.NaN(), TTFTP95: 1e20}}

@@ -107,7 +107,7 @@ func TestStartsOnOverview(t *testing.T) {
 		t.Fatalf("starts on %v", ui.View)
 	}
 	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"Attention", "coding_agents", "agent-lab-6"} {
+	for _, want := range []string{"Attention", "coding_agents", "connector-lab-6"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("overview lacks %q", want)
 		}
@@ -123,7 +123,7 @@ func TestAttentionRanking(t *testing.T) {
 	if len(got) < 4 {
 		t.Fatalf("attention %q", texts(got))
 	}
-	order := []string{"accounting dropped 12", "gpu2: embed-small in cooldown", "coding_agents refused", "agent-lab-6 vLLM queueing"}
+	order := []string{"accounting dropped 12", "gpu2: embed-small in cooldown", "coding_agents refused", "connector-lab-6 vLLM queueing"}
 	at := 0
 	for _, a := range got {
 		if at < len(order) && strings.Contains(a.text, order[at]) {
@@ -249,19 +249,19 @@ func TestRedactStableLabels(t *testing.T) {
 	}
 }
 
-// Redaction hides who a key is: its id, name and agent namespace, on
+// Redaction hides who a key is: its id, name and connector namespace, on
 // every view, the namespace inside a model name included.
 func TestRedactKeyNames(t *testing.T) {
 	r := NewRedactor()
-	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Agent: "lab"}}, nil)
+	r.Learn([]adminapi.KeyInfo{{ID: "k1", Name: "alice"}, {ID: "k2", Name: "lab-key", Connector: "lab"}}, nil)
 	r.Key("ops-2")
-	if got := r.Server("agent-ops-2") + " " + r.Server("agent-ops-2-9") + " " + r.Server("gpu1"); got != "a░░░░░░░░░░ a░░░░░░░░░░░░ gpu1" {
-		t.Fatalf("agent of a name ending in digits: %q", got)
+	if got := r.Server("connector-ops-2") + " " + r.Server("connector-ops-2-9") + " " + r.Server("gpu1"); got != Mask("connector-ops-2")+" "+Mask("connector-ops-2-9")+" gpu1" {
+		t.Fatalf("connector of a name ending in digits: %q", got)
 	}
 	if got := r.Model("lab/llama") + " " + r.Model("alice/llama") + " " + r.Model("llama"); got != "l░░/llama alice/llama llama" {
 		t.Fatalf("Model = %q", got)
 	}
-	if got := r.Scan("alice refused by k1; lab/llama on lab-key; alicex stays; agent-lab-key-3 and agent-lab-key gone"); got != "a░░░░ refused by k░; l░░/llama on l░░░░░░; alicex stays; a░░░░░░░░░░░░░░ and a░░░░░░░░░░░░ gone" {
+	if got := r.Scan("alice refused by k1; lab/llama on lab-key; alicex stays; connector-lab-key-3 and connector-lab-key gone"); got != "a░░░░ refused by k░; l░░/llama on l░░░░░░; alicex stays; "+Mask("connector-lab-key-3")+" and "+Mask("connector-lab-key")+" gone" {
 		t.Fatalf("Scan = %q", got)
 	}
 	m, st := simModel(t)
@@ -275,15 +275,15 @@ func TestRedactKeyNames(t *testing.T) {
 			words[w] = true
 		}
 		for _, k := range st.Keys {
-			for _, s := range []string{k.ID, k.Name, k.Agent} {
+			for _, s := range []string{k.ID, k.Name, k.Connector} {
 				if s != "" && words[s] {
 					t.Errorf("view %v shows key %q under --redact", view, s)
 				}
 			}
 		}
-		for _, a := range st.Agents {
-			if words[a.Name] || words["agent-"+a.KeyName] {
-				t.Errorf("view %v shows agent %q under --redact", view, a.Name)
+		for _, a := range st.Connectors {
+			if words[a.Name] || words["connector-"+a.KeyName] {
+				t.Errorf("view %v shows connector %q under --redact", view, a.Name)
 			}
 		}
 	}
@@ -398,12 +398,12 @@ func TestPlainNoEscapes(t *testing.T) {
 	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
 		t.Fatalf("escape in plain output: %q", out)
 	}
-	for _, want := range []string{"evil/1.0", "c░░░░░░░░░░░░", "a░░░░░░░░░░", "REQUESTS"} {
+	for _, want := range []string{"evil/1.0", "c░░░░░░░░░░░░", Mask("connector-lab-6"), "REQUESTS"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plain output lacks %q", want)
 		}
 	}
-	for _, leak := range []string{"coding_agents", "agent-lab-6"} {
+	for _, leak := range []string{"coding_agents", "connector-lab-6"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("plain --redact shows %q", leak)
 		}
@@ -416,16 +416,16 @@ func TestPlainNoEscapes(t *testing.T) {
 func TestUsageMapsBackendsToServers(t *testing.T) {
 	m, _ := simModel(t)
 	h := writeUsage(t, []string{
-		usageLine(simStart.Add(-time.Hour), "k-agents", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 100),
-		usageLine(simStart.Add(-time.Hour), "k-agents", "chat-large", "auto-gpu1-bbbbbbbbbbbb", 50),
-		usageLine(simStart.Add(-2*time.Hour), "k-index", "chat-large", "agent-lab-6", 7),
+		usageLine(simStart.Add(-time.Hour), "k-connectors", "chat-fast", "auto-gpu1-aaaaaaaaaaaa", 100),
+		usageLine(simStart.Add(-time.Hour), "k-connectors", "chat-large", "auto-gpu1-bbbbbbbbbbbb", 50),
+		usageLine(simStart.Add(-2*time.Hour), "k-index", "chat-large", "connector-lab-6", 7),
 	})
 	m.SetUsage(h, "")
 	ui := NewUI(Options{})
 	ui.View = Usage
 	ui.UsageDim = 2
 	rows := viewRows(m, &ui)
-	if len(rows) != 2 || rows[0].name != "gpu1" || rows[1].name != "agent-lab" {
+	if len(rows) != 2 || rows[0].name != "gpu1" || rows[1].name != "connector-lab" {
 		t.Fatalf("usage rows %v", rowNames(rows))
 	}
 	ui.UsageDim = 0
@@ -442,7 +442,7 @@ func TestUsageMapsBackendsToServers(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
 	}
-	ui.UsageDim, ui.Sel[Usage], ui.Redact = 2, "agent-lab", true
+	ui.UsageDim, ui.Sel[Usage], ui.Redact = 2, "connector-lab", true
 	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "keys 7d") || strings.Contains(out, "doc_indexer") {
 		t.Fatalf("server detail's key split missing or not redacted:\n%s", out)
 	}
@@ -742,7 +742,7 @@ func TestFinishedRequests(t *testing.T) {
 		}
 	}
 	ui.Redact = true
-	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "coding_agents") || strings.Contains(out, "agent-lab-6") {
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "coding_agents") || strings.Contains(out, "connector-lab-6") {
 		t.Fatalf("a name in the redacted finished list:\n%s", out)
 	}
 }
@@ -775,7 +775,7 @@ func TestNavigationKeys(t *testing.T) {
 func TestUsageByDay(t *testing.T) {
 	m, _ := simModel(t)
 	m.SetUsage(writeUsage(t, []string{
-		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-agents","model":"m1","backend":"auto-gpu1-aaaaaaaaaaaa","input_tokens":80,"cached_tokens":20,"output_tokens":20,"reasoning_tokens":5,"charged_tokens":100,"status":200,"usage_status":"exact"}` + "\n",
+		`{"time":"` + simStart.Add(-30*time.Minute).Format(time.RFC3339) + `","key_id":"k-connectors","model":"m1","backend":"auto-gpu1-aaaaaaaaaaaa","input_tokens":80,"cached_tokens":20,"output_tokens":20,"reasoning_tokens":5,"charged_tokens":100,"status":200,"usage_status":"exact"}` + "\n",
 		`{"time":"` + simStart.AddDate(0, 0, -20).Format(time.RFC3339) + `","key_id":"k-index","model":"m2","backend":"b","charged_tokens":7,"status":200,"usage_status":"exact"}` + "\n",
 		// A key since deleted, its id longer than the detail's name column.
 		`{"time":"` + simStart.Add(-20*time.Minute).Format(time.RFC3339) + `","key_id":"k-retired-batch-importer","model":"m2","backend":"b","charged_tokens":3,"status":200,"usage_status":"exact"}` + "\n",
@@ -913,7 +913,7 @@ func TestLogDetailRedactsBeforeWrapping(t *testing.T) {
 	ui := NewUI(Options{Redact: true})
 	ui.View = Logs
 	ui.handle(term.Key{Code: term.Enter}, m)
-	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "_agents") || !strings.Contains(out, "c░░░") {
+	if out := Frame(m, ui, 120, 40).String(); strings.Contains(out, "_connectors") || !strings.Contains(out, "c░░░") {
 		t.Fatalf("a wrapped key name not redacted:\n%s", out)
 	}
 }

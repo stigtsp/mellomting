@@ -1,5 +1,5 @@
 // Package sim makes up a busy daemon for `mellomting top --simulate`
-// and for top's golden frames: keys at their limits, an agent whose
+// and for top's golden frames: keys at their limits, a connector whose
 // vLLM is queueing, an SGLang server in cooldown, an Ollama server with
 // loaded models and another Mellomting with no metrics. Everything is
 // derived from a seed and a clock, so the same seed at the same second
@@ -21,26 +21,26 @@ import (
 	"time"
 
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
 	"mellomting/internal/backendmetrics"
+	"mellomting/internal/connector"
 	"mellomting/internal/inflight"
 	"mellomting/internal/logging"
 	"mellomting/internal/stats"
 )
 
 type key struct {
-	id, name, agent string
-	share           float64 // of offered load
-	conc            int
-	rps             float64
-	burst           int
-	tph             int64
-	models          []string
-	remote, ua      string
+	id, name, connector string
+	share               float64 // of offered load
+	conc                int
+	rps                 float64
+	burst               int
+	tph                 int64
+	models              []string
+	remote, ua          string
 }
 
 var keys = []key{
-	{id: "k-agents", name: "coding_agents", share: 0.42, conc: 8, rps: 10, burst: 20,
+	{id: "k-connectors", name: "coding_agents", share: 0.42, conc: 8, rps: 10, burst: 20,
 		models: []string{"chat-large", "chat-fast"}, remote: "192.0.2.10", ua: "agent-runner/2.1 (host 192.0.2.10)"},
 	{id: "k-index", name: "doc_indexer", share: 0.24, conc: 8, rps: 10, burst: 20,
 		models: []string{"chat-large"}, remote: "198.51.100.7", ua: "python-httpx/0.28.1"},
@@ -50,12 +50,12 @@ var keys = []key{
 		models: []string{"local-30b", "embed-small"}, remote: "192.0.2.44", ua: "curl/8.11.1"},
 	{id: "k-lab", name: "notebooks", share: 0.08, conc: 4,
 		models: []string{"embed-small"}, remote: "198.51.100.23", ua: "Mozilla/5.0 (X11; Linux x86_64)"},
-	{id: "k-agent", name: "lab", agent: "lab"},
+	{id: "k-connector", name: "lab", connector: "lab"},
 }
 
 // serverOf is where each model runs.
 var serverOf = map[string][]string{
-	"chat-large":  {"gpu1", "agent-lab-6"},
+	"chat-large":  {"gpu1", "connector-lab-6"},
 	"chat-fast":   {"gpu1"},
 	"local-30b":   {"ollama1"},
 	"embed-small": {"gpu2", "edge2"},
@@ -148,7 +148,7 @@ func (s *Sim) second() {
 			switch {
 			case server == "gpu2" && r.Float64() < 0.35:
 				smp.Status, smp.ErrorClass, smp.TokensIn, smp.TokensOut, smp.BytesOut = 502, "backend_connect", 0, 0, 120
-			case server == "agent-lab-6" && r.Float64() < 0.03:
+			case server == "connector-lab-6" && r.Float64() < 0.03:
 				smp.Status, smp.ErrorClass, smp.TokensOut = 504, "backend_timeout", 0
 			case model == "embed-small":
 				smp.TokensOut, smp.BytesOut = 0, 4096
@@ -156,7 +156,7 @@ func (s *Sim) second() {
 			s.retry(rr, &smp, servers)
 			if model == "chat-large" {
 				// Session affinity: mostly at home, with gpu1 taking the
-				// agent's sessions when it is full. Not drawn from r, so
+				// connector's sessions when it is full. Not drawn from r, so
 				// the other figures stay where they were.
 				smp.Affinity = "home"
 				if server == "gpu1" && (s.now.Unix()+int64(n))%3 == 0 {
@@ -170,7 +170,7 @@ func (s *Sim) second() {
 	}
 	// The screenshot's case: coding_agents at its concurrency bound.
 	for range poisson(r, 3.2+2*math.Sin(float64(s.now.Unix())/23)) {
-		s.store.Refuse(stats.KeyConcurrency, "k-agents", "coding_agents", "", "")
+		s.store.Refuse(stats.KeyConcurrency, "k-connectors", "coding_agents", "", "")
 	}
 	if s.now.Unix()%60 < 12 {
 		for range poisson(r, 3) {
@@ -183,7 +183,7 @@ func (s *Sim) second() {
 	}
 	if r.Float64() < 0.05 {
 		smp := stats.Sample{KeyID: "k-index", KeyName: "doc_indexer", Model: "chat-large",
-			Server: "agent-lab-6", Status: 503, ErrorClass: "queue_timeout", Duration: 30 * time.Second}
+			Server: "connector-lab-6", Status: 503, ErrorClass: "queue_timeout", Duration: 30 * time.Second}
 		s.store.Record(smp)
 		s.accessLog(smp)
 	}
@@ -192,7 +192,7 @@ func (s *Sim) second() {
 
 // retry scripts the retry loop: gpu2's refused connections are retried
 // in vain, edge2 rescues embed-small requests that failed on gpu2 first,
-// the agent rescues some of chat-large's from gpu1, and gpu1 now and
+// the connector rescues some of chat-large's from gpu1, and gpu1 now and
 // then answers a repeat after a 503.
 func (s *Sim) retry(r *rand.Rand, smp *stats.Sample, servers []string) {
 	x := r.Float64()
@@ -224,16 +224,16 @@ func (s *Sim) gauges(r *rand.Rand) stats.Gauges {
 	return stats.Gauges{
 		GlobalInflight: s.inflight(),
 		Keys: map[string]stats.KeyGauge{
-			"k-agents": {Name: "coding_agents", Inflight: 8, AtLimit: true},
-			"k-index":  {Name: "doc_indexer", Inflight: cpan, AtLimit: cpan >= 8},
-			"k-batch":  {Name: "batch_jobs", Inflight: 1 + r.IntN(3)},
-			"k-lab":    {Name: "notebooks", Inflight: r.IntN(3)},
+			"k-connectors": {Name: "coding_agents", Inflight: 8, AtLimit: true},
+			"k-index":      {Name: "doc_indexer", Inflight: cpan, AtLimit: cpan >= 8},
+			"k-batch":      {Name: "batch_jobs", Inflight: 1 + r.IntN(3)},
+			"k-lab":        {Name: "notebooks", Inflight: r.IntN(3)},
 		},
 		Servers: map[string]stats.ServerGauge{
 			"gpu1": {Admitted: s.gpu1(), HasMetrics: true, Running: s.gpu1(), KVPercent: 41 + 20*math.Sin(float64(s.now.Unix())/37), HasKV: true,
 				HasCache: true, CacheQueries: 5000 * t, CacheHits: 3550 * t,
 				HasTokens: true, PromptTokens: tokens(9800, t, 41), GenerationTokens: tokens(1400, t, 23), ReadAt: readAt},
-			"agent-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94, HasKV: true,
+			"connector-lab-6": {Admitted: 24, HasMetrics: true, Running: 6, Waiting: s.labWaiting(), KVPercent: 94, HasKV: true,
 				Preemptions: s.preemptions(), HasCache: true, CacheQueries: 3000 * t, CacheHits: 1740 * t,
 				HasTokens: true, PromptTokens: tokens(4100, t, 53), GenerationTokens: tokens(690, t, 29), ReadAt: readAt},
 			"gpu2": {Admitted: 1, HasMetrics: true, Running: 1, KVPercent: 12, HasKV: true,
@@ -256,7 +256,7 @@ func dropped(t time.Time) int64 {
 func (s *Sim) gpu1() int       { return 10 + int(load(s.now)/6) }
 func (s *Sim) labWaiting() int { return 16 + int(s.now.Unix()%5) }
 
-// preemptions is the agent's engine preempting a request every 40 s: its
+// preemptions is the connector's engine preempting a request every 40 s: its
 // KV cache is too small for what the edge sends it.
 func (s *Sim) preemptions() float64 { return float64(12 + (s.now.Unix()-s.started.Unix())/40) }
 func (s *Sim) inflight() int        { return 8 + 7 + 3 + 1 + s.gpu1() + 2 }
@@ -289,9 +289,9 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 	}
 	hour := now.Truncate(time.Hour).Add(time.Hour)
 	day := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
-	inflightOf := map[string]int{"k-agents": 8, "k-index": min(8, 4+int(load(now)/18)), "k-batch": 2, "k-lab": 1}
+	inflightOf := map[string]int{"k-connectors": 8, "k-index": min(8, 4+int(load(now)/18)), "k-batch": 2, "k-lab": 1}
 	for _, k := range keys {
-		ki := adminapi.KeyInfo{ID: k.id, Name: k.name, Agent: k.agent, ConcurrentRequests: k.conc,
+		ki := adminapi.KeyInfo{ID: k.id, Name: k.name, Connector: k.connector, ConcurrentRequests: k.conc,
 			RequestsPerSecond: k.rps, Burst: k.burst, Inflight: inflightOf[k.id], TokensPerHour: k.tph}
 		if k.tph > 0 {
 			ki.HourUsed = k.tph*8/10 + s.quota%(k.tph/10)
@@ -323,9 +323,9 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 		{Name: "embed-small", Strategy: "round-robin"},
 		{Name: "local-30b", Strategy: "single"},
 	}
-	st.Agents = []agent.Record{{
-		Name: "agent-lab-6", KeyName: "lab", Namespace: "lab", Remote: "203.0.113.50:51834", AgeMillis: 3*3600_000 + 12*60_000,
-		State: "serving", Models: []agent.Model{{Name: "chat-large", ContextLength: 131072}},
+	st.Connectors = []connector.Record{{
+		Name: "connector-lab-6", KeyName: "lab", Namespace: "lab", Remote: "203.0.113.50:51834", AgeMillis: 3*3600_000 + 12*60_000,
+		State: "serving", Models: []connector.Model{{Name: "chat-large", ContextLength: 131072}},
 		Admitted: 24, MaxConcurrency: 24, Streams: 24, Requests: 18342, Failures: 3, Host: "9f3c2a7d5e8b41c6a0d7f2e9b3c5a1d8",
 		Metrics: &backendmetrics.Reading{Engine: "vllm", HasQueue: true, Running: 6, Waiting: float64(s.labWaiting()), KVPercent: 94, HasKV: true,
 			PromptTokens: 3.3e8, GenerationTokens: 7.1e7, Preemptions: s.preemptions(), HasCache: true, At: now,
@@ -339,7 +339,7 @@ func (s *Sim) Snapshot(since int64) adminapi.Stats {
 
 // recent makes up the last requests to finish, newest first: mostly
 // successes, with the failures the script has — gpu2 refusing
-// connections, the agent timing out and queueing, and a stream that
+// connections, the connector timing out and queueing, and a stream that
 // broke after its headers.
 func (s *Sim) recent(r *rand.Rand) []inflight.Finished {
 	out := make([]inflight.Finished, 0, inflight.RecentCap)
@@ -361,10 +361,10 @@ func (s *Sim) recent(r *rand.Rand) []inflight.Finished {
 		case f.Server == "gpu2" && x < 0.35:
 			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 502, "backend_connect", 0, 0, 0, 120
 			f.DurationMillis = int64(2 + r.IntN(30))
-		case f.Server == "agent-lab-6" && x < 0.06:
+		case f.Server == "connector-lab-6" && x < 0.06:
 			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 504, "backend_timeout", 0, 0, 0, 140
 			f.DurationMillis = 120_000
-		case f.Server == "agent-lab-6" && x < 0.12:
+		case f.Server == "connector-lab-6" && x < 0.12:
 			f.Status, f.ErrorClass, f.TTFBMillis, f.TokensIn, f.TokensOut, f.BytesOut = 503, "queue_timeout", 0, 0, 0, 150
 			f.DurationMillis = 30_000
 		case f.Server == "gpu1" && x < 0.04:
@@ -378,7 +378,7 @@ func (s *Sim) recent(r *rand.Rand) []inflight.Finished {
 }
 
 // requests makes up the live table: the harness key's eight, the
-// agent's 24 mostly waiting on vLLM's queue, and a few others.
+// connector's 24 mostly waiting on vLLM's queue, and a few others.
 func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 	var out []inflight.Record
 	add := func(k key, model, server string, phase inflight.Phase, age time.Duration) {
@@ -408,7 +408,7 @@ func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 		if i < 2 {
 			ph = inflight.PhaseStreaming
 		}
-		add(keys[1], keys[1].models[0], "agent-lab-6", ph, time.Duration(20+r.IntN(150))*time.Second)
+		add(keys[1], keys[1].models[0], "connector-lab-6", ph, time.Duration(20+r.IntN(150))*time.Second)
 	}
 	add(keys[2], "local-30b", "ollama1", inflight.PhaseStreaming, 4*time.Second)
 	add(keys[2], "chat-fast", "gpu1", inflight.PhaseQueued, 1200*time.Millisecond)
@@ -418,7 +418,7 @@ func (s *Sim) requests(r *rand.Rand) []inflight.Record {
 }
 
 var usageBackend = map[string][]string{
-	"chat-large":  {"auto-gpu1-6a1d0c3e9b27", "agent-lab-3", "agent-lab-6"},
+	"chat-large":  {"auto-gpu1-6a1d0c3e9b27", "connector-lab-3", "connector-lab-6"},
 	"chat-fast":   {"auto-gpu1-0f9e8d7c6b5a"},
 	"local-30b":   {"auto-ollama1-3c4d5e6f7a8b"},
 	"embed-small": {"auto-gpu2-1f2e3d4c5b6a", "auto-edge2-9a8b7c6d5e4f"},

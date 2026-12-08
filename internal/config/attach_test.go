@@ -9,7 +9,7 @@ import (
 const attachOnly = `version: 1
 attach:
   edge: https://edge.example.org
-  key_file: /etc/mellomting/agent.key
+  key_file: /etc/mellomting/connector.key
   servers: ["http://127.0.0.1:8000"]
 `
 
@@ -41,7 +41,7 @@ func TestAttachExcludesClientSections(t *testing.T) {
 		"server:\n  listen: {network: tcp, address: \"127.0.0.1:8080\"}\n",
 		"server:\n  admin_socket: /run/m.sock\n",
 		"auth:\n  users_file: /etc/mellomting/users.yaml\n",
-		"agents:\n  enabled: true\n",
+		"connectors:\n  enabled: true\n",
 		"accounting:\n  enabled: true\n",
 		"limits:\n  global_burst: 5\n",
 		"retry:\n  max_attempts: 2\n",
@@ -172,7 +172,7 @@ servers:
 }
 
 func TestAttachMetricsKey(t *testing.T) {
-	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/agent.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
+	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/connector.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
 	cfg, err := Parse([]byte(fmt.Sprintf(base, "")))
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestAttachMetricsKey(t *testing.T) {
 // attach.max_concurrency is 0 (ask the server) when absent, and bounded
 // like the edge's own limit.
 func TestAttachMaxConcurrency(t *testing.T) {
-	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/agent.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
+	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/connector.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
 	cfg, err := Parse([]byte(fmt.Sprintf(base, "")))
 	if err != nil || cfg.Attach.MaxConcurrency != 0 {
 		t.Fatalf("absent: %v %v", err, cfg)
@@ -211,7 +211,7 @@ func TestAttachMaxConcurrency(t *testing.T) {
 // GPU figures are on by default and ride with the load reports: off with
 // them, and refused when asked for without them.
 func TestAttachGPUsKey(t *testing.T) {
-	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/agent.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
+	base := "version: 1\nattach:\n  edge: https://edge.example.org\n  key_file: /etc/m/connector.key\n  servers: [\"http://127.0.0.1:8000\"]\n%s"
 	for _, c := range []struct {
 		extra string
 		on    bool

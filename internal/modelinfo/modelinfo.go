@@ -1,7 +1,7 @@
 // Package modelinfo asks an inference server's own API what its model
 // list leaves out: the context window Ollama runs a model with, and the
 // capabilities SGLang and Ollama report (MODEL_METADATA_DESIGN §1, §3a).
-// The agent uses it for its local server and the edge for configured
+// The connector uses it for its local server and the edge for configured
 // ones; both reach the server through a Request that carries their own
 // network policy and credential.
 //

@@ -53,7 +53,7 @@ func TestSessionID(t *testing.T) {
 }
 
 // The digest is scoped by API key and keyed by the edge's secret; the
-// agent's token follows the session and reveals neither.
+// connector's token follows the session and reveals neither.
 func TestSessionDigestAndToken(t *testing.T) {
 	k1, k2 := []byte("edge-secret-one"), []byte("edge-secret-two")
 	d := sessionDigest(k1, "K1", "s")
@@ -71,15 +71,15 @@ func TestSessionDigestAndToken(t *testing.T) {
 			t.Errorf("%s: same digest", name)
 		}
 	}
-	tok := agentToken(k1, d)
-	if len(tok) != 32 || tok != agentToken(k1, d) || tok == agentToken(k1, sessionDigest(k1, "K1", "t")) {
+	tok := connectorToken(k1, d)
+	if len(tok) != 32 || tok != connectorToken(k1, d) || tok == connectorToken(k1, sessionDigest(k1, "K1", "t")) {
 		t.Fatalf("token %q", tok)
 	}
 }
 
 // End to end over two configured backends: one session's requests all
 // reach one backend, sessions use both, and a configured server is never
-// sent the agent token.
+// sent the connector token.
 func TestSessionAffinityRoutes(t *testing.T) {
 	var leaked atomic.Bool
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -121,20 +121,20 @@ func TestSessionAffinityRoutes(t *testing.T) {
 		t.Fatalf("sessions all on one backend: %v", sessionsOn)
 	}
 	if leaked.Load() {
-		t.Fatal("a configured backend was sent the agent token")
+		t.Fatal("a configured backend was sent the connector token")
 	}
 }
 
-// An attached agent receives the session token on a generative request
+// An attached connector receives the session token on a generative request
 // that has a session, and nothing on one without or on embeddings; the
 // request log carries the placement, never the session or its digest.
-func TestSessionTokenToAgent(t *testing.T) {
+func TestSessionTokenToConnector(t *testing.T) {
 	var got []string
 	var logs bytes.Buffer
-	p, _ := agentProxy(t, []string{"agent-a-1", "agent-a-2"}, func(cfg *config.Config) fakeAgents {
+	p, _ := connectorProxy(t, []string{"connector-a-1", "connector-a-2"}, func(cfg *config.Config) fakeConnectors {
 		mk := func(name string) *backend.Client {
 			c, err := backend.New(backend.Options{
-				Name: name, Cfg: config.AgentBackend(cfg.Agents), Network: backend.Policy{Mode: "loopback-only"},
+				Name: name, Cfg: config.ConnectorBackend(cfg.Connectors), Network: backend.Policy{Mode: "loopback-only"},
 				MaxResponseBytes: cfg.Server.MaxResponseBytes, Log: testsupport.DiscardLogger(), Untrusted: true,
 				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					got = append(got, r.Header.Get(backend.AffinityHeader))
@@ -151,7 +151,7 @@ func TestSessionTokenToAgent(t *testing.T) {
 			}
 			return c
 		}
-		return fakeAgents{"agent-a-1": mk("agent-a-1"), "agent-a-2": mk("agent-a-2")}
+		return fakeConnectors{"connector-a-1": mk("connector-a-1"), "connector-a-2": mk("connector-a-2")}
 	})
 	p.log = slog.New(slog.NewJSONHandler(&logs, nil))
 	p.EnableSessionAffinity([]byte("test-session-key"))

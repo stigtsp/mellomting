@@ -32,10 +32,10 @@ import (
 	"mellomting/internal/accounting"
 	"mellomting/internal/acme"
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
 	"mellomting/internal/auth"
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/httpapi"
 	"mellomting/internal/inflight"
 	"mellomting/internal/landlock"
@@ -70,16 +70,16 @@ func listenerAddrs(lns ...net.Listener) []net.Addr {
 
 // daemon holds the fully-wired components of one Mellomting instance.
 type daemon struct {
-	users     *usersWatcher // polls the users file for changes (PLAN §30)
-	cfg       *config.Config
-	log       *slog.Logger
-	api       *httpapi.Server
-	proxy     *proxy.Proxy
-	live      *inflight.Registry // in-flight requests, for `mellomting top`
-	pepper    []byte             // HMAC pepper, loaded once at startup (PLAN §27)
-	tlsConfig *tls.Config        // listener TLS (PLAN §67, §68); nil when absent
-	certs     *acme.Manager      // ACME issuance (PLAN §68); nil without tls.acme
-	agents    *agent.Registry    // attached agents (PLAN §104); nil when disabled
+	users      *usersWatcher // polls the users file for changes (PLAN §30)
+	cfg        *config.Config
+	log        *slog.Logger
+	api        *httpapi.Server
+	proxy      *proxy.Proxy
+	live       *inflight.Registry  // in-flight requests, for `mellomting top`
+	pepper     []byte              // HMAC pepper, loaded once at startup (PLAN §27)
+	tlsConfig  *tls.Config         // listener TLS (PLAN §67, §68); nil when absent
+	certs      *acme.Manager       // ACME issuance (PLAN §68); nil without tls.acme
+	connectors *connector.Registry // attached connectors (PLAN §104); nil when disabled
 	// stats serves throughput history on the admin socket; nil without
 	// one, so nothing is recorded that nobody can read.
 	stats *statsSource
@@ -299,7 +299,7 @@ func (d *daemon) serve(ln, adminLn, httpLn net.Listener) int {
 		// the ingress, and the admin socket carries no client traffic
 		// to bound.
 		adminSrv := &http.Server{
-			Handler:           adminapi.Handler(d.live, d.agentLister(), d.statsLister(), d.certSource()),
+			Handler:           adminapi.Handler(d.live, d.connectorLister(), d.statsLister(), d.certSource()),
 			ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout.Duration(),
 		}
 		go func() { _ = adminSrv.Serve(adminLn) }()
@@ -308,8 +308,8 @@ func (d *daemon) serve(ln, adminLn, httpLn net.Listener) int {
 		defer stopSampler()
 		go runSampler(sctx, d.stats)
 		go d.stats.poller.Run(sctx)
-		if d.agents != nil {
-			go d.agents.PollMetrics(sctx)
+		if d.connectors != nil {
+			go d.connectors.PollMetrics(sctx)
 		}
 		log.Info("admin socket ready", "address", cfg.AdminSocketPath())
 	}
@@ -320,12 +320,12 @@ func (d *daemon) serve(ln, adminLn, httpLn net.Listener) int {
 		go d.pollModels(mctx)
 	}
 
-	if d.agents != nil {
-		actx, stopAgents := context.WithCancel(context.Background())
-		go d.agents.Run(actx)
-		// Hijacked agent connections are invisible to srv.Shutdown;
+	if d.connectors != nil {
+		actx, stopConnectors := context.WithCancel(context.Background())
+		go d.connectors.Run(actx)
+		// Hijacked connector connections are invisible to srv.Shutdown;
 		// close them on every exit path.
-		defer func() { stopAgents(); d.agents.Close() }()
+		defer func() { stopConnectors(); d.connectors.Close() }()
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -487,7 +487,7 @@ func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if cfg.Attach.GPUsEnabled() {
-		if w := agent.StartGPUWatch(ctx, log.With("component", "gpu")); w != nil {
+		if w := connector.StartGPUWatch(ctx, log.With("component", "gpu")); w != nil {
 			for i := range attach {
 				attach[i].GPUs = w.Snapshot
 			}
@@ -823,7 +823,7 @@ func newHTTPServer(cfg *config.Config, api *httpapi.Server, log *slog.Logger) *h
 // The ingress's per-source connection cap is an eighth of max_connections,
 // but never under ingressSourceFloor or over max_connections. It counts
 // in-flight requests and SSE streams as well as idle sockets, since only an
-// agent attach hijacks its connection: the floor keeps a host's parallel
+// connector attach hijacks its connection: the floor keeps a host's parallel
 // streams under a small max_connections from being cut off at accept,
 // while one host can no longer hold the whole cap. Trusted proxies, which
 // carry everyone, are exempt, and so is a Unix socket, whose peers have no
@@ -864,7 +864,7 @@ func ingressPerSource(cfg *config.Config) int {
 // source never takes another's share.
 //
 // StateHijacked releases a slot like StateClosed: net/http fires it when
-// a handler hijacks the connection (only agent attach does; SSE streams
+// a handler hijacks the connection (only connector attach does; SSE streams
 // flush over the connection and keep counting).
 type connLimit struct {
 	max, perSource int
@@ -1223,12 +1223,12 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		return nil, err
 	}
 
-	var agents *agent.Registry
+	var connectors *connector.Registry
 	router, err := routing.New(cfg, func(name string) routing.Load {
 		c, ok := clients[name]
 		if !ok {
-			if agents != nil {
-				return agents.Load(name)
+			if connectors != nil {
+				return connectors.Load(name)
 			}
 			return routing.Load{}
 		}
@@ -1294,15 +1294,15 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		prox.EnableSessionAffinity(m.Sum(nil))
 	}
 	api := httpapi.New(cfg, log, store, router, prox)
-	if cfg.Agents.Enabled {
-		agents = agent.NewRegistry(cfg.Agents, router, cfg.Server.MaxResponseBytes, log)
-		agents.SetActive(api.KeyActive)
-		prox.SetAgents(agents)
-		api.SetAgents(agents)
-		log.Info("agents enabled",
-			"max_attachments", cfg.Agents.MaxAttachments,
-			"max_concurrency", cfg.Agents.MaxConcurrency,
-			"max_models", cfg.Agents.MaxModels,
+	if cfg.Connectors.Enabled {
+		connectors = connector.NewRegistry(cfg.Connectors, router, cfg.Server.MaxResponseBytes, log)
+		connectors.SetActive(api.KeyActive)
+		prox.SetConnectors(connectors)
+		api.SetConnectors(connectors)
+		log.Info("connectors enabled",
+			"max_attachments", cfg.Connectors.MaxAttachments,
+			"max_concurrency", cfg.Connectors.MaxConcurrency,
+			"max_models", cfg.Connectors.MaxModels,
 		)
 	}
 
@@ -1321,11 +1321,11 @@ func buildDaemon(cfg *config.Config, log *slog.Logger) (*daemon, error) {
 		api.SetStats(st)
 		prox.SetStats(st)
 		src = &statsSource{cfg: cfg, started: time.Now(), store: st, api: api, clients: clients,
-			router: router, quota: quota, acc: writer, live: live, agents: agents,
+			router: router, quota: quota, acc: writer, live: live, connectors: connectors,
 			poller: newMetricsPoller(cfg, clients, log)}
 		src.metrics = src.poller.Latest
 	}
-	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, agents: agents, stats: src,
+	return &daemon{cfg: cfg, log: log, api: api, proxy: prox, live: live, pepper: pepper, tlsConfig: tlsConfig, certs: certs, users: watcher, connectors: connectors, stats: src,
 		pollModels: func(ctx context.Context) { pollModelInfo(ctx, cfg, clients, router, log) }}, nil
 }
 
@@ -1374,8 +1374,8 @@ func (d *daemon) refreshUsers(force bool) {
 		return
 	}
 	d.api.ReloadStore(store)
-	if d.agents != nil {
-		d.agents.CheckKeys()
+	if d.connectors != nil {
+		d.connectors.CheckKeys()
 	}
 	d.log.Info("users reloaded", "keys", len(users.Keys))
 	if len(users.Keys) == 0 {
@@ -1447,7 +1447,7 @@ func sameUsersFile(a, b os.FileInfo) bool {
 }
 
 // statsLister is the /stats source for the admin socket; see
-// agentLister for why the nil check is here.
+// connectorLister for why the nil check is here.
 func (d *daemon) statsLister() adminapi.StatsSource {
 	if d.stats == nil {
 		return nil
@@ -1455,7 +1455,7 @@ func (d *daemon) statsLister() adminapi.StatsSource {
 	return d.stats
 }
 
-// certSource is the ACME view for the admin socket; see agentLister for
+// certSource is the ACME view for the admin socket; see connectorLister for
 // why the nil check is here.
 func (d *daemon) certSource() adminapi.CertSource {
 	if d.certs == nil {
@@ -1464,12 +1464,12 @@ func (d *daemon) certSource() adminapi.CertSource {
 	return d.certs
 }
 
-// agentLister is the attached-agent view for the admin socket, nil when
-// agents are disabled. The nil check must happen here: a nil
-// *agent.Registry stored in the interface would not compare equal to nil.
-func (d *daemon) agentLister() adminapi.Agents {
-	if d.agents == nil {
+// connectorLister is the attached-connector view for the admin socket, nil when
+// connectors are disabled. The nil check must happen here: a nil
+// *connector.Registry stored in the interface would not compare equal to nil.
+func (d *daemon) connectorLister() adminapi.Connectors {
+	if d.connectors == nil {
 		return nil
 	}
-	return d.agents
+	return d.connectors
 }

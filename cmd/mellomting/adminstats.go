@@ -10,10 +10,10 @@ import (
 
 	"mellomting/internal/accounting"
 	"mellomting/internal/adminapi"
-	"mellomting/internal/agent"
 	"mellomting/internal/backend"
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/httpapi"
 	"mellomting/internal/inflight"
 	"mellomting/internal/logging"
@@ -25,16 +25,16 @@ import (
 // daemon's parts. Every field it reads is already kept for serving
 // requests; nothing here is on the request path.
 type statsSource struct {
-	cfg     *config.Config
-	started time.Time
-	store   *stats.Store
-	api     *httpapi.Server
-	clients map[string]*backend.Client
-	router  *routing.Router
-	quota   *accounting.Quota
-	acc     *accounting.Writer
-	live    *inflight.Registry
-	agents  *agent.Registry // nil when agents are disabled
+	cfg        *config.Config
+	started    time.Time
+	store      *stats.Store
+	api        *httpapi.Server
+	clients    map[string]*backend.Client
+	router     *routing.Router
+	quota      *accounting.Quota
+	acc        *accounting.Writer
+	live       *inflight.Registry
+	connectors *connector.Registry // nil when connectors are disabled
 	// metrics returns the latest backend reports by server name; nil
 	// when nothing is polled.
 	metrics func() map[string]backendmetrics.Reading
@@ -83,8 +83,8 @@ func (s *statsSource) Stats(since, logsAfter int64) adminapi.Stats {
 	if s.acc != nil {
 		out.Global.Accounting.Dropped = s.acc.Dropped()
 	}
-	if s.agents != nil {
-		out.Agents = s.agents.Snapshot()
+	if s.connectors != nil {
+		out.Connectors = s.connectors.Snapshot()
 	}
 	return out
 }
@@ -105,7 +105,7 @@ func (s *statsSource) keys(now time.Time) []adminapi.KeyInfo {
 	var out []adminapi.KeyInfo
 	for _, k := range s.api.Store().Keys() {
 		ki := adminapi.KeyInfo{
-			ID: k.ID, Name: k.Name, Agent: k.Agent,
+			ID: k.ID, Name: k.Name, Connector: k.Connector,
 			ConcurrentRequests: k.Limits.ConcurrentRequests,
 			RequestsPerSecond:  k.Limits.RequestsPerSecond,
 			Burst:              k.Limits.Burst,
@@ -190,8 +190,8 @@ func (s *statsSource) gauges() stats.Gauges {
 		addMetrics(&sg, si.Metrics)
 		g.Servers[si.Name] = sg
 	}
-	if s.agents != nil {
-		for _, a := range s.agents.Snapshot() {
+	if s.connectors != nil {
+		for _, a := range s.connectors.Snapshot() {
 			sg := stats.ServerGauge{Admitted: a.Admitted, Queued: a.Queued}
 			addMetrics(&sg, a.Metrics)
 			g.Servers[a.Name] = sg

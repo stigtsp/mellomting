@@ -264,19 +264,19 @@ func (m *Model) accessSegs(e *logging.Entry) []seg {
 
 // logValue is a field's value as shown: masked, with redaction on, for
 // what the field is. The fields are the daemon's (proxy.go's access
-// line, agent/edge.go, httpapi); one top does not know is scanned for
+// line, connector/edge.go, httpapi); one top does not know is scanned for
 // every learned name, so text it cannot classify fails closed. The
 // message itself is a constant in the daemon's source and never names
 // anyone.
 func (m *Model) logValue(k, v string) string {
 	switch k {
-	case "key_id", "key_name", "key", "agent", "namespace":
+	case "key_id", "key_name", "key", "connector", "namespace":
 		return m.nameT(v)
 	case "backend", "server":
 		return m.serverT(v)
 	case "public_model", "model":
 		return m.modelT(v)
-	case "models": // agent/edge.go's modelSummary: name(ctx n),...
+	case "models": // connector/edge.go's modelSummary: name(ctx n),...
 		parts := strings.Split(v, ",")
 		for i, p := range parts {
 			parts[i] = m.modelT(p)

@@ -127,9 +127,9 @@ func TestInitNextStepsSystemConfig(t *testing.T) {
 			"initialized /srv/mt/config.yaml\nnext:\n  mellomting key create local --config-dir /srv/mt\n  mellomting serve --config-dir /srv/mt\n",
 		},
 		{
-			"agents with a unit",
-			initArguments{ConfigPath: config.DefaultConfigPath, UnitInstalled: true, Agents: true},
-			"initialized " + config.DefaultConfigPath + "\nnext:\n  sudo mellomting key create lab --agent lab\n  sudo mellomting key create local --models 'lab/*'\n  sudo systemctl enable --now mellomting\n",
+			"connectors with a unit",
+			initArguments{ConfigPath: config.DefaultConfigPath, UnitInstalled: true, Connectors: true},
+			"initialized " + config.DefaultConfigPath + "\nnext:\n  sudo mellomting key create lab --connector lab\n  sudo mellomting key create local --models 'lab/*'\n  sudo systemctl enable --now mellomting\n",
 		},
 		{
 			"file not named config.yaml",

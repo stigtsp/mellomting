@@ -15,22 +15,22 @@ import (
 	"strconv"
 
 	"mellomting/internal/acme"
-	"mellomting/internal/agent"
+	"mellomting/internal/connector"
 	"mellomting/internal/inflight"
 )
 
 // Snapshot is the response of GET /inflight.
 type Snapshot struct {
 	Requests []inflight.Record `json:"requests"`
-	// Agents lists attached agents (PLAN §104): null when agents are
+	// Connectors lists attached connectors (PLAN §104): null when connectors are
 	// disabled, [] when enabled with none attached, so top can tell the
 	// two apart.
-	Agents []agent.Record `json:"agents"`
+	Connectors []connector.Record `json:"connectors"`
 }
 
-// Agents lists attached agents.
-type Agents interface {
-	Snapshot() []agent.Record
+// Connectors lists attached connectors.
+type Connectors interface {
+	Snapshot() []connector.Record
 }
 
 // CertSource is the ACME manager: certificate state for top, and a way to
@@ -46,19 +46,19 @@ const maxRetryForm = 4 << 10
 // Handler serves the admin routes. Like the ingress it is an explicit
 // route table with no catch-all (PLAN §11.3).
 //
-// agents may be nil (agents disabled); st may be nil (no statistics),
+// connectors may be nil (connectors disabled); st may be nil (no statistics),
 // which leaves GET /stats a 404 like any unknown route; certs may be nil
 // (no tls.acme), which does the same for the /acme routes.
 //
 // POST /acme/retry is the one route that changes anything. It only clears
 // backoff schedules: the manager's order ceilings and the CA's Retry-After
 // still hold, so even a caller looping on it cannot flood the CA.
-func Handler(live *inflight.Registry, agents Agents, st StatsSource, certs CertSource) http.Handler {
+func Handler(live *inflight.Registry, connectors Connectors, st StatsSource, certs CertSource) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /inflight", func(w http.ResponseWriter, _ *http.Request) {
 		snap := Snapshot{Requests: live.Snapshot()}
-		if agents != nil {
-			snap.Agents = agents.Snapshot()
+		if connectors != nil {
+			snap.Connectors = connectors.Snapshot()
 		}
 		body, err := json.Marshal(snap)
 		writeJSON(w, body, err)

@@ -46,7 +46,7 @@ func TestStatsShape(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"now_ms", "started_ms", "global", "stats", "keys", "servers", "agents", "requests"} {
+	for _, k := range []string{"now_ms", "started_ms", "global", "stats", "keys", "servers", "connectors", "requests"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("missing %q", k)
 		}
@@ -74,7 +74,7 @@ func TestInflightUnchanged(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m) != 2 || m["requests"] == nil || m["agents"] == nil {
+	if len(m) != 2 || m["requests"] == nil || m["connectors"] == nil {
 		t.Fatalf("inflight keys %v", m)
 	}
 }

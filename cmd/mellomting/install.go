@@ -136,7 +136,7 @@ func installLaunchd(prefix, configPath string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
 	}
-	// The plist names the file explicitly, so what the agent loads never
+	// The plist names the file explicitly, so what the connector loads never
 	// depends on launchd's environment.
 	abs, err := filepath.Abs(resolved)
 	if err != nil {
@@ -162,18 +162,18 @@ func installLaunchd(prefix, configPath string) int {
 	if code != 0 {
 		return code
 	}
-	agent := launchd.Agent{
+	connector := launchd.Connector{
 		BinaryPath:  dest,
 		ConfigPath:  abs,
 		LogPath:     launchd.LogPath(home),
 		GracePeriod: cfg.Shutdown.GracePeriod.Duration(),
 	}
 	plist := launchd.PlistPath(home)
-	if err := launchd.Install(agent, plist); err != nil {
+	if err := launchd.Install(connector, plist); err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: install --launchd: %v\n", err)
 		return 1
 	}
-	fmt.Fprint(os.Stdout, launchdNextSteps(plist, agent.LogPath))
+	fmt.Fprint(os.Stdout, launchdNextSteps(plist, connector.LogPath))
 	return 0
 }
 
@@ -201,7 +201,7 @@ func onPath(dir, path string) bool {
 }
 
 // checkStartupFiles reads the files serve reads before it does anything
-// else, which config.Load leaves alone: the agent's key and CA, or the
+// else, which config.Load leaves alone: the connector's key and CA, or the
 // proxy's pepper, users file and TLS pair, or the ACME CA roots and EAB
 // key. It contacts nothing.
 func checkStartupFiles(cfg *config.Config) error {
@@ -253,7 +253,7 @@ func checkLaunchdHost(goos string, euid int) error {
 		return errors.New("LaunchAgents exist only on macOS; on Linux use --systemd")
 	}
 	if euid == 0 {
-		return errors.New("a LaunchAgent belongs to a user; run this as the user who will run the agent, without sudo")
+		return errors.New("a LaunchAgent belongs to a user; run this as the user who will run the connector, without sudo")
 	}
 	return nil
 }

@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"mellomting/internal/agent"
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/limiter"
 	"mellomting/internal/proxy"
 	"mellomting/internal/routing"
@@ -50,7 +50,7 @@ type Server struct {
 	sourceLimit *limiter.SourceRegistry
 	authLog     *limiter.Bucket
 	authDropped atomic.Int64
-	// attachLog bounds "agent attach refused" lines the same way.
+	// attachLog bounds "connector attach refused" lines the same way.
 	attachLog     *limiter.Bucket
 	attachDropped atomic.Int64
 	// peers decides whose X-Forwarded-For the ingress believes
@@ -58,25 +58,25 @@ type Server struct {
 	peers       trustedPeers
 	ready       atomic.Bool
 	startedUnix int64
-	// agents accepts attaching agents (PLAN §104); nil when disabled.
-	agents Attacher
+	// connectors accepts attaching connectors (PLAN §104); nil when disabled.
+	connectors Attacher
 	// stats counts refusals for `mellomting top`; nil without an admin
 	// socket, and every call on nil is a no-op.
 	stats *stats.Store
 }
 
-// Attacher takes over upgraded agent connections (PLAN §104). Its one
-// implementation is agent.Registry; the interface lets tests and the
+// Attacher takes over upgraded connector connections (PLAN §104). Its one
+// implementation is connector.Registry; the interface lets tests and the
 // daemon wire it in after construction.
 type Attacher interface {
 	// Reserve claims an attachment slot before the upgrade, or names the
 	// limit that refuses it.
-	Reserve(key *auth.Key, remote string, hdr http.Header) (*agent.Reservation, string)
+	Reserve(key *auth.Key, remote string, hdr http.Header) (*connector.Reservation, string)
 }
 
-// SetAgents enables the agent attach path. It is called once at
+// SetConnectors enables the connector attach path. It is called once at
 // startup, before the server serves.
-func (s *Server) SetAgents(a Attacher) { s.agents = a }
+func (s *Server) SetConnectors(a Attacher) { s.connectors = a }
 
 // SetStats records refusals into st. It is called once at startup,
 // before the server serves.
@@ -94,7 +94,7 @@ func (s *Server) Inflight() int { return len(s.inflight) }
 func (s *Server) Store() *auth.Store { return s.snap.Load().store }
 
 // KeyActive reports whether a key record is still in force unchanged in
-// the current key store, so attached agents can be re-checked after a
+// the current key store, so attached connectors can be re-checked after a
 // reload (PLAN §104).
 func (s *Server) KeyActive(k *auth.Key) bool { return s.snap.Load().store.Active(k) }
 
@@ -239,7 +239,7 @@ func (c *committedWriter) Flush() {
 	}
 }
 
-// Hijack forwards connection hijacking, which the agent attach upgrade
+// Hijack forwards connection hijacking, which the connector attach upgrade
 // needs.
 func (c *committedWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if h, ok := c.ResponseWriter.(http.Hijacker); ok {
@@ -345,14 +345,14 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		return
 	}
 
-	// Agent keys attach agents and do nothing else (PLAN §104); every
+	// Connector keys attach connectors and do nothing else (PLAN §104); every
 	// other route rejects them exactly like an unknown key, and the
 	// attach path accepts nothing but them.
-	if r.URL.Path == agent.AttachPath {
+	if r.URL.Path == connector.AttachPath {
 		s.handleAttach(w, r, key, remote)
 		return
 	}
-	if key.IsAgent() {
+	if key.IsConnector() {
 		w.Header().Set("Connection", "close")
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return

@@ -336,11 +336,11 @@ func TestKeyParseFlagsErrors(t *testing.T) {
 		{"negative infinite rps", "create", []string{"x", "-models", "m", "-requests-per-second", "-Inf"}},
 		{"negative burst", "create", []string{"x", "-models", "m", "-burst", "-1"}},
 		{"unexpected positional", "create", []string{"x", "-models", "m", "extra"}},
-		{"register without agent", "create", []string{"x", "-register", "m1"}},
-		{"register empty alias", "create", []string{"x", "-agent", "lab", "-register", "m1="}},
-		{"register slash under *", "create", []string{"x", "-agent", "*", "-register", "org/m1"}},
-		{"register duplicate alias", "create", []string{"x", "-agent", "lab", "-register", "m1=a,m2=a"}},
-		{"register only commas", "create", []string{"x", "-agent", "lab", "-register", ",,"}},
+		{"register without connector", "create", []string{"x", "-register", "m1"}},
+		{"register empty alias", "create", []string{"x", "-connector", "lab", "-register", "m1="}},
+		{"register slash under *", "create", []string{"x", "-connector", "*", "-register", "org/m1"}},
+		{"register duplicate alias", "create", []string{"x", "-connector", "lab", "-register", "m1=a,m2=a"}},
+		{"register only commas", "create", []string{"x", "-connector", "lab", "-register", ",,"}},
 		{"missing id", "revoke", nil},
 		{"missing id enable", "enable", nil},
 		{"missing id disable", "disable", nil},
@@ -387,21 +387,21 @@ func TestKeyParseFlagsValid(t *testing.T) {
 	}
 }
 
-// --register parses ID and ID=ALIAS entries for an agent key.
+// --register parses ID and ID=ALIAS entries for a connector key.
 func TestKeyParseFlagsRegister(t *testing.T) {
-	c, code := keyParseFlags("create", []string{"ollama_a", "-agent", "*", "-register", "qwen3-coder:30b=coder, gpt-oss:20b ,org/m2=m2"})
+	c, code := keyParseFlags("create", []string{"ollama_a", "-connector", "*", "-register", "qwen3-coder:30b=coder, gpt-oss:20b ,org/m2=m2"})
 	if code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
-	want := []auth.AgentModel{{ID: "qwen3-coder:30b", As: "coder"}, {ID: "gpt-oss:20b"}, {ID: "org/m2", As: "m2"}}
+	want := []auth.ConnectorModel{{ID: "qwen3-coder:30b", As: "coder"}, {ID: "gpt-oss:20b"}, {ID: "org/m2", As: "m2"}}
 	if !slices.Equal(c.register, want) {
 		t.Fatalf("register = %+v, want %+v", c.register, want)
 	}
-	if got := agentAccess("*", c.register); got != "coder (qwen3-coder:30b), gpt-oss:20b, m2 (org/m2)" {
-		t.Fatalf("agentAccess = %q", got)
+	if got := connectorAccess("*", c.register); got != "coder (qwen3-coder:30b), gpt-oss:20b, m2 (org/m2)" {
+		t.Fatalf("connectorAccess = %q", got)
 	}
-	if got := agentAccess("lab", nil); got != "models under lab/" {
-		t.Fatalf("agentAccess without register = %q", got)
+	if got := connectorAccess("lab", nil); got != "models under lab/" {
+		t.Fatalf("connectorAccess without register = %q", got)
 	}
 }
 

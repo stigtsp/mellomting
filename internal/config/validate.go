@@ -42,7 +42,7 @@ const (
 	// an ordinary HTTP service. A healthy single-GPU model spends tens
 	// of seconds on admission and long-context prefill before it can
 	// emit a response header, so the header bound has to cover queueing
-	// plus prefill; a 30s bound turned healthy 40-160 KB agent requests
+	// plus prefill; a 30s bound turned healthy 40-160 KB connector requests
 	// into 504s at exactly 30.0s while the backend was still making
 	// progress, and the retries that provoked deepened the overload.
 	//
@@ -56,20 +56,20 @@ const (
 	defaultHeaderTimeout    = 300 * time.Second
 	defaultRequestTimeout   = 30 * time.Minute
 	defaultBackendQueueSize = 32
-	// No agent client waits ten minutes to be forwarded, so the back
+	// No connector client waits ten minutes to be forwarded, so the back
 	// half of the wait the incident report proposed would hold global
 	// and per-key in-flight slots for requests nobody will read. Two
 	// minutes still absorbs bursts far beyond the 5s that caused the
 	// 504 wave, while bounding what one wedged backend can hold.
 	defaultQueueTimeout = 120 * time.Second
-	// defaultAgentStreamIdleTimeout is longer than a configured server's
+	// defaultConnectorStreamIdleTimeout is longer than a configured server's
 	// default: attached servers are often single-GPU hosts serving long
 	// contexts, where a request paused under KV-cache pressure (SGLang
 	// retraction) is silent for minutes while healthy. Twice the header
 	// bound, which covers the same queueing before a response starts: a
 	// stream already running has more context held, so a longer pause.
-	defaultAgentStreamIdleTimeout = 10 * time.Minute
-	defaultMaxConcurrency         = 8
+	defaultConnectorStreamIdleTimeout = 10 * time.Minute
+	defaultMaxConcurrency             = 8
 
 	// A decision server answers in milliseconds, not minutes
 	// (SYSTEMONE_PLAN §D11): the bounds a non-streaming call waits on
@@ -111,12 +111,12 @@ const (
 	defaultAffinityTTL        = 2 * time.Hour
 	defaultMaxAffinityEntries = 10000
 
-	defaultAgentMaxAttachments       = 16
-	defaultAgentMaxAttachmentsPerKey = 8
-	defaultAgentMaxModels            = 16
-	defaultAgentMaxQuotaTokens       = 262144
-	maxAgentAttachments              = 256
-	maxAgentModels                   = 256
+	defaultConnectorMaxAttachments       = 16
+	defaultConnectorMaxAttachmentsPerKey = 8
+	defaultConnectorMaxModels            = 16
+	defaultConnectorMaxQuotaTokens       = 262144
+	maxConnectorAttachments              = 256
+	maxConnectorModels                   = 256
 
 	defaultRetryMaxAttempts    = 1
 	defaultRetryMaxAttemptsMax = 8
@@ -197,17 +197,17 @@ func applyDefaults(c *Config, dir string) {
 	c.Retry.InitialBackoff = cmp.Or(c.Retry.InitialBackoff, Duration(defaultRetryInitialBackoff))
 	c.Retry.MaxBackoff = cmp.Or(c.Retry.MaxBackoff, Duration(defaultRetryMaxBackoff))
 
-	// Agent limits default only when agents are enabled, like
-	// accounting: validate rejects them when agents are off.
-	if a := &c.Agents; a.Enabled {
-		a.MaxAttachments = cmp.Or(a.MaxAttachments, defaultAgentMaxAttachments)
-		a.MaxAttachmentsPerKey = cmp.Or(a.MaxAttachmentsPerKey, min(defaultAgentMaxAttachmentsPerKey, a.MaxAttachments))
+	// Connector limits default only when connectors are enabled, like
+	// accounting: validate rejects them when connectors are off.
+	if a := &c.Connectors; a.Enabled {
+		a.MaxAttachments = cmp.Or(a.MaxAttachments, defaultConnectorMaxAttachments)
+		a.MaxAttachmentsPerKey = cmp.Or(a.MaxAttachmentsPerKey, min(defaultConnectorMaxAttachmentsPerKey, a.MaxAttachments))
 		a.MaxConcurrency = cmp.Or(a.MaxConcurrency, defaultMaxConcurrency)
-		a.MaxModels = cmp.Or(a.MaxModels, defaultAgentMaxModels)
+		a.MaxModels = cmp.Or(a.MaxModels, defaultConnectorMaxModels)
 		a.QueueSize = cmp.Or(a.QueueSize, defaultBackendQueueSize)
 		a.QueueTimeout = cmp.Or(a.QueueTimeout, Duration(defaultQueueTimeout))
-		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultAgentStreamIdleTimeout))
-		a.MaxQuotaTokens = cmp.Or(a.MaxQuotaTokens, defaultAgentMaxQuotaTokens)
+		a.StreamIdleTimeout = cmp.Or(a.StreamIdleTimeout, Duration(defaultConnectorStreamIdleTimeout))
+		a.MaxQuotaTokens = cmp.Or(a.MaxQuotaTokens, defaultConnectorMaxQuotaTokens)
 	}
 
 	for name, b := range c.Backends {
@@ -254,10 +254,10 @@ func validate(c *Config) error {
 	errs = append(errs, validateShutdown(&c.Shutdown)...)
 	errs = append(errs, validateResponses(&c.Responses)...)
 	errs = append(errs, validateRetry(&c.Retry)...)
-	errs = append(errs, validateAgents(&c.Agents)...)
+	errs = append(errs, validateConnectors(&c.Connectors)...)
 	// Nothing to serve is fine for an edge of attached models only, and
 	// for a daemon that serves no clients.
-	optional := c.Agents.Enabled || !c.ServesClients()
+	optional := c.Connectors.Enabled || !c.ServesClients()
 	errs = append(errs, validateBackends(c.Backends, c.Security.BackendNetwork, optional)...)
 	errs = append(errs, validateModels(c.Models, c.Backends, optional)...)
 
@@ -874,92 +874,92 @@ func validateResponses(r *Responses) []string {
 	return errs
 }
 
-func validateAgents(a *Agents) []string {
+func validateConnectors(a *Connectors) []string {
 	if !a.Enabled {
 		if a.MaxAttachments != 0 || a.MaxAttachmentsPerKey != 0 || a.MaxConcurrency != 0 || a.MaxModels != 0 ||
 			a.QueueSize != 0 || a.QueueTimeout != 0 || a.StreamIdleTimeout != 0 || a.MaxQuotaTokens != 0 {
-			return []string{"agents: limits are set but agents.enabled is false"}
+			return []string{"connectors: limits are set but connectors.enabled is false"}
 		}
 		return nil
 	}
 	var errs []string
-	if a.MaxAttachments < 1 || a.MaxAttachments > maxAgentAttachments {
-		errs = append(errs, fmt.Sprintf("agents.max_attachments: must be between 1 and %d, got %d", maxAgentAttachments, a.MaxAttachments))
+	if a.MaxAttachments < 1 || a.MaxAttachments > maxConnectorAttachments {
+		errs = append(errs, fmt.Sprintf("connectors.max_attachments: must be between 1 and %d, got %d", maxConnectorAttachments, a.MaxAttachments))
 	}
 	if a.MaxAttachmentsPerKey < 1 || a.MaxAttachmentsPerKey > a.MaxAttachments {
-		errs = append(errs, fmt.Sprintf("agents.max_attachments_per_key: must be between 1 and max_attachments (%d), got %d", a.MaxAttachments, a.MaxAttachmentsPerKey))
+		errs = append(errs, fmt.Sprintf("connectors.max_attachments_per_key: must be between 1 and max_attachments (%d), got %d", a.MaxAttachments, a.MaxAttachmentsPerKey))
 	}
 	if a.MaxConcurrency < 1 || a.MaxConcurrency > maxServerConcurrency {
-		errs = append(errs, fmt.Sprintf("agents.max_concurrency: must be between 1 and %d, got %d", maxServerConcurrency, a.MaxConcurrency))
+		errs = append(errs, fmt.Sprintf("connectors.max_concurrency: must be between 1 and %d, got %d", maxServerConcurrency, a.MaxConcurrency))
 	}
 	if a.QueueSize < 1 || a.QueueSize > maxServerQueueSize {
-		errs = append(errs, fmt.Sprintf("agents.queue_size: must be between 1 and %d, got %d", maxServerQueueSize, a.QueueSize))
+		errs = append(errs, fmt.Sprintf("connectors.queue_size: must be between 1 and %d, got %d", maxServerQueueSize, a.QueueSize))
 	}
 	if d := a.QueueTimeout.Duration(); d <= 0 || d > defaultRequestTimeout {
-		errs = append(errs, fmt.Sprintf("agents.queue_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
+		errs = append(errs, fmt.Sprintf("connectors.queue_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
 	}
 	if d := a.StreamIdleTimeout.Duration(); d <= 0 || d > defaultRequestTimeout {
-		errs = append(errs, fmt.Sprintf("agents.stream_idle_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
+		errs = append(errs, fmt.Sprintf("connectors.stream_idle_timeout: must be > 0 and at most request_timeout (%s), got %s", defaultRequestTimeout, d))
 	}
-	if a.MaxModels < 1 || a.MaxModels > maxAgentModels {
-		errs = append(errs, fmt.Sprintf("agents.max_models: must be between 1 and %d, got %d", maxAgentModels, a.MaxModels))
+	if a.MaxModels < 1 || a.MaxModels > maxConnectorModels {
+		errs = append(errs, fmt.Sprintf("connectors.max_models: must be between 1 and %d, got %d", maxConnectorModels, a.MaxModels))
 	}
 	if a.MaxQuotaTokens < 1 {
-		errs = append(errs, fmt.Sprintf("agents.max_quota_tokens: must be > 0, got %d", a.MaxQuotaTokens))
+		errs = append(errs, fmt.Sprintf("connectors.max_quota_tokens: must be > 0, got %d", a.MaxQuotaTokens))
 	}
 	return errs
 }
 
-// AgentBackend is the backend configuration an attached agent is served
-// under: the agents block's admission cap, queue and stream idle bound,
+// ConnectorBackend is the backend configuration an attached connector is served
+// under: the connectors block's admission cap, queue and stream idle bound,
 // and the static timeouts every configured backend gets. Only those fields
-// matter: an agent is reached over its own connection, so nothing is
+// matter: a connector is reached over its own connection, so nothing is
 // dialed, and the base URL only supplies the scheme the transport needs.
-func AgentBackend(a Agents) Backend {
+func ConnectorBackend(a Connectors) Backend {
 	return Backend{
-		BaseURL:           "http://agent.invalid",
+		BaseURL:           "http://connector.invalid",
 		HeaderTimeout:     Duration(defaultHeaderTimeout),
 		RequestTimeout:    Duration(defaultRequestTimeout),
-		StreamIdleTimeout: cmp.Or(a.StreamIdleTimeout, Duration(defaultAgentStreamIdleTimeout)),
+		StreamIdleTimeout: cmp.Or(a.StreamIdleTimeout, Duration(defaultConnectorStreamIdleTimeout)),
 		MaxConcurrency:    a.MaxConcurrency,
 		QueueSize:         a.QueueSize,
 		QueueTimeout:      a.QueueTimeout,
 	}
 }
 
-// AgentNamespaceWildcard lets an agent key register models under the
+// ConnectorNamespaceWildcard lets a connector key register models under the
 // names its server advertises, without a namespace prefix.
-const AgentNamespaceWildcard = "*"
+const ConnectorNamespaceWildcard = "*"
 
-// agentNamespacePattern is the grammar of an agent key's namespace: the
-// first segment of every public name the key's agents register.
-var agentNamespacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+// connectorNamespacePattern is the grammar of a connector key's namespace: the
+// first segment of every public name the key's connectors register.
+var connectorNamespacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 
-// ValidateAgentNamespace checks an agent key's namespace.
-func ValidateAgentNamespace(ns string) error {
-	if ns == AgentNamespaceWildcard || agentNamespacePattern.MatchString(ns) {
+// ValidateConnectorNamespace checks a connector key's namespace.
+func ValidateConnectorNamespace(ns string) error {
+	if ns == ConnectorNamespaceWildcard || connectorNamespacePattern.MatchString(ns) {
 		return nil
 	}
-	return errors.New("invalid agent namespace: use 1-64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, or * for no prefix")
+	return errors.New("invalid connector namespace: use 1-64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, or * for no prefix")
 }
 
-// AgentModelName is the public name an attached model is served under:
+// ConnectorModelName is the public name an attached model is served under:
 // "<namespace>/<advertised id>", or the advertised id itself for the
 // wildcard namespace.
-func AgentModelName(ns, id string) string {
-	if ns == AgentNamespaceWildcard {
+func ConnectorModelName(ns, id string) string {
+	if ns == ConnectorNamespaceWildcard {
 		return id
 	}
 	return ns + "/" + id
 }
 
-// ValidAgentModelID narrows discovery's ID rules for attached models to
+// ValidConnectorModelID narrows discovery's ID rules for attached models to
 // the ASCII characters ids use in practice (vLLM, NIM, llama.cpp,
-// Ollama): an agent's operator is not the edge's, and Unicode would let
+// Ollama): a connector's operator is not the edge's, and Unicode would let
 // it register lookalikes of other models' names (PLAN §104.6). Aliases
-// in an agent key's register list follow the same rule.
-func ValidAgentModelID(id string) bool {
-	if id == "" || len(id) > maxAgentModelIDBytes {
+// in a connector key's register list follow the same rule.
+func ValidConnectorModelID(id string) bool {
+	if id == "" || len(id) > maxConnectorModelIDBytes {
 		return false
 	}
 	for i := range len(id) {
@@ -974,32 +974,32 @@ func ValidAgentModelID(id string) bool {
 	return true
 }
 
-// maxAgentModelIDBytes bounds an advertised id or alias (PLAN §104.4).
-const maxAgentModelIDBytes = 256
+// maxConnectorModelIDBytes bounds an advertised id or alias (PLAN §104.4).
+const maxConnectorModelIDBytes = 256
 
-// MaxAgentRegister bounds an agent key's register list.
-const MaxAgentRegister = maxAgentModels
+// MaxConnectorRegister bounds a connector key's register list.
+const MaxConnectorRegister = maxConnectorModels
 
-// AgentRegisteredName is the public name for one entry of an agent key's
+// ConnectorRegisteredName is the public name for one entry of a connector key's
 // register list (PLAN §104.4): the alias when set, else the advertised
 // id, under the key's namespace. The alias is a bare name (no "/"), and
 // under the wildcard namespace the result may not contain "/" either,
 // so a list cannot reach into another namespace.
-func AgentRegisteredName(ns, id, alias string) (string, error) {
-	if !ValidAgentModelID(id) {
+func ConnectorRegisteredName(ns, id, alias string) (string, error) {
+	if !ValidConnectorModelID(id) {
 		return "", fmt.Errorf("register id %q: use 1-256 ASCII letters, digits or ._:@+/-", id)
 	}
 	base := id
 	if alias != "" {
-		if !ValidAgentModelID(alias) || strings.Contains(alias, "/") {
+		if !ValidConnectorModelID(alias) || strings.Contains(alias, "/") {
 			return "", fmt.Errorf("register alias %q: use 1-256 ASCII letters, digits or ._:@+- (no /)", alias)
 		}
 		base = alias
 	}
-	if ns == AgentNamespaceWildcard && strings.Contains(base, "/") {
-		return "", fmt.Errorf("register id %q: a * agent key cannot register names containing /; give it an alias", id)
+	if ns == ConnectorNamespaceWildcard && strings.Contains(base, "/") {
+		return "", fmt.Errorf("register id %q: a * connector key cannot register names containing /; give it an alias", id)
 	}
-	public := AgentModelName(ns, base)
+	public := ConnectorModelName(ns, base)
 	if err := ValidateModelName(public); err != nil {
 		return "", fmt.Errorf("register %q: %v", base, err)
 	}
@@ -1019,7 +1019,7 @@ func validateRetry(r *Retry) []string {
 	return errs
 }
 
-// validateBackends checks the configured backends. With agents enabled
+// validateBackends checks the configured backends. With connectors enabled
 // there may be none: an edge can serve attached models only.
 func validateBackends(backends map[string]Backend, bn BackendNetwork, optional bool) []string {
 	var errs []string

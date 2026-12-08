@@ -160,21 +160,24 @@ type sourceModel struct {
 // separate unexported type, so no source-only state leaks into the public
 // Config value.
 type sourceDoc struct {
-	Version    int                     `yaml:"version"`
-	Server     Server                  `yaml:"server"`
-	Auth       Auth                    `yaml:"auth"`
-	Security   Security                `yaml:"security"`
-	Logging    Logging                 `yaml:"logging"`
-	Accounting Accounting              `yaml:"accounting"`
-	Limits     Limits                  `yaml:"limits"`
-	Shutdown   Shutdown                `yaml:"shutdown"`
-	Responses  Responses               `yaml:"responses"`
-	Retry      Retry                   `yaml:"retry"`
-	Routing    Routing                 `yaml:"routing,omitempty"`
-	Agents     Agents                  `yaml:"agents,omitempty"`
-	Attach     *Attach                 `yaml:"attach,omitempty"`
-	Servers    map[string]sourceServer `yaml:"servers"`
-	Models     map[string]sourceModel  `yaml:"models"`
+	Version    int        `yaml:"version"`
+	Server     Server     `yaml:"server"`
+	Auth       Auth       `yaml:"auth"`
+	Security   Security   `yaml:"security"`
+	Logging    Logging    `yaml:"logging"`
+	Accounting Accounting `yaml:"accounting"`
+	Limits     Limits     `yaml:"limits"`
+	Shutdown   Shutdown   `yaml:"shutdown"`
+	Responses  Responses  `yaml:"responses"`
+	Retry      Retry      `yaml:"retry"`
+	Routing    Routing    `yaml:"routing,omitempty"`
+	Connectors Connectors `yaml:"connectors,omitempty"`
+	// Agents is connectors under the feature's former name, read so a
+	// configuration written before the rename still loads.
+	Agents  *Connectors             `yaml:"agents,omitempty"`
+	Attach  *Attach                 `yaml:"attach,omitempty"`
+	Servers map[string]sourceServer `yaml:"servers"`
+	Models  map[string]sourceModel  `yaml:"models"`
 }
 
 // defaultBackendName derives the synthetic internal backend name for a
@@ -199,6 +202,12 @@ func normalizeSource(doc sourceDoc) (*Config, error) {
 // test the generated-name collision path without mutating package state.
 func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server string) string) (*Config, error) {
 	var errs []string
+	if doc.Agents != nil {
+		if doc.Connectors != (Connectors{}) {
+			errs = append(errs, "agents: the former name of connectors; give only connectors")
+		}
+		doc.Connectors = *doc.Agents
+	}
 	cfg := &Config{
 		Version:    doc.Version,
 		Server:     doc.Server,
@@ -211,7 +220,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		Responses:  doc.Responses,
 		Retry:      doc.Retry,
 		Routing:    doc.Routing,
-		Agents:     doc.Agents,
+		Connectors: doc.Connectors,
 		Attach:     doc.Attach,
 		Backends:   make(map[string]Backend, len(doc.Servers)),
 		Models:     make(map[string]Model, len(doc.Models)),
@@ -221,10 +230,10 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	errs = append(errs, bad...)
 
 	referenced := make(map[string]bool, len(doc.Servers))
-	// With agents enabled, an edge may serve only attached models; a
+	// With connectors enabled, an edge may serve only attached models; a
 	// daemon that attaches serves no clients at all.
 	errs = append(errs, attachExcludes(doc)...)
-	needModels := !doc.Agents.Enabled && doc.Attach == nil
+	needModels := !doc.Connectors.Enabled && doc.Attach == nil
 	if len(doc.Servers) == 0 && needModels {
 		errs = append(errs, "servers: at least one server is required")
 	}
@@ -350,7 +359,7 @@ type effectiveDoc struct {
 	Responses  *Responses                 `yaml:"responses,omitempty"`
 	Retry      *Retry                     `yaml:"retry,omitempty"`
 	Routing    *Routing                   `yaml:"routing,omitempty"`
-	Agents     *Agents                    `yaml:"agents,omitempty"`
+	Connectors *Connectors                `yaml:"connectors,omitempty"`
 	Attach     *Attach                    `yaml:"attach,omitempty"`
 	Servers    map[string]effectiveServer `yaml:"servers,omitempty"`
 	Models     map[string]effectiveModel  `yaml:"models,omitempty"`
@@ -416,15 +425,15 @@ func effectiveSource(doc sourceDoc, cfg *Config) effectiveDoc {
 		Responses:  &cfg.Responses,
 		Retry:      &cfg.Retry,
 		Routing:    &cfg.Routing,
-		Agents:     effectiveAgents(cfg.Agents),
+		Connectors: effectiveConnectors(cfg.Connectors),
 		Servers:    servers,
 		Models:     models,
 	}
 }
 
-// effectiveAgents omits the agents block when agents are disabled, so a
+// effectiveConnectors omits the connectors block when connectors are disabled, so a
 // configuration that never mentions them shows none.
-func effectiveAgents(a Agents) *Agents {
+func effectiveConnectors(a Connectors) *Connectors {
 	if !a.Enabled {
 		return nil
 	}

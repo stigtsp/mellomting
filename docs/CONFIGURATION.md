@@ -241,42 +241,45 @@ routing:
   session_affinity: false
 ```
 
-## Agents
+## Connectors
 
-An agent attaches an inference server the proxy cannot reach, for example a
+A connector attaches an inference server the proxy cannot reach, for example a
 GPU instance without inbound access, by dialing out to the proxy. The models
 it advertises are registered under its key's namespace; no configuration
-change or restart is needed per model. `agents.enabled: true` is enough; the
-other keys, shown with their defaults, bound what agents may take:
+change or restart is needed per model. `connectors.enabled: true` is enough; the
+other keys, shown with their defaults, bound what connectors may take:
 
 ```yaml
-agents:
+connectors:
   enabled: true
-  max_attachments: 16          # concurrently attached agents, all keys
-  max_attachments_per_key: 8   # one agent key's share
-  max_concurrency: 8           # requests forwarded at once per agent; an agent may ask for fewer
-  queue_size: 32               # requests waiting for a slot, per agent
+  max_attachments: 16          # concurrently attached connectors, all keys
+  max_attachments_per_key: 8   # one connector key's share
+  max_concurrency: 8           # requests forwarded at once per connector; a connector may ask for fewer
+  queue_size: 32               # requests waiting for a slot, per connector
   queue_timeout: 120s          # longest wait for a slot
   stream_idle_timeout: 10m     # longest gap between a stream's events, at most 30m
-  max_models: 16               # models one agent may register; more refuses the attach
-  max_quota_tokens: 262144   # most one request to an attached model counts against a client's quota
+  max_models: 16               # models one connector may register; more refuses the attach
+  max_quota_tokens: 262144     # most one request to an attached model counts against a client's quota
 ```
 
-With agents enabled, `servers` and `models` may be omitted, and the proxy
+With connectors enabled, `servers` and `models` may be omitted, and the proxy
 serves attached models only. Configured models take precedence over
-attached ones with the same name. See [Operations](OPERATIONS.md#agents) for
-keys and setting up an agent host, and PLAN §104 for the design.
+attached ones with the same name. See [Operations](OPERATIONS.md#connectors) for
+keys and setting up a connector host, and PLAN §104 for the design.
+
+Connectors were called agents before: `agents:` here and `agent:` on a key
+in the users file still load.
 
 ## Attach
 
-`attach` makes the daemon the other end: an agent that dials an edge with
-an agent key and serves the edge's requests from local inference servers.
+`attach` makes the daemon the other end: a connector that dials an edge with
+a connector key and serves the edge's requests from local inference servers.
 `mellomting init --edge` writes it:
 
 ```yaml
 attach:
   edge: https://edge.example.org
-  key_file: /etc/mellomting/agent.key
+  key_file: /etc/mellomting/connector.key
   servers: ["http://127.0.0.1:8000"]
   # backend_key_file: /etc/mellomting/backend.key   # bearer token for the servers
   # ca_file: /etc/mellomting/edge-ca.pem            # CAs for the edge (default: system roots)
@@ -288,8 +291,8 @@ attach:
 
 `max_concurrency` tells the edge how many requests each server takes at
 once, so the edge queues the rest instead of crowding a small GPU. The
-edge admits no more than that or its own `agents.max_concurrency`. Unset,
-the agent asks each server when it attaches: SGLang reports
+edge admits no more than that or its own `connectors.max_concurrency`. Unset,
+the connector asks each server when it attaches: SGLang reports
 `max_running_requests` and llama.cpp its slots (`--parallel`). vLLM and
 Ollama report nothing usable (`--max-num-seqs` and `OLLAMA_NUM_PARALLEL`
 are not exposed), so their servers get the edge's setting unless this is
@@ -298,11 +301,11 @@ set. With `metrics: false` the server is not asked.
 `gpus` (on unless `metrics: false`) sends the host's GPU figures with the
 servers' load reports: busy, memory, temperature, power, clocks, why
 clocks are held down, ECC errors and the driver's version, read from
-`nvidia-smi` when it is on `PATH`. The agent starts it once, before the
+`nvidia-smi` when it is on `PATH`. The connector starts it once, before the
 sandbox, and reads its loop output; a host without it logs nothing above
 debug, and a broken one (a driver upgraded without a reboot reports
 "Driver/library version mismatch") is one warning at startup. A child
-that exits is not started again until the agent restarts. The shipped
+that exits is not started again until the connector restarts. The shipped
 systemd unit leaves `/dev` visible (`PrivateDevices=no`) for it.
 
 Run as anyone but root, `init --edge` writes these files under

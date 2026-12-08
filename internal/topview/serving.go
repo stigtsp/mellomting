@@ -33,7 +33,7 @@ type replica struct {
 	model string
 	sev   int
 	state cell
-	kind  string // what state says: "cool", "agent", "fail", "load" or "ok"
+	kind  string // what state says: "cool", "connector", "fail", "load" or "ok"
 }
 
 type serving struct {
@@ -100,8 +100,8 @@ func replicaState(m *Model, r replica) (cell, int, string) {
 			return styled("cool "+dur(d), bad), sevBad, "cool"
 		}
 	}
-	if a := r.s.agent; a != nil && a.State != "" && a.State != "serving" {
-		return styled(a.State, warn), max(sev, sevWarn), "agent"
+	if a := r.s.connector; a != nil && a.State != "" && a.State != "serving" {
+		return styled(a.State, warn), max(sev, sevWarn), "connector"
 	}
 	if n := m.perMin(r.hist(m), failed); n > 0 {
 		return styled(num(n)+" fail/m", bad), sevBad, "fail"
@@ -208,11 +208,11 @@ func hitCell(m *Model, s server) cell {
 	return txt(fmt.Sprintf("%.0f%%", 100*m.perMin(h, cacheHit)/q))
 }
 
-// replicaName is a server as a replica row names it: ⇄ for an agent, ∘
+// replicaName is a server as a replica row names it: ⇄ for a connector, ∘
 // when its figures are shared with other models.
 func (m *Model) replicaName(s server) string {
 	name := m.serverT(s.name)
-	if s.kind == "agent" {
+	if s.kind == "connector" {
 		name += " ⇄"
 	}
 	if len(s.models) > 1 {
@@ -306,20 +306,20 @@ func (m *Model) modelLine(g serving) row {
 }
 
 // state sums what a folded model's servers report: failures a minute
-// across them, then how many are cooling down, in another agent state,
+// across them, then how many are cooling down, in another connector state,
 // or under load; "ok" when none is. Which server it is shows when the
 // model is opened.
 func (g serving) state(m *Model) cell {
 	var fails float64
 	cooling, busy := 0, 0
-	agents := map[string]int{}
+	connectors := map[string]int{}
 	for _, r := range g.reps {
 		fails += m.perMin(r.hist(m), failed)
 		switch r.kind {
 		case "cool":
 			cooling++
-		case "agent", "gpu":
-			agents[r.state.text]++
+		case "connector", "gpu":
+			connectors[r.state.text]++
 		case "load":
 			busy++
 		}
@@ -339,8 +339,8 @@ func (g serving) state(m *Model) cell {
 		parts = append(parts, fmt.Sprintf("%d cooling", cooling))
 		worse(bad)
 	}
-	for _, k := range slices.Sorted(maps.Keys(agents)) {
-		parts = append(parts, fmt.Sprintf("%d %s", agents[k], k))
+	for _, k := range slices.Sorted(maps.Keys(connectors)) {
+		parts = append(parts, fmt.Sprintf("%d %s", connectors[k], k))
 		worse(warn)
 	}
 	if busy > 0 {

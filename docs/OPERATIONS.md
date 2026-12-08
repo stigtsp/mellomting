@@ -67,7 +67,7 @@ daemon at login.
 
 ### macOS with launchd
 
-The daemon, proxy or agent, runs as the logged-in user. Download
+The daemon, proxy or connector, runs as the logged-in user. Download
 `mellomting-darwin-arm64` and `SHA256SUMS` from the release, then:
 
 ```sh
@@ -118,27 +118,27 @@ An upgrade restarts a running service. Removing the package keeps
 `/etc/mellomting`; purging deletes the configuration, auth files, state,
 and accounting log, but keeps the service account.
 
-## Agents
+## Connectors
 
-With `agents.enabled: true` (see [Configuration](CONFIGURATION.md#agents)),
-remote inference servers attach themselves. `init --agents` writes it, and
-needs no `--server` for an edge that agents alone serve; `--host` names the
+With `connectors.enabled: true` (see [Configuration](CONFIGURATION.md#connectors)),
+remote inference servers attach themselves. `init --connectors` writes it, and
+needs no `--server` for an edge that connectors alone serve; `--host` names the
 edge and `--acme` obtains its certificates, listening on `:443`:
 
 ```sh
-sudo mellomting init --agents --host edge.example.org --acme
+sudo mellomting init --connectors --host edge.example.org --acme
 ```
 
-On the edge, create one agent key per deployment, and client keys for the
+On the edge, create one connector key per deployment, and client keys for the
 namespace:
 
 ```sh
-AGENT_KEY=$(mellomting key create gpu_lab --agent lab --expires 2027-01-01)
+CONNECTOR_KEY=$(mellomting key create gpu_lab --connector lab --expires 2027-01-01)
 mellomting key create alice --models 'lab/*'
 ```
 
-An agent key does nothing but attach: every other route rejects it. Its
-namespace is the first segment of every model its agents register, so a
+A connector key does nothing but attach: every other route rejects it. Its
+namespace is the first segment of every model its connectors register, so a
 server advertising `qwen3` appears as `lab/qwen3`.
 
 Next to the inference server, install Mellomting as on the edge and let
@@ -146,30 +146,30 @@ Next to the inference server, install Mellomting as on the edge and let
 clients:
 
 ```sh
-echo "$AGENT_KEY" | sudo mellomting init --edge https://edge.example.org \
+echo "$CONNECTOR_KEY" | sudo mellomting init --edge https://edge.example.org \
   --server http://127.0.0.1:8000
 sudo systemctl enable --now mellomting
 ```
 
 `init --edge` reads the key from standard input and checks it with the edge
-before writing anything, then writes `/etc/mellomting/agent.key` and a
+before writing anything, then writes `/etc/mellomting/connector.key` and a
 `config.yaml` with an `attach` section (see
 [Configuration](CONFIGURATION.md#attach)). The edge must be `https://`
-unless it is a loopback IP address. The agent dials out over the edge's
+unless it is a loopback IP address. The connector dials out over the edge's
 normal listener, so the server needs no inbound access. Its models appear
 in the edge's `/v1/models` and leave when it disconnects.
 
-The agent waits for its server, detaches while the server is down, and
-reconnects by itself after a network or edge failure. `mellomting agent
+The connector waits for its server, detaches while the server is down, and
+reconnects by itself after a network or edge failure. `mellomting connector
 check` tests the key and the servers without the daemon. To rotate the key,
-replace `agent.key` and restart the service. Revoking, disabling or
-expiring the key on the edge detaches its agents at once.
+replace `connector.key` and restart the service. Revoking, disabling or
+expiring the key on the edge detaches its connectors at once.
 
 Stopping the service drains: the edge stops routing to it at once, and
 in-flight streams get up to `shutdown.grace_period` (default 30s) to
 finish. Above 90 seconds, also raise the unit's `TimeoutStopSec`, or
-systemd kills the drain. While the only agent serving a model drains, new
-requests for that model get 404; run two agents per model for restarts
+systemd kills the drain. While the only connector serving a model drains, new
+requests for that model get 404; run two connectors per model for restarts
 without a gap.
 
 Less common:
@@ -179,64 +179,64 @@ Less common:
   token to the local servers, which the edge never sees; `--ca-file`
   verifies the edge against your own CA; `--insecure-edge` sends the key
   over plain http to an edge off loopback.
-- `--agent '*'` registers the advertised names unprefixed.
-- `--register ID[=ALIAS],...` narrows an agent key to the listed advertised
+- `--connector '*'` registers the advertised names unprefixed.
+- `--register ID[=ALIAS],...` narrows a connector key to the listed advertised
   ids, each optionally served under an alias: `mellomting key create
-  ollama_a --agent '*' --register qwen3-coder:30b=coder` serves that model
+  ollama_a --connector '*' --register qwen3-coder:30b=coder` serves that model
   as `coder`. Use it for servers that list everything they hold, such as
   Ollama. Unlisted models are ignored and do not count against
-  `agents.max_models`. An alias contains no `/`, and under `*` neither does
+  `connectors.max_models`. An alias contains no `/`, and under `*` neither does
   the served name.
-- The edge ends a stream that goes `agents.stream_idle_timeout` without an
+- The edge ends a stream that goes `connectors.stream_idle_timeout` without an
   event (`backend_stream_error` in the access log). Raise it for a server
   that pauses running requests while healthy, as SGLang does when its KV
   cache runs short.
-- A configured model on the edge wins over an agent's model of the same
-  name. When the edge registers none of an agent's models, the agent logs
+- A configured model on the edge wins over a connector's model of the same
+  name. When the edge registers none of a connector's models, the connector logs
   the edge's reason for each.
 - A TLS terminator or reverse proxy in front of the edge must pass HTTP/1.1
   `Upgrade` requests through. CDNs and WAFs may not: see
   `docs/AGENT_INTERMEDIARIES.md` (open problem).
 
-On the edge, `agent attached` and `agent detached` log lines give each
-agent's models, the detach reason and the requests served, and `mellomting
-top` has an agents table. Request log lines and accounting records name the
-agent as the backend (`agent-<key name>-<n>`). On the agent,
+On the edge, `connector attached` and `connector detached` log lines give each
+connector's models, the detach reason and the requests served, and `mellomting
+top` has a connectors table. Request log lines and accounting records name the
+connector as the backend (`connector-<key name>-<n>`). On the connector,
 `logging.level: debug` logs each relayed request's path, status, size and
 duration (never bodies).
 
-### Agent on macOS, without root
+### Connector on macOS, without root
 
 Follow [macOS with launchd](#macos-with-launchd), with `init --edge` in
 place of `init --server` and `key create`:
 
 ```sh
-echo "$AGENT_KEY" | mellomting init --edge https://edge.example.org \
+echo "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
   --server http://127.0.0.1:11434
 ```
 
-`init` writes the configuration and `agent.key` to `~/.config/mellomting`.
+`init` writes the configuration and `connector.key` to `~/.config/mellomting`.
 `--server` defaults to vLLM's port; on a Mac, Ollama listens on 11434, LM
 Studio on 1234, `llama-server` and `mlx_lm.server` on 8080. Any server that
-lists its models at `/v1/models` attaches. While the Mac sleeps the agent
+lists its models at `/v1/models` attaches. While the Mac sleeps the connector
 is gone from the edge, which returns 404 for models only it serves; it
 reattaches on wake.
 
 ### Scaling to hundreds of sessions
 
-One agent connection carries any number of concurrent streams. What limits
+One connector connection carries any number of concurrent streams. What limits
 concurrency is configuration; raise every layer a request passes through:
 
 | Layer | Setting | Default | For about 256 sessions |
 | --- | --- | --- | --- |
-| Agent | `agents.max_concurrency` (per attachment; match the engine, e.g. vLLM `--max-num-seqs`) | 8 | 256 |
-| Agent queue | `agents.queue_size`, `agents.queue_timeout` | 32, 120s | as needed for bursts above the cap |
+| Connector | `connectors.max_concurrency` (per attachment; match the engine, e.g. vLLM `--max-num-seqs`) | 8 | 256 |
+| Connector queue | `connectors.queue_size`, `connectors.queue_timeout` | 32, 120s | as needed for bursts above the cap |
 | Proxy | `server.max_inflight_requests` | 64 | 512 |
 | Client key | `key create --concurrent-requests` | 8 | 256 or more |
 | Burst of new requests | `limits.global_burst`, `limits.global_requests_per_second` | 200, 100/s | 1000, 500/s |
 | Burst per source address | `limits.preauth_burst`, `limits.preauth_requests_per_second` | 200, 100/s | 1000, 500/s |
 
-Above `agents.max_concurrency`, requests wait in the agent's queue; beyond
+Above `connectors.max_concurrency`, requests wait in the connector's queue; beyond
 the queue they get 503. A request over any other limit gets 429 or 503 at
 once.
 
@@ -255,7 +255,7 @@ is omitted when unknown:
 | `type` | the model's configured `type`: `generation`, `embedding` or `decision`; not on attached models |
 
 The edge reads its configured servers at startup and every minute, and
-agents report their own server's. vLLM and SGLang report the window; for
+connectors report their own server's. vLLM and SGLang report the window; for
 Ollama it is the model's `num_ctx`, else the window it is loaded with,
 never the larger trained maximum; for llama.cpp it is what one slot can
 use. A llama.cpp router lists only trained maximums, so its models have
@@ -365,13 +365,13 @@ explains the terms.
   `--enable-metrics`; `llama-server` started with `--metrics`) or
   `/api/ps` (Ollama); a server that publishes
   neither shows "no metrics". `metrics: false` on a server stops the
-  reads, and an agent's operator can refuse with `attach.metrics: false`.
-  An agent's server detail adds its host's GPUs (`attach.gpus`), one row
+  reads, and a connector's operator can refuse with `attach.metrics: false`.
+  A connector's server detail adds its host's GPUs (`attach.gpus`), one row
   each, with any GPU whose clocks are held down named below. A host runs
   one or more servers, each serving one or more models. Servers' `GPU`
   column sums a host's GPUs on its server's row; a host running several
   servers gets a row of its own above them, its GPUs in that row's
-  detail. Only agents say which machine they are on. When any server
+  detail. Only connectors say which machine they are on. When any server
   reports GPUs, Serving adds `GPU` (mean busy, the hottest GPU, `!` for
   clocks held down or ECC errors) and `PWR`; a held GPU stays marked for
   30 seconds, as the driver's reasons flap, and is an Attention line, as
@@ -382,7 +382,7 @@ explains the terms.
   what is wrong. A model's line sums its servers' slots. A server row
   shows its admission slots, its engine, its KV cache and the prefix-cache
   hit rate (`HIT`), and in `STATE` the one thing most worth knowing:
-  a cooldown, an agent state, failures, preempting, requests queued at
+  a cooldown, a connector state, failures, preempting, requests queued at
   the edge or waiting in the engine, a full server, else `ok`. Slots and
   engine figures belong to the whole server, so a server shared by models
   (`∘`) repeats them under each. When the panel is short, every model gets
@@ -403,7 +403,7 @@ explains the terms.
   count on the line below.
 - The Usage view reads the accounting log and its rotations directly, so
   run `top` as a user who can read it.
-- `r` (or `--redact`) masks IP addresses, key names and agent names for
+- `r` (or `--redact`) masks IP addresses, key names and connector names for
   screenshots, keeping each one's first character.
 - `--once`, or output that is not a terminal, prints plain text; `NO_COLOR`
   turns colour off.

@@ -10,26 +10,26 @@ import (
 	"mellomting/internal/discovery"
 )
 
-func agentsOnlyRouter(t *testing.T) *Router {
+func connectorsOnlyRouter(t *testing.T) *Router {
 	t.Helper()
-	r, err := New(&config.Config{Agents: config.Agents{Enabled: true}}, nil)
+	r, err := New(&config.Config{Connectors: config.Connectors{Enabled: true}}, nil)
 	if err != nil {
-		t.Fatalf("an agents-only router needs no static model: %v", err)
+		t.Fatalf("a connectors-only router needs no static model: %v", err)
 	}
 	return r
 }
 
 func TestDynamicModelsLifecycle(t *testing.T) {
-	r := agentsOnlyRouter(t)
-	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
+	r := connectorsOnlyRouter(t)
+	if err := r.AddDynamic("lab/m1", "connector-a", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-b", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
+	if err := r.AddDynamic("lab/m1", "connector-b", discovery.Model{ID: "m1"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
 	// Re-adding the same pair is a no-op, not a second replica.
-	_ = r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", "")
-	if err := r.AddDynamic("lab/m2", "agent-a", discovery.Model{ID: "m2"}, "k1", ""); err != nil {
+	_ = r.AddDynamic("lab/m1", "connector-a", discovery.Model{ID: "m1"}, "k1", "")
+	if err := r.AddDynamic("lab/m2", "connector-a", discovery.Model{ID: "m2"}, "k1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.List(); !slices.Equal(got, []string{"lab/m1", "lab/m2"}) {
@@ -38,7 +38,7 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 	if r.TypeOf("lab/m1") != "" {
 		t.Fatal("attached models have no type: the server decides which endpoints serve them")
 	}
-	if up, ok := r.UpstreamForModel("lab/m2", "agent-a"); !ok || up != "m2" {
+	if up, ok := r.UpstreamForModel("lab/m2", "connector-a"); !ok || up != "m2" {
 		t.Fatalf("UpstreamForModel = %q %v", up, ok)
 	}
 	seen := map[string]bool{}
@@ -49,23 +49,23 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 		}
 		seen[tg.Backend] = true
 	}
-	if tg, err := r.Select("lab/m1", []string{"agent-a"}, nil); err != nil || tg.Backend != "agent-b" {
+	if tg, err := r.Select("lab/m1", []string{"connector-a"}, nil); err != nil || tg.Backend != "connector-b" {
 		t.Fatalf("exclusion: %v %v", tg, err)
 	}
 
-	// In-flight selections can hold this snapshot while the agent detaches.
+	// In-flight selections can hold this snapshot while the connector detaches.
 	before, _ := r.lookup("lab/m1")
-	r.RemoveDynamic("agent-a")
-	if before.replicas[0].name != "agent-a" || before.replicas[1].name != "agent-b" {
+	r.RemoveDynamic("connector-a")
+	if before.replicas[0].name != "connector-a" || before.replicas[1].name != "connector-b" {
 		t.Fatalf("detaching changed an in-flight lookup: %v", before.replicas)
 	}
 	if r.Has("lab/m2") {
 		t.Fatal("a model whose only replica detached must disappear")
 	}
-	if tg, err := r.Select("lab/m1", nil, nil); err != nil || tg.Backend != "agent-b" {
+	if tg, err := r.Select("lab/m1", nil, nil); err != nil || tg.Backend != "connector-b" {
 		t.Fatalf("remaining replica: %v %v", tg, err)
 	}
-	r.RemoveDynamic("agent-b")
+	r.RemoveDynamic("connector-b")
 	if len(r.List()) != 0 || r.Has("lab/m1") {
 		t.Fatal("all attached models must be gone")
 	}
@@ -76,15 +76,15 @@ func TestDynamicModelsLifecycle(t *testing.T) {
 
 func TestDynamicCannotShadowStatic(t *testing.T) {
 	cfg := &config.Config{
-		Agents:   config.Agents{Enabled: true},
-		Backends: map[string]config.Backend{"b": {UpstreamModel: "m"}},
-		Models:   map[string]config.Model{"lab/m1": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b"}}}},
+		Connectors: config.Connectors{Enabled: true},
+		Backends:   map[string]config.Backend{"b": {UpstreamModel: "m"}},
+		Models:     map[string]config.Model{"lab/m1": {Type: "generation", Strategy: "single", Backends: []config.BackendRef{{Name: "b"}}}},
 	}
 	r, err := New(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.AddDynamic("lab/m1", "agent-a", discovery.Model{ID: "m1"}, "k1", ""); !errors.Is(err, ErrStaticModel) {
+	if err := r.AddDynamic("lab/m1", "connector-a", discovery.Model{ID: "m1"}, "k1", ""); !errors.Is(err, ErrStaticModel) {
 		t.Fatalf("got %v, want ErrStaticModel", err)
 	}
 	if tg, _ := r.Select("lab/m1", nil, nil); tg.Backend != "b" {
@@ -92,19 +92,19 @@ func TestDynamicCannotShadowStatic(t *testing.T) {
 	}
 }
 
-func TestNoModelsWithoutAgents(t *testing.T) {
+func TestNoModelsWithoutConnectors(t *testing.T) {
 	if _, err := New(&config.Config{}, nil); err == nil {
-		t.Fatal("a router with no models and agents disabled must be refused")
+		t.Fatal("a router with no models and connectors disabled must be refused")
 	}
 }
 
-// A model that leaves takes its tie-break history with it, so an agent
+// A model that leaves takes its tie-break history with it, so a connector
 // registering and dropping names cannot grow the router.
 func TestRemoveDynamicForgetsPicks(t *testing.T) {
-	r := agentsOnlyRouter(t)
+	r := connectorsOnlyRouter(t)
 	for i := range 50 {
 		name := fmt.Sprintf("lab/m%d", i)
-		for _, b := range []string{"agent-a", "agent-b"} {
+		for _, b := range []string{"connector-a", "connector-b"} {
 			if err := r.AddDynamic(name, b, discovery.Model{ID: "m"}, "k1", ""); err != nil {
 				t.Fatal(err)
 			}
@@ -112,8 +112,8 @@ func TestRemoveDynamicForgetsPicks(t *testing.T) {
 		if _, err := r.Select(name, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		r.RemoveDynamic("agent-a")
-		r.RemoveDynamic("agent-b")
+		r.RemoveDynamic("connector-a")
+		r.RemoveDynamic("connector-b")
 	}
 	r.rrMu.Lock()
 	defer r.rrMu.Unlock()

@@ -12,13 +12,13 @@ import (
 // the edge.
 const maxAttachServers = 16
 
-// Attach makes the daemon an agent (PLAN §104): it dials an edge with an
-// agent key and serves the edge's requests from local inference servers,
+// Attach makes the daemon a connector (PLAN §104): it dials an edge with an
+// connector key and serves the edge's requests from local inference servers,
 // one attachment per server, and does nothing else.
 type Attach struct {
 	// Edge is the proxy's base URL.
 	Edge string `yaml:"edge"`
-	// KeyFile holds the agent key.
+	// KeyFile holds the connector key.
 	KeyFile string `yaml:"key_file"`
 	// Servers are the local inference servers' base URLs.
 	Servers []string `yaml:"servers"`
@@ -28,10 +28,10 @@ type Attach struct {
 	// system roots.
 	CAFile string `yaml:"ca_file,omitempty"`
 	// InsecureEdge allows a plain http edge off loopback, which sends the
-	// agent key unencrypted.
+	// connector key unencrypted.
 	InsecureEdge bool `yaml:"insecure_edge,omitempty"`
 	// Metrics false refuses the edge's requests for the local servers'
-	// load reports (PLAN §104): the agent's operator may not want the
+	// load reports (PLAN §104): the connector's operator may not want the
 	// edge's to see them. Absent means on.
 	Metrics *bool `yaml:"metrics,omitempty"`
 	// GPUs false keeps the host's GPU figures (from nvidia-smi, when it
@@ -39,7 +39,7 @@ type Attach struct {
 	GPUs *bool `yaml:"gpus,omitempty"`
 	// MaxConcurrency is the requests each server takes at once, sent to
 	// the edge, which admits no more than that or its own
-	// agents.max_concurrency. 0 asks each server: SGLang and llama.cpp
+	// connectors.max_concurrency. 0 asks each server: SGLang and llama.cpp
 	// say; vLLM and Ollama do not, and then the edge's setting holds.
 	MaxConcurrency int `yaml:"max_concurrency,omitempty"`
 }
@@ -48,7 +48,7 @@ type Attach struct {
 // load reports.
 func (a *Attach) MetricsEnabled() bool { return a.Metrics == nil || *a.Metrics }
 
-// GPUsEnabled reports whether the agent reads its host's GPUs for the
+// GPUsEnabled reports whether the connector reads its host's GPUs for the
 // edge: they travel with the load reports, so never without them.
 func (a *Attach) GPUsEnabled() bool { return a.MetricsEnabled() && (a.GPUs == nil || *a.GPUs) }
 
@@ -91,7 +91,7 @@ func attachExcludes(doc sourceDoc) []string {
 	}{
 		{"server", doc.Server}, {"auth", doc.Auth}, {"accounting", doc.Accounting},
 		{"limits", doc.Limits}, {"responses", doc.Responses}, {"retry", doc.Retry}, {"routing", doc.Routing},
-		{"agents", doc.Agents}, {"servers", doc.Servers}, {"models", doc.Models},
+		{"connectors", doc.Connectors}, {"servers", doc.Servers}, {"models", doc.Models},
 		{"security.backend_network", doc.Security.BackendNetwork},
 	}
 	var errs []string
@@ -133,7 +133,7 @@ func validateAttach(a *Attach) []string {
 	} else if u, err := ParseEdgeURL(a.Edge); err != nil {
 		errs = append(errs, fmt.Sprintf("attach.edge: %v", err))
 	} else if u.Scheme == "http" && IsNonLoopbackHost(u.Hostname()) && !a.InsecureEdge {
-		errs = append(errs, "attach.edge: must be https, or the agent key travels unencrypted; set attach.insecure_edge to allow it")
+		errs = append(errs, "attach.edge: must be https, or the connector key travels unencrypted; set attach.insecure_edge to allow it")
 	}
 	for _, f := range []struct {
 		name, path string
@@ -176,7 +176,7 @@ func validateAttach(a *Attach) []string {
 }
 
 // checkServerURL applies the base-URL rules of a configured server
-// (PLAN §15.1). The backend network mode does not apply: the agent is
+// (PLAN §15.1). The backend network mode does not apply: the connector is
 // placed next to its servers by whoever installs it.
 func checkServerURL(raw string) error {
 	u, err := url.Parse(raw)

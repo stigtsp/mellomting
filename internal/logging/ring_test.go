@@ -84,12 +84,12 @@ func TestRingKeepsWarningsOverAccessLines(t *testing.T) {
 	r := NewRing()
 	log, _ := NewWithRing(&bytes.Buffer{}, "info", "json", r)
 	log.Info("mellomting ready")
-	log.Warn("agent attach refused", "reason", "cap")
+	log.Warn("connector attach refused", "reason", "cap")
 	for range 3 * RingEntries {
 		log.Info(AccessMsg, "status", 200)
 	}
 	all, first := r.Since(0, 1<<30)
-	if first != 1 || all[0].Msg != "mellomting ready" || all[1].Msg != "agent attach refused" || len(all) > RingEntries || len(all) < RingEntries*15/16 {
+	if first != 1 || all[0].Msg != "mellomting ready" || all[1].Msg != "connector attach refused" || len(all) > RingEntries || len(all) < RingEntries*15/16 {
 		t.Fatalf("first %d, %d entries, starting %q %q", first, len(all), all[0].Msg, all[1].Msg)
 	}
 	after, _ := r.Since(2, 1<<30)

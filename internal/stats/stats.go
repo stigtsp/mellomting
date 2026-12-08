@@ -27,7 +27,7 @@ const (
 	Window = 300 * time.Second
 	slots  = int(Window / time.Second)
 	// MaxSeries bounds the series of each dimension (keys, models,
-	// servers, replicas). Model names arrive from agents and server names from
+	// servers, replicas). Model names arrive from connectors and server names from
 	// attachments, which reconnect under new names, so neither is
 	// bounded by configuration.
 	MaxSeries = 64
@@ -90,7 +90,7 @@ func terminalRefusal(class string) (Refusal, bool) {
 }
 
 // Sample is one finished request, as the access log records it. Server
-// is the inference server (or agent attachment), not the per-model
+// is the inference server (or connector attachment), not the per-model
 // backend name. Tokens are what accounting charged. Affinity is how
 // session affinity placed it: "home", "spill", or empty.
 type Sample struct {

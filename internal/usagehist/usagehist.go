@@ -41,7 +41,7 @@ const (
 	// maxFiles bounds the rotated files looked for.
 	maxFiles = 64
 	// maxIDs bounds the distinct names per dimension; the rest fold
-	// into OtherID. Model names come from agents.
+	// into OtherID. Model names come from connectors.
 	maxIDs = 256
 	// OtherID collects names past maxIDs.
 	OtherID = "(other)"
@@ -104,9 +104,9 @@ type History struct {
 	hourBound time.Time // records before it are folded into days only
 	from, to  time.Time
 	truncated bool
-	// agentModels are the models an agent served, whose names carry
-	// the agent key's namespace; bounded like the names.
-	agentModels map[string]bool
+	// connectorModels are the models a connector served, whose names carry
+	// the connector key's namespace; bounded like the names.
+	connectorModels map[string]bool
 
 	// The current file's read position, and its identity to notice
 	// rotation by rename.
@@ -155,7 +155,7 @@ func (h *History) load(now time.Time) error {
 	for i := range h.days {
 		h.days[i] = make(map[string]map[int32]*Row)
 	}
-	h.agentModels = make(map[string]bool)
+	h.connectorModels = make(map[string]bool)
 	h.dayTotal = make(map[int32]*Row)
 	h.hourBound = now.Add(-Span)
 	h.from, h.to, h.truncated, h.offset, h.info = time.Time{}, time.Time{}, false, 0, nil
@@ -353,6 +353,9 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 	if rec.UsageStatus == "unknown" && rec.HTTPStatus >= 200 && rec.HTTPStatus < 300 {
 		row.Unknown = 1
 	}
+	if rest, ok := strings.CutPrefix(rec.Backend, legacyPrefix); ok {
+		rec.Backend = connectorPrefix + rest
+	}
 	ids := [3]string{rec.KeyID, rec.Model, Server(rec.Backend)}
 	day := h.dayKey(rec.Time)
 	addAt(h.dayTotal, day, row)
@@ -374,8 +377,8 @@ func (h *History) fold(line []byte, bound time.Time) (time.Time, bool) {
 			ids[d] = addGroup(h.dims[d], id, OtherID, maxIDs, hour, row)
 			visible = visible || ids[d] == id
 		}
-		if Dim(d) == ByModel && visible && id != OtherID && strings.HasPrefix(rec.Backend, agentPrefix) {
-			h.agentModels[id] = true
+		if Dim(d) == ByModel && visible && id != OtherID && strings.HasPrefix(rec.Backend, connectorPrefix) {
+			h.connectorModels[id] = true
 		}
 	}
 	if !hourly {
@@ -414,22 +417,26 @@ func addAt[K comparable](buckets map[K]*Row, at K, row Row) {
 }
 
 var (
-	attachment = regexp.MustCompile(`^(` + agentPrefix + `.+)-[0-9]+$`)
+	attachment = regexp.MustCompile(`^(` + connectorPrefix + `.+)-[0-9]+$`)
 	generated  = regexp.MustCompile(`^auto-(.+)-[0-9a-f]{12}$`)
 )
 
-// agentPrefix starts every attachment's backend name (agent's
+// connectorPrefix starts every attachment's backend name (connector's
 // backendPrefix); configured backends start auto-.
-const agentPrefix = "agent-"
+const connectorPrefix = "connector-"
+
+// legacyPrefix is connectorPrefix before the rename from agents, read as
+// it, so a connector's history does not split at the upgrade.
+const legacyPrefix = "agent-"
 
 // Server folds a backend name into the server it ran on. A configured
 // server's backends are named auto-<server>-<hash of model and server>
 // (config.defaultBackendName), and the name alone gives the server: a
 // mapping through the current configuration loses the history of a
 // server since removed or renamed, and splits a server's rows when a
-// model change alters the hash. An agent attachment's name carries a
+// model change alters the hash. A connector attachment's name carries a
 // sequence number that changes on every reconnect; it folds into one
-// name per agent key.
+// name per connector key.
 func Server(backend string) string {
 	if m := generated.FindStringSubmatch(backend); m != nil {
 		return m[1]
@@ -535,9 +542,9 @@ func (h *History) prune(now time.Time) {
 	for _, m := range h.pairs {
 		pruneHours(m, first)
 	}
-	for id := range h.agentModels {
+	for id := range h.connectorModels {
 		if h.days[ByModel][id] == nil && h.dims[ByModel][id] == nil {
-			delete(h.agentModels, id)
+			delete(h.connectorModels, id)
 		}
 	}
 }
@@ -716,8 +723,8 @@ func (h *History) DayNames(dim Dim) []Row {
 // Covers is the time of the oldest and newest record read.
 func (h *History) Covers() (from, to time.Time) { return h.from, h.to }
 
-// AgentModels are the models an attached agent served, in no order.
-func (h *History) AgentModels() []string { return slices.Collect(maps.Keys(h.agentModels)) }
+// ConnectorModels are the models an attached connector served, in no order.
+func (h *History) ConnectorModels() []string { return slices.Collect(maps.Keys(h.connectorModels)) }
 
 // Truncated reports whether the byte budget stopped the read before the
 // span was covered.

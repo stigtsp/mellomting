@@ -753,7 +753,7 @@ func hbar(frac float64, w int) string {
 var emptyText = [numViews]string{
 	Keys:     "no client keys in the users file",
 	Models:   "no models configured and none attached",
-	Servers:  "no servers configured and no agents attached",
+	Servers:  "no servers configured and no connectors attached",
 	Requests: "no requests in flight",
 	Logs:     "no log records yet",
 	Usage:    "no accounting records in the last 7 days",

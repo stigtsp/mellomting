@@ -82,7 +82,7 @@ type Finished struct {
 	// Model is a model a route knows, else empty: a client's unknown
 	// model string is not repeated here.
 	Model string `json:"model,omitempty"`
-	// Server is the inference server or agent attachment of the last
+	// Server is the inference server or connector attachment of the last
 	// attempt, as the stats name it.
 	Server     string `json:"server,omitempty"`
 	Endpoint   string `json:"endpoint"`

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// GPU is one GPU of an agent's host as nvidia-smi reports it. A figure
+// GPU is one GPU of a connector's host as nvidia-smi reports it. A figure
 // the GPU does not report is nil: a GB10 shares memory with its CPU and
 // has no VRAM figures, and many GPUs have no fan.
 type GPU struct {
@@ -109,7 +109,7 @@ func validPState(p string) bool {
 	return err == nil && n >= 0 && n <= 15
 }
 
-// sanitizeGPUs bounds an agent's GPU figures like the rest of its report.
+// sanitizeGPUs bounds a connector's GPU figures like the rest of its report.
 func sanitizeGPUs(gs []GPU) []GPU {
 	if len(gs) > MaxGPUs {
 		gs = gs[:MaxGPUs]

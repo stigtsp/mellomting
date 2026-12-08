@@ -66,7 +66,7 @@ func BenchmarkBackendRouting(b *testing.B) {
 }
 
 func BenchmarkAttachedRouting(b *testing.B) {
-	r, err := New(&config.Config{Agents: config.Agents{Enabled: true}}, nil)
+	r, err := New(&config.Config{Connectors: config.Connectors{Enabled: true}}, nil)
 	if err != nil {
 		b.Fatal(err)
 	}

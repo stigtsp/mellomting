@@ -10,7 +10,7 @@ import (
 // spelling OpenRouter's model list uses: supported_parameters for
 // request features and architecture.input_modalities for what a prompt
 // may contain. vLLM reports none of this; SGLang's and Ollama's own APIs
-// do, and an agent relays what they report on its cards
+// do, and a connector relays what they report on its cards
 // (MODEL_METADATA_DESIGN §3a).
 type Capabilities struct {
 	// Known is false when the server reported nothing; the flags are

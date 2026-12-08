@@ -147,23 +147,23 @@ type Proxy struct {
 	stats      *stats.Store       // throughput history for `mellomting top`; nil = unrecorded
 	draining   atomic.Bool
 	serving    sync.RWMutex // held for reading until dispatch finishes accounting
-	// agents resolves attached-agent backends (PLAN §104); nil when
-	// agents are disabled.
-	agents AgentClients
+	// connectors resolves attached-connector backends (PLAN §104); nil when
+	// connectors are disabled.
+	connectors ConnectorClients
 }
 
-// AgentClients resolves the backend clients of attached agents, which
+// ConnectorClients resolves the backend clients of attached connectors, which
 // come and go after startup (PLAN §104). It is an interface, with one
-// implementation (agent.Registry), only to keep proxy from importing the
-// agent package, which builds on proxy's neighbours.
-type AgentClients interface {
+// implementation (connector.Registry), only to keep proxy from importing the
+// connector package, which builds on proxy's neighbours.
+type ConnectorClients interface {
 	Client(name string) (*backend.Client, bool)
 	DrainAll()
 }
 
-// SetAgents installs the attached-agent client lookup. It is called once
+// SetConnectors installs the attached-connector client lookup. It is called once
 // at startup, before the proxy serves.
-func (p *Proxy) SetAgents(a AgentClients) { p.agents = a }
+func (p *Proxy) SetConnectors(a ConnectorClients) { p.connectors = a }
 
 // SetStats records finished requests into st for `mellomting top`. It
 // is called once at startup; nil records nothing.
@@ -180,8 +180,8 @@ func (p *Proxy) client(name string) (*backend.Client, bool) {
 	if c, ok := p.clients[name]; ok {
 		return c, true
 	}
-	if p.agents != nil {
-		return p.agents.Client(name)
+	if p.connectors != nil {
+		return p.connectors.Client(name)
 	}
 	return nil, false
 }
@@ -193,7 +193,7 @@ func New(cfg *config.Config, router *routing.Router, clients map[string]*backend
 	if log == nil {
 		log = slog.Default()
 	}
-	if cfg == nil || router == nil || (len(clients) == 0 && !cfg.Agents.Enabled) {
+	if cfg == nil || router == nil || (len(clients) == 0 && !cfg.Connectors.Enabled) {
 		return nil, fmt.Errorf("proxy: configuration, router, and clients are required")
 	}
 	total := int64(cfg.Server.MaxBufferedRequestBytes) * int64(cfg.Server.MaxInflightRequests)
@@ -235,8 +235,8 @@ func (p *Proxy) BeginDraining() {
 	for _, c := range p.clients {
 		c.Drain()
 	}
-	if p.agents != nil {
-		p.agents.DrainAll()
+	if p.connectors != nil {
+		p.connectors.DrainAll()
 	}
 }
 
@@ -309,15 +309,15 @@ type result struct {
 	// "spill" or "" (routing.Target.Affinity).
 	affinity string
 	// untrusted is set when the backend that answered is an attached
-	// agent. Recorded at forwarding time: by accounting time the agent
+	// connector. Recorded at forwarding time: by accounting time the connector
 	// may already be gone.
 	untrusted bool
-	// quotaCeiling is agents.max_quota_tokens, for an untrusted one.
+	// quotaCeiling is connectors.max_quota_tokens, for an untrusted one.
 	quotaCeiling int64
 	// bufferedBytes includes the full backend reply even if delivery to the client failed.
 	bufferedBytes int
 	// modelKnown is whether a route knew the model when the request was
-	// routed. Decided then: an agent detaching mid-stream must not cost
+	// routed. Decided then: a connector detaching mid-stream must not cost
 	// its model's name in the record.
 	modelKnown bool
 	// stream is a request that asked for a streamed response.
@@ -480,7 +480,7 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 			// Configured backends never go away, so a miss on one is a
 			// routing invariant failure. An attached one detaches at any
 			// time (PLAN §104).
-			if _, static := p.clients[backendName]; static || p.agents == nil {
+			if _, static := p.clients[backendName]; static || p.connectors == nil {
 				return &errInternal
 			}
 			if e := skipGone(backendName); e != nil {
@@ -519,13 +519,13 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 
 		out.backend = backendName
 		out.untrusted = client.Untrusted()
-		out.quotaCeiling = p.cfg.Agents.MaxQuotaTokens
+		out.quotaCeiling = p.cfg.Connectors.MaxQuotaTokens
 
 		live.Target(t.model, p.serverName(backendName))
 		live.Phase(inflight.PhaseQueued)
 		attemptHeaders := headers
 		if out.untrusted && t.token != "" {
-			// Only to attached agents: a configured server is a third
+			// Only to attached connectors: a configured server is a third
 			// party, with no use for it.
 			attemptHeaders = maps.Clone(headers)
 			attemptHeaders[backend.AffinityHeader] = []string{t.token}
@@ -729,7 +729,7 @@ type target struct {
 	reservation   int64
 	injectedUsage bool
 	// session is the session digest routing ranks replicas by, nil for
-	// none; token is what an attached agent is sent of it.
+	// none; token is what an attached connector is sent of it.
 	session []byte
 	token   string
 }
@@ -794,7 +794,7 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 		if p.sessionKey != nil && o.generative() && t.backend == "" {
 			if id := sessionID(q.R, t.fields); id != "" {
 				t.session = sessionDigest(p.sessionKey, q.Key.ID, id)
-				t.token = agentToken(p.sessionKey, t.session)
+				t.token = connectorToken(p.sessionKey, t.session)
 			}
 		}
 		return t, nil
@@ -1511,14 +1511,14 @@ func charged(out result) int64 {
 			total = 0
 		}
 	}
-	// An attached agent reports whatever usage it likes, and settling it
-	// unchecked would let one agent exhaust a client key's budget for
+	// An attached connector reports whatever usage it likes, and settling it
+	// unchecked would let one connector exhaust a client key's budget for
 	// every model. A token is at least one byte on the wire, so charge
 	// no more than the bytes that moved (PLAN §104.6). The JSONL keeps
 	// the claimed total next to the charge.
 	if out.untrusted {
 		total = min(total, int64(max(out.bytesIn, 0))+int64(max(out.bytesOut, out.bufferedBytes)))
-		// The agent also chooses its response bytes, so padding one
+		// The connector also chooses its response bytes, so padding one
 		// answer could still count up to max_response_bytes against the
 		// client key's quota and lock it out.
 		if out.quotaCeiling > 0 {

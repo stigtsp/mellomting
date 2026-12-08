@@ -27,7 +27,7 @@ func TestServingBudget(t *testing.T) {
 	for _, r := range rows {
 		ids = append(ids, r.id)
 	}
-	want := "model:chat-fast model:chat-large replica:chat-large\x00agent-lab-6 replica:chat-large\x00gpu1 model:embed-small"
+	want := "model:chat-fast model:chat-large replica:chat-large\x00connector-lab-6 replica:chat-large\x00gpu1 model:embed-small"
 	want += " model:local-30b"
 	if strings.Join(ids, " ") != want || more != 0 {
 		t.Fatalf("rows %q, more %d", ids, more)
@@ -55,9 +55,9 @@ func TestServingDetail(t *testing.T) {
 	ui.Detail = true
 	// A server that serves only this model shows its own detail; a shared
 	// one leads with the model's share of it.
-	ui.Sel[Overview] = "replica:chat-large\x00agent-lab-6"
+	ui.Sel[Overview] = "replica:chat-large\x00connector-lab-6"
 	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"server agent-lab-6 · serving chat-large", "LOAD", "prefix cache 58%", "preempted "} {
+	for _, want := range []string{"server connector-lab-6 · serving chat-large", "LOAD", "prefix cache 58%", "preempted "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("replica detail lacks %q:\n%s", want, out)
 		}

@@ -129,15 +129,15 @@ func (m *Model) SetUsage(h *usagehist.History, why string) {
 	m.learnUsage()
 }
 
-// learnUsage learns the namespaces of the models agents served in the
+// learnUsage learns the namespaces of the models connectors served in the
 // accounting history, which can name keys the daemon no longer has.
 // Called again after each refresh.
 func (m *Model) learnUsage() {
 	if m.usage == nil {
 		return
 	}
-	for _, model := range m.usage.AgentModels() {
-		m.red.Served(model, "agent-")
+	for _, model := range m.usage.ConnectorModels() {
+		m.red.Served(model, "connector-")
 	}
 }
 
@@ -162,7 +162,7 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	m.logs.apply(st)
 	// Keys reach the view from the store, the stats window and live
 	// requests; a key deleted from the store still has history.
-	m.red.Learn(st.Keys, st.Agents)
+	m.red.Learn(st.Keys, st.Connectors)
 	for _, se := range st.Stats.Series {
 		if se.Dim == "key" {
 			m.red.Key(se.ID, se.Name)
