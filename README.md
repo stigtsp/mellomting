@@ -11,10 +11,10 @@ no telemetry.
 
 **Debian or Ubuntu, system service.** Download the `.deb` for your host
 (`amd64` or `arm64`) from [Releases](https://github.com/stigtsp/mellomting/releases).
-From the download directory, install it with:
+From the download directory:
 
 ```sh
-sudo apt install ./mellomting_*_"$(dpkg --print-architecture)".deb
+sudo apt install ./mellomting_*.deb
 ```
 
 The package installs the binary, service account, systemd unit, and log
