@@ -12,7 +12,7 @@ flowchart LR
     c["Clients"]
     subgraph d["Local network"]
         m["Mellomting"]
-        s@{ shape: procs, label: "servers" }
+        s@{ shape: procs, label: "servers (vLLM, SGLang, Ollama)" }
     end
     subgraph n["Behind NAT"]
         h@{ shape: procs, label: "connector + server" }
