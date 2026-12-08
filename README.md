@@ -5,23 +5,28 @@ It checks API keys, applies per-key limits, and routes inference requests
 by model.
 
 ```mermaid
-flowchart TD
-    accTitle: How Mellomting routes requests
-    accDescr: Apps and coding agents call Mellomting using the OpenAI-compatible API. Mellomting routes each inference request directly to a server or through a connector to a private server.
+flowchart LR
+    accTitle: How requests reach inference servers through Mellomting
+    accDescr: Clients send requests with an API key to Mellomting, which forwards them to one or more inference servers on its local network, or to one or more hosts behind NAT, each running a connector next to its inference server. A connector dials out to Mellomting over HTTPS and requests come back over that connection.
 
-    client("Apps and coding agents") -->|OpenAI-compatible API| proxy("Mellomting")
-    proxy -->|Direct| server("Inference server")
-    proxy -->|Via connector| private("Private inference server")
-
-    classDef endpoint fill:transparent,stroke:#748697,stroke-width:1.5px
-    classDef router fill:#174F63,stroke:#5093A6,stroke-width:2px,color:#FFFFFF,font-weight:700
-    class client,server,private endpoint
-    class proxy router
+    c["Clients"]
+    subgraph d["Local network"]
+        m["Mellomting"]
+        s@{ shape: procs, label: "servers" }
+    end
+    subgraph n["Behind NAT"]
+        h@{ shape: procs, label: "connector + server" }
+    end
+    c -->|API key| m
+    m --> s
+    m --> h
+    h -.->|HTTPS, dials out| m
+    style n fill:none,stroke-dasharray: 4 4
 ```
 
-For a server behind NAT, the same binary runs as a connector and opens an
-outbound connection to the proxy. Mellomting needs no database and sends
-no telemetry.
+Solid arrows are requests. The connector is the same binary, run on a
+server the proxy cannot dial; requests travel back down the connection it
+opens. Mellomting needs no database and sends no telemetry.
 
 > **Early version.** Breaking changes are possible.
 
