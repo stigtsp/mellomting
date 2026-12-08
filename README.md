@@ -50,10 +50,10 @@ With the Debian package, choose one of these commands.
 sudo mellomting init --server http://127.0.0.1:8000 --listen :8080
 ```
 
-**HTTPS with Let’s Encrypt** (replace `llm.example.org` with your hostname)
+**HTTPS with Let’s Encrypt**
 
 ```sh
-sudo mellomting init --server http://127.0.0.1:8000 --host llm.example.org --acme
+sudo mellomting init --server http://127.0.0.1:8000 --host mellomting.example.org --acme
 ```
 
 With ACME enabled, Mellomting binds to TCP port 443 for HTTPS and port 80
