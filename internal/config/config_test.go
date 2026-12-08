@@ -277,7 +277,7 @@ models:
     - qa
     - qa
 `,
-			wantErr: "duplicate server",
+			wantErr: "duplicate backend",
 		},
 		{
 			name: "unknown backend reference",
@@ -292,7 +292,7 @@ models:
     servers:
     - missing
 `,
-			wantErr: "unknown server",
+			wantErr: "unknown backend",
 		},
 		{
 			name: "malformed backend_network cidr fails closed",
@@ -364,7 +364,7 @@ servers:
 models:
   m1: {}
 `,
-			wantErr: "at least one server is required",
+			wantErr: "at least one backend is required",
 		},
 		{
 			name: "non-loopback backend in loopback-only mode",
@@ -906,7 +906,7 @@ models:
   m1:
     servers: []
 `,
-			wantErr: "at least one server is required",
+			wantErr: "at least one backend is required",
 		},
 		{
 			name: "unix listener without address",
@@ -1781,7 +1781,7 @@ models:
     servers:
     - ''
 `,
-			wantErr: "unknown server",
+			wantErr: "unknown backend",
 		},
 		{
 			name: "model negative max_output_tokens",

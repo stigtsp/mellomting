@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const simpleModels = "servers:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {servers: [a]}\n"
+const simpleModels = "backends:\n  a: {url: \"http://127.0.0.1:8000\"}\nmodels:\n  m: {backends: [a]}\n"
 
 func parseServer(t *testing.T, server string) (*Config, error) {
 	t.Helper()
@@ -127,9 +127,9 @@ func TestAuthDefaultsToConfigDir(t *testing.T) {
 
 func TestWeightedStrategiesRefused(t *testing.T) {
 	for _, s := range []string{"weighted-round-robin", "weighted-least-inflight"} {
-		doc := "version: 1\nserver:\n  listen: /run/m.sock\nservers:\n  a: {url: \"http://127.0.0.1:8000\"}\n  b: {url: \"http://127.0.0.1:8001\"}\nmodels:\n  m: {servers: [a, b], strategy: " + s + "}\n"
+		doc := "version: 1\nserver:\n  listen: /run/m.sock\nbackends:\n  a: {url: \"http://127.0.0.1:8000\"}\n  b: {url: \"http://127.0.0.1:8001\"}\nmodels:\n  m: {backends: [a, b], strategy: " + s + "}\n"
 		_, err := Parse([]byte(doc))
-		if err == nil || !strings.Contains(err.Error(), "servers carry no weight") || !strings.Contains(err.Error(), strings.TrimPrefix(s, "weighted-")) {
+		if err == nil || !strings.Contains(err.Error(), "backends carry no weight") || !strings.Contains(err.Error(), strings.TrimPrefix(s, "weighted-")) {
 			t.Errorf("%s: err = %v, want a refusal naming the unweighted strategy", s, err)
 		}
 	}
@@ -174,14 +174,14 @@ func TestRetryBackoffWithoutRetriesWarns(t *testing.T) {
 // output (explicit auth, listen mapping, type: generation) and the old
 // install scaffold, filled in.
 func TestDefaultConfigsStillLoad(t *testing.T) {
-	const models = "servers:\n  local:\n    url: http://127.0.0.1:8000\nmodels:\n  alpha:\n    servers: [local]\n"
+	const models = "backends:\n  local:\n    url: http://127.0.0.1:8000\nmodels:\n  alpha:\n    backends: [local]\n"
 	pairs := map[string][2]string{
 		"init": {
 			"version: 1\nauth:\n  pepper_file: /srv/mt/auth.pepper\n  users_file: /srv/mt/users.yaml\n" +
-				"models:\n  alpha:\n    servers:\n      - local\n    type: generation\n" +
+				"models:\n  alpha:\n    backends:\n      - local\n    type: generation\n" +
 				"security:\n  backend_network:\n    mode: loopback-only\n" +
 				"server:\n  listen:\n    address: 127.0.0.1:8080\n    network: tcp\n" +
-				"servers:\n  local:\n    url: http://127.0.0.1:8000\n",
+				"backends:\n  local:\n    url: http://127.0.0.1:8000\n",
 			"version: 1\nsecurity:\n  backend_network:\n    mode: loopback-only\nserver:\n  listen: 127.0.0.1:8080\n" + models,
 		},
 		"scaffold": {

@@ -1,8 +1,4 @@
-# Mellomting — PLAN.md
-
-> **Mellomting** is a small, security-conscious, OpenAI-compatible LLM proxy and multiplexer written in Go.
->
-> Its job is deliberately narrow: authenticate clients, apply simple policy and rate limits, route model names to one or more inference backends, stream responses correctly, account for token usage, and confine itself after startup.
+# Mellomting design specification
 
 **Plan revision:** 2  
 **Research baseline:** 2026-08-19  
@@ -10,13 +6,10 @@
 
 ---
 
-## 0. Instructions to the implementation connector
+## 0. Implementation requirements
 
-Treat this document as a design specification, not a loose feature wish-list.
-
-The words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** indicate priority in the usual RFC 2119 sense.
-
-Important rules:
+**MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** have their
+RFC 2119 meanings.
 
 - Implement the phases in order.
 - Do not introduce a web UI, database server, plugin system, or management HTTP API.
@@ -123,15 +116,7 @@ Mellomting MUST be:
 
 ## 2.2 Philosophy
 
-The correct mental model is:
-
-> **A small authenticated inference router, not an AI platform.**
-
-Adding a feature is not automatically an improvement.
-
-The main competitive advantage over products such as Bifrost or LiteLLM should be:
-
-> **Mellomting is small enough that an experienced operator can understand its security boundary.**
+Keep the router small enough for an operator to audit its security boundary.
 
 ---
 
@@ -341,7 +326,7 @@ mellomting init
 mellomting serve
 mellomting install
 mellomting key create|list|enable|disable|revoke
-mellomting config check|show-effective
+mellomting config check|show-effective|upgrade
 mellomting usage report
 mellomting sandbox check
 mellomting version
@@ -350,8 +335,8 @@ mellomting version
 `mellomting install [--systemd | --launchd]` is the sole installation command
 shape; a top-level `--install` alias MUST NOT exist. Without `--prefix`, root
 installs under `/usr/local` and anyone else under `~/.local`. `mellomting init` is the
-initialization shortcut for a local deployment and requires at least one
-`--server`. Every command MUST support focused `--help`.
+initialization shortcut for a local deployment. Use `--backend` for a direct backend or
+`--connectors` for an edge that accepts attachments. Every command MUST support focused `--help`.
 
 The daemon should be a single process.
 
@@ -546,8 +531,6 @@ Authentication MUST happen before reading a potentially large body.
 
 # 11. OpenAI-compatible API scope
 
-The goal is not to clone every OpenAI backend behaviour. The goal is to correctly proxy the OpenAI-compatible APIs needed by vLLM and coding agents.
-
 ## 11.1 MVP endpoints
 
 MUST support:
@@ -717,7 +700,7 @@ A request that cannot acquire memory budget quickly should receive a bounded ove
 
 # 13. Model aliases
 
-The operator-facing configuration is server-oriented. Operators name the
+The operator-facing configuration is backend-oriented. Operators name the
 inference servers and the public models routed to them; Mellomting normalizes
 this into the internal backend/model routing representation. Synthetic
 internal backend names never appear in operator-facing configuration.
@@ -725,7 +708,7 @@ internal backend names never appear in operator-facing configuration.
 Example:
 
 ```yaml
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8000
   local-b:
@@ -735,7 +718,7 @@ models:
   qwen-coder:
     type: generation
     strategy: least-inflight
-    servers: [local-a, local-b]
+    backends: [local-a, local-b]
 
     policy:
       max_output_tokens: 32768
@@ -770,8 +753,8 @@ backend/model
 
 syntax that bypasses ACLs.
 
-The development-era `backends:` source form is not accepted; it is rejected as
-an unknown field rather than migrated or accepted in parallel.
+The development-era backend entry with `base_url` and per-entry
+`upstream_model` remains invalid.
 
 ---
 
@@ -813,13 +796,13 @@ Do not expose backend URLs or backend implementation names.
 
 A backend is an OpenAI-compatible inference server. The operator-facing source
 configuration names servers and public models; the loader normalizes the
-server-oriented form into the internal backend/model representation before
+backend-oriented form into the internal backend/model representation before
 strict validation. The source schema is the sole accepted schema.
 
-Server fields:
+Backend fields:
 
 ```yaml
-servers:
+backends:
   NAME:
     url: URL                     # literal IPv4/IPv6 with explicit port
     namespace: lab               # optional for live discovery; default "*"
@@ -849,7 +832,7 @@ models:
   PUBLIC_NAME:
     type: generation         # optional, default generation; also
                              # embedding, decision (§11.4)
-    servers: [SERVER_NAME]
+    backends: [BACKEND_NAME]
     upstream_model: ID       # optional, default public map key
     strategy: least-inflight # optional; single when one server,
                              # least-inflight when several
@@ -940,7 +923,7 @@ Local vLLM backends may not need credentials.
 When credentials are required, support secret files rather than embedding secrets directly in YAML:
 
 ```yaml
-servers:
+backends:
   remote-a:
     url: https://192.168.1.5:8443
     api_key_file: /run/credentials/mellomting/provider-a
@@ -1030,7 +1013,7 @@ least-inflight
 ```
 
 The weighted variants (weighted round-robin, weighted least-inflight) were
-dropped: the source schema lists a model's servers by name with no weight,
+dropped: the source schema lists a model's backends by name with no weight,
 so they only ever behaved as their unweighted counterparts. A configuration
 naming one is refused with the replacement.
 
@@ -1243,8 +1226,6 @@ Total retry attempts across fallback backends MUST have a global bound so a conf
 ---
 
 # 24. Streaming
-
-Streaming is a first-class requirement.
 
 Mellomting MUST:
 
@@ -2074,7 +2055,7 @@ Server reports are read only while the admin socket is open, every five
 seconds, through the server's backend client (its network policy and
 credential): `/metrics` for vLLM and SGLang, `/api/ps` for Ollama. A server
 that publishes neither, such as another Mellomting, is asked again every
-five minutes and logs nothing above debug. `servers.<name>.metrics: false`
+five minutes and logs nothing above debug. `backends.<name>.metrics: false`
 turns it off. A server serving only decision models (§11.4) publishes no
 report, so it is not read unless `metrics: true` is written. Pages are bounded and only allow-listed series are kept.
 
@@ -3364,7 +3345,7 @@ limits:
   global_requests_per_second: 100
   global_burst: 200
 
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
   local-b:
@@ -3378,13 +3359,12 @@ models:
     policy:
       max_output_tokens: 32768
 
-    servers:
+    backends:
       - local-a
       - local-b
 ```
 
-Qualifiers remain shelved for the first release (§96). The development-era
-`backends:` source form and `qualifiers:` are rejected as unknown fields; the
+Qualifiers remain shelved for the first release (§96). The
 `qualifiers:` block shown below is retained only as a forward-compatible
 design sketch, not an accepted v1 source field:
 
@@ -3492,13 +3472,14 @@ It refuses where that would leave both configurations.
 
 `init` writes the users file and pepper beside the configuration and
 leaves them out of it.
-There is no root-level global flag: `mellomting --config-dir X serve` is
-invalid. The accepted shape is `mellomting <command> [subcommand]
---config-dir DIR`.
+Configuration flags follow the command: `mellomting --config-dir X serve` is
+invalid. The accepted shape is `mellomting <command> [subcommand] --config-dir DIR`.
+`--init` is an alias for the `init` command.
 
 ## 77a.2 Initialization transaction (D3, D4, D5)
 
-`mellomting init` MUST require at least one `--server`; bare `init` is a usage
+A local proxy configuration MUST name at least one `--backend` or enable
+`--connectors` (§104). Bare `init` is a usage
 error and MUST NOT create an incomplete scaffold. Systemd installation retains
 its separate commented scaffold behavior.
 
@@ -3507,7 +3488,7 @@ parent directory. The resolved config destination is the completion marker and
 is published only after both auth entries are durably synchronized. The
 initialization order is fixed: resolve absolute paths; validate arguments,
 platform policy, every destination, and the destination directory's ownership
-and mode; complete all server discovery; render config and users bytes in
+and mode; derive the network policy from the server URLs; render config and users bytes in
 memory and generate pepper bytes; validate the in-memory representation;
 create three mode-0600 temporary files in the destination directory; write and
 fsync each; publish pepper and users using an atomic create-only hard link from
@@ -3531,19 +3512,14 @@ retains `0640 root:mellomting` for those files.
 
 ## 77a.3 Local sandbox behavior (D2)
 
-`init` writes the sandbox section of the platform it runs on (§53.1), with
-`--sandbox MODE` defaulting to what the configuration itself would default to
-there: `required` for Landlock on Linux, `disabled` for Seatbelt on macOS.
-Before writing, it runs that platform's capability check:
+On Linux, `--sandbox` selects Landlock. On macOS it selects Seatbelt.
+Both default to `best-effort` (§53.1), which `init` leaves implicit in the
+generated file. Disabling confinement requires an explicit `--sandbox disabled`.
 
-- a host that can enforce the required mode: continue;
-- unsupported/too-old host in required mode: fail without writing and show the
-  explicit `--sandbox best-effort` alternative;
-- a weaker mode than the platform's default: accepted only when the operator
-  supplied it explicitly, and written into config.
-
-There is no platform-dependent silent downgrade: where the default is already
-weaker, `init` writes it explicitly so the file states what is enforced.
+With `--sandbox required`, `init` MUST check platform support before
+writing. If confinement is unavailable or the Landlock ABI is below the
+minimum, it MUST fail and identify the explicit `--sandbox best-effort`
+alternative.
 
 ## 77a.4 Discovery scope, limits, and response (D6, D7, D8, D9, D10)
 
@@ -3575,13 +3551,12 @@ Unicode line/paragraph separator, and no leading/trailing Unicode whitespace,
 with no duplicate ID within one server. An `id` MUST NOT be `*` or contain a
 comma: `*` is the model-ACL wildcard and a comma separates entries in
 `key create --models`, so a discovered ID that is either would let the queried
-server name a model the authorization language reads as a sentinel. Capabilities are not inferred from
-other response fields by init. The generated configuration lists the servers;
-serve resolves their models live (§15).
+server name a model the authorization language reads as a sentinel.
 
-Accepted server syntax is `--server URL` and `--server NAME=URL`. A sole
-unnamed server is named `local`; multiple unnamed servers are named `local-1`,
-`local-2` in argument order. If any explicit name is used, all servers MUST
+Backend arguments accept `--backend URL` and `--backend NAME=URL`;
+`--server` remains a deprecated alias. A sole
+unnamed backend is named `local`; multiple unnamed backends are named `local-1`,
+`local-2` in argument order. If any explicit name is used, all backends MUST
 have explicit names. Explicit names match `^[a-z][a-z0-9-]{0,62}$`, are unique,
 and URLs pass backend base-URL validation including a literal IP, explicit
 port, and no userinfo/path/query/fragment. Canonical `(scheme, IP, port)`
@@ -3594,9 +3569,11 @@ stdout, a setup summary to stderr, and no files.
 
 ## 77a.5 Source configuration schema (D11)
 
-The server-oriented form is the sole accepted source schema; the
-development-era `backends:` form is removed rather than migrated or accepted in
-parallel. Configuration keeps `version: 1`.
+In version 1, `backends` names the inference backends, lists a model’s
+replicas, or lists a connector’s local URLs under `attach`. At each location
+the loader MUST accept `servers` as a deprecated alias and reject both
+spellings in one mapping. New and effective configurations use `backends`.
+`config upgrade` applies the rename on request; `--dry-run` previews it.
 
 ```yaml
 version: 1
@@ -3604,7 +3581,7 @@ version: 1
 server:
   listen: 127.0.0.1:8080
 
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8000
   local-b:
@@ -3612,17 +3589,16 @@ servers:
 
 models:
   qwen3.8-27b:
-    servers: [local-a, local-b]
+    backends: [local-a, local-b]
   qwen-coder:
-    servers: [local-b]
+    backends: [local-b]
 ```
 
-Server fields are `url` (required) and `api_key_file`, `relay_upstream_errors`,
+Backend fields are `url` (required) and `api_key_file`, `relay_upstream_errors`,
 `max_concurrency`, `queue_size`, `queue_timeout` and `request_timeout` (optional). Model fields
-are `type` (optional, default generation), `servers` (required), `upstream_model`
+are `type` (optional, default generation), `backends` (required), `upstream_model`
 (optional, default public map key), `strategy` (optional; single when one
-server, least-inflight when several), and `policy` (optional). `backends:` and
-`qualifiers:` are rejected as unknown source fields.
+server, least-inflight when several), and `policy` (optional). `qualifiers:` is rejected as an unknown source field.
 
 Static TLS uses the presence of its two file fields with no `mode` field; both
 `cert_file` and `key_file` are required together, an empty TLS block enables
@@ -3643,7 +3619,7 @@ defaults to `single` for one server, otherwise `least-inflight`.
 
 The resulting runtime `Config.Backends` and `Config.Models` use the existing
 types and contain no source-only state. `config show-effective` emits a fully
-defaulted server-oriented version-1 document that can be fed back into
+defaulted backend-oriented version-1 document that can be fed back into
 `config check`; synthetic internal backend names never appear in
 operator-facing configuration.
 
@@ -3697,7 +3673,7 @@ to the same TLS-or-explicit-plaintext policy as `0.0.0.0` and `[::]`. Relative
 paths, hostnames, URL schemes, bare ports, zone-scoped IPv6, and unbracketed
 IPv6 are rejected. Generate the value as the one-line `listen`. If the
 TCP host is empty, unspecified, or non-loopback and static TLS is absent, also
-generate `allow_plaintext_nonloopback: true`.
+generate `allow_plaintext_non_loopback: true`.
 
 ## 77a.10 Security invariants
 
@@ -3705,19 +3681,19 @@ generate `allow_plaintext_nonloopback: true`.
 - Every discovery connection has MPTCP disabled.
 - Redirects cannot escape the validated destination.
 - No client credential or proxy identity header reaches a server.
-- Init accepts no backend credentials and never invents authentication policy.
+- Local proxy initialization accepts no backend credentials. Connector initialization uses the credentials specified in §104.
 - Raw discovery error bodies are never logged or returned.
 - All discovery inputs and outputs are bounded.
-- Discovery completes before filesystem mutation.
+- Local proxy initialization validates server addresses before publishing files. It MUST NOT contact the inference servers.
 - Init never overwrites an existing final path and never follows a
   final-component symlink.
 - New local config, users, and pepper files are mode 0600.
 - Pepper comes from `crypto/rand` with 64 random bytes before base64.
 - The empty users file authenticates nobody.
-- Server-oriented source config is normalized before the strict internal
+- Backend-oriented source config is normalized before the strict internal
   validation boundary.
-- Development-era `backends:` source config is rejected.
-- Runtime never discovers, adds, removes, or remaps models.
+- Development-era backend fields such as `base_url` are rejected.
+- Live discovery MUST NOT override an explicit model mapping (§15) or grant a client access outside its model ACL.
 - Wildcard key authorization is never inferred.
 - Raw API keys and peppers are never logged.
 - A username parsed from a presented credential is never logged.
@@ -4546,21 +4522,7 @@ Reference:
 
 # 103. Final project rule
 
-When choosing between:
-
-```text
-a clever feature with broad behaviour
-```
-
-and:
-
-```text
-a small explicit feature whose security properties are easy to reason about
-```
-
-choose the second.
-
-That is the point of Mellomting.
+Prefer a feature with explicit limits an operator can audit.
 
 ---
 
@@ -4733,7 +4695,7 @@ connectors:
 ```
 
 The defaults live in `internal/config/validate.go`. With connectors enabled,
-`servers` and `models` may be empty: an edge can serve attached models
+`backends` and `models` may be empty: an edge can serve attached models
 only.
 
 ## 104.6 Security boundary

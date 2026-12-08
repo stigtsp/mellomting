@@ -27,7 +27,7 @@ const (
 // pageKeys are the number keys that select a page.
 var pageKeys = "1-" + strconv.Itoa(int(numViews))
 
-var viewNames = [numViews]string{"Overview", "Keys", "Models", "Servers", "Requests", "Usage", "Logs"}
+var viewNames = [numViews]string{"Overview", "Keys", "Models", "Backends", "Requests", "Usage", "Logs"}
 
 func (v View) String() string {
 	if v >= 0 && v < numViews {
@@ -66,10 +66,10 @@ var sortModes = [numViews][]string{
 	Usage:    {"tokens 7d", "tokens 24h", "tokens 1h", "name"},
 }
 
-var usageDims = [...]string{"keys", "models", "servers"}
+var usageDims = [...]string{"keys", "models", "backends"}
 
 // usageHeads name the first Usage column by dimension.
-var usageHeads = [...]string{"KEY", "MODEL", "SERVER"}
+var usageHeads = [...]string{"KEY", "MODEL", "BACKEND"}
 
 // UIState is what the operator has chosen: view, selection, sort,
 // filter. It holds no data; Frame draws a Model through it.

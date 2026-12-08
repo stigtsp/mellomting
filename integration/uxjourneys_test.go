@@ -127,7 +127,7 @@ func journeyInitOneServer(t *testing.T, bin string) {
 	sock := filepath.Join(dir, "m.sock")
 
 	code, out, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", sock, "--config", cfg)
+		"init", "--backend", backend.URL, "--listen", sock, "--config", cfg)
 	if code != 0 {
 		t.Fatalf("init exit = %d; stderr=%s", code, errOut)
 	}
@@ -153,8 +153,8 @@ func journeyInitTwoServers(t *testing.T, bin string) {
 
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
 		"init",
-		"--server", "a="+a.URL,
-		"--server", "b="+b.URL,
+		"--backend", "a="+a.URL,
+		"--backend", "b="+b.URL,
 		"--listen", filepath.Join(dir, "m.sock"),
 		"--config", cfg)
 	if code != 0 {
@@ -186,7 +186,7 @@ func journeyInitLandlock(t *testing.T, bin string) {
 	// best-effort is the default and the unsupported-host path: it always
 	// proceeds, and being the default it is left out of the config.
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", sock, "--config", cfg, "--sandbox", "best-effort")
+		"init", "--backend", backend.URL, "--listen", sock, "--config", cfg, "--sandbox", "best-effort")
 	if code != 0 {
 		t.Fatalf("init --sandbox best-effort exit = %d; stderr=%s", code, errOut)
 	}
@@ -208,7 +208,7 @@ func journeyInitLandlock(t *testing.T, bin string) {
 	// init does not see the best-effort artifacts above.
 	dir2 := privateDir(t)
 	code2, _, errOut2 := runCmd(t, bin, dir2, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", filepath.Join(dir2, "m.sock"), "--config", filepath.Join(dir2, "config.yaml"), "--sandbox", "required")
+		"init", "--backend", backend.URL, "--listen", filepath.Join(dir2, "m.sock"), "--config", filepath.Join(dir2, "config.yaml"), "--sandbox", "required")
 	if report.Supported && report.KernelABI >= landlock.DefaultMinimumABI {
 		if code2 != 0 {
 			t.Fatalf("init --sandbox required should pass on this kernel (ABI %d); stderr=%s", report.KernelABI, errOut2)
@@ -226,11 +226,11 @@ func journeyInitDryRun(t *testing.T, bin string) {
 	cfg := filepath.Join(dir, "config.yaml")
 
 	code, out, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", filepath.Join(dir, "m.sock"), "--config", cfg, "--dry-run")
+		"init", "--backend", backend.URL, "--listen", filepath.Join(dir, "m.sock"), "--config", cfg, "--dry-run")
 	if code != 0 {
 		t.Fatalf("init --dry-run exit = %d; stderr=%s", code, errOut)
 	}
-	if !strings.Contains(out, "version: 1") || !strings.Contains(out, "servers:") {
+	if !strings.Contains(out, "version: 1") || !strings.Contains(out, "backends:") {
 		t.Fatalf("dry-run stdout is not the config YAML:\n%s", out)
 	}
 	for _, name := range []string{"config.yaml", "users.yaml", "auth.pepper"} {
@@ -238,7 +238,7 @@ func journeyInitDryRun(t *testing.T, bin string) {
 			t.Fatalf("dry-run wrote %s (want no files)", name)
 		}
 	}
-	if !strings.Contains(errOut, "serve will discover models from 1 server") {
+	if !strings.Contains(errOut, "serve will discover models from 1 backend") {
 		t.Fatalf("dry-run summary is not on stderr:\n%s", errOut)
 	}
 }
@@ -285,7 +285,7 @@ func journeyModelsEndpoint(t *testing.T, bin string) {
 	sock := filepath.Join(dir, "m.sock")
 
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", sock, "--config", cfg)
+		"init", "--backend", backend.URL, "--listen", sock, "--config", cfg)
 	if code != 0 {
 		t.Fatalf("init exit = %d; stderr=%s", code, errOut)
 	}
@@ -345,7 +345,7 @@ func journeyStaticTLS(t *testing.T, bin string) {
 	addr := freeTCPPort(t)
 
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", addr, "--config", cfg)
+		"init", "--backend", backend.URL, "--listen", addr, "--config", cfg)
 	if code != 0 {
 		t.Fatalf("init exit = %d; stderr=%s", code, errOut)
 	}
@@ -420,7 +420,7 @@ func journeyACMEAbsent(t *testing.T, bin string) {
 	addr := freeTCPPort(t)
 
 	code, _, errOut := runCmd(t, bin, dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", addr, "--config", cfg)
+		"init", "--backend", backend.URL, "--listen", addr, "--config", cfg)
 	if code != 0 {
 		t.Fatalf("init exit = %d; stderr=%s", code, errOut)
 	}

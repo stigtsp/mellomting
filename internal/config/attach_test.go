@@ -74,7 +74,7 @@ func TestAttachValidation(t *testing.T) {
 		"version: 1\nattach:\n  edge: https://e.example.org\n  servers: [\"http://127.0.0.1:8000\"]\n":                                    "attach.key_file: required",
 		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: k\n  servers: [\"http://127.0.0.1:8000\"]\n":                     "attach.key_file: must be an absolute path",
 		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n  ca_file: ca.pem\n  servers: [\"http://127.0.0.1:8000\"]\n": "attach.ca_file",
-		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n":                                                            "at least one server",
+		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n":                                                            "at least one backend",
 		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n  servers: [\"http://127.0.0.1:8000/v1\"]\n":                 "path",
 		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n  servers: [\"http://127.0.0.1:\"]\n":                        "malformed",
 		"version: 1\nattach:\n  edge: https://e.example.org\n  key_file: /k\n  servers: [\"http://a:1\", \"http://a:1\"]\n":               "twice",

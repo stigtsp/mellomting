@@ -71,7 +71,7 @@ auth:
   users_file: ` + dir + `/users.yaml
   pepper_file: ` + dir + `/auth.pepper
 
-servers:
+backends:
   qwen-a:
     url: http://127.0.0.1:8001
     api_key_file: ` + dir + `/qwen-a.key
@@ -81,7 +81,7 @@ models:
     type: generation
     strategy: single
     upstream_model: Qwen/Qwen3-Coder-Next
-    servers:
+    backends:
       - qwen-a
 `
 	path := filepath.Join(dir, "config.yaml")
@@ -193,7 +193,7 @@ func TestConfigShowEffective(t *testing.T) {
 	}
 	for _, want := range []string{
 		"version: 1",
-		"servers:",
+		"backends:",
 		"models:",
 		"qwen-a",
 		"upstream_model: Qwen/Qwen3-Coder-Next",

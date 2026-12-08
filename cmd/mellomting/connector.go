@@ -17,7 +17,7 @@ import (
 //
 // Exit codes: 0 ok, 1 failure, 2 usage error.
 func connectorCmd(args []string) int {
-	if groupHelp(args, "connector", "  check      Check the attach section's key with the edge and probe its servers") {
+	if groupHelp(args, "connector", "  check      Check the attach section's key with the edge and probe its backends") {
 		return 0
 	}
 	if len(args) > 0 && args[0] == "check" {
@@ -32,7 +32,7 @@ func connectorCmd(args []string) int {
 // the local servers answer? Nothing is attached.
 func connectorCheckCmd(args []string) int {
 	fs := commandFlags("connector check", "Check the attach section's connector key with the edge (without attaching)\n"+
-		"and probe its local servers. Exit status 0 when the edge accepts the key.")
+		"and probe its local backends. Exit status 0 when the edge accepts the key.")
 	var configPath string
 	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, args); err != nil {
@@ -71,9 +71,9 @@ func connectorCheckCmd(args []string) int {
 func checkAttach(opts []connector.Options, cmd string) int {
 	for _, o := range opts {
 		if ids, err := connector.ProbeBackend(context.Background(), o); err == nil {
-			fmt.Fprintf(os.Stdout, "server %s: %s\n", o.Backend.Redacted(), strings.Join(ids, ", "))
+			fmt.Fprintf(os.Stdout, "backend %s: %s\n", o.Backend.Redacted(), strings.Join(ids, ", "))
 		} else {
-			fmt.Fprintf(os.Stdout, "server %s: not answering yet (%v); the connector will wait for it\n", o.Backend.Redacted(), err)
+			fmt.Fprintf(os.Stdout, "backend %s: not answering yet (%v); the connector will wait for it\n", o.Backend.Redacted(), err)
 		}
 	}
 	if err := connector.CheckEdge(context.Background(), opts[0]); err != nil {

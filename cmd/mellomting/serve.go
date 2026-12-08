@@ -123,6 +123,9 @@ func serveCmd(args []string) int {
 		return 1
 	}
 	log.Info("configuration loaded", "path", resolved, "origin", origin)
+	for _, w := range cfg.Warnings() {
+		log.Warn("configuration: " + w)
+	}
 
 	if cfg.Attach != nil {
 		logs.Disable() // an attach-only daemon has no admin socket
@@ -235,9 +238,6 @@ func (d *daemon) listenAndServe(adminLn net.Listener, configPath string, system 
 
 	if cfg.Security.BackendNetwork.Mode == "any" {
 		log.Warn("backend_network.mode is \"any\": backend addresses are unrestricted")
-	}
-	for _, w := range cfg.Warnings() {
-		log.Warn("configuration: " + w)
 	}
 
 	// Sandbox confinement (PLAN §53-63, §95). This is the last step

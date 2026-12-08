@@ -18,7 +18,7 @@ server:
     network: unix
     address: /run/mellomting/mellomting.sock
 
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
   local-b:
@@ -27,9 +27,9 @@ servers:
 
 models:
   qwen3.8-27b:
-    servers: [local-a, local-b]
+    backends: [local-a, local-b]
   qwen-coder:
-    servers: [local-b]
+    backends: [local-b]
 `
 
 // TestSourceSchemaHappyPath pins D11: the server-oriented source form
@@ -110,7 +110,7 @@ qualifiers:
 			if err == nil {
 				t.Fatalf("Parse accepted %s", name)
 			}
-			if !strings.Contains(err.Error(), "field backends not found") &&
+			if !strings.Contains(err.Error(), "field base_url not found") &&
 				!strings.Contains(err.Error(), "field qualifiers not found") {
 				t.Fatalf("Parse error = %v, want unknown-field rejection", err)
 			}
@@ -129,7 +129,7 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
     `
@@ -141,18 +141,18 @@ servers:
 bogus: 1
 models:
   m1:
-    servers: [local-a]
+    backends: [local-a]
 `},
 		{"server unknown field", base + `
     extra: true
 models:
   m1:
-    servers: [local-a]
+    backends: [local-a]
 `},
 		{"model unknown field", base + `
 models:
   m1:
-    servers: [local-a]
+    backends: [local-a]
     qualifier: x
 `},
 	}
@@ -170,7 +170,7 @@ models:
 }
 
 // TestSourceMissingAndDuplicateServerRefs pins D12 step 1: missing and
-// duplicate server references fail closed.
+// duplicate backend references fail closed.
 func TestSourceMissingAndDuplicateServerRefs(t *testing.T) {
 	t.Parallel()
 
@@ -180,15 +180,15 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
 models:
   m1:
-    servers: [ghost]
+    backends: [ghost]
 `
-	if _, err := Parse([]byte(missing)); err == nil || !strings.Contains(err.Error(), `unknown server "ghost"`) {
-		t.Fatalf("missing server ref: err = %v, want unknown server", err)
+	if _, err := Parse([]byte(missing)); err == nil || !strings.Contains(err.Error(), `unknown backend "ghost"`) {
+		t.Fatalf("missing server ref: err = %v, want unknown backend", err)
 	}
 
 	dup := `
@@ -197,15 +197,15 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
 models:
   m1:
-    servers: [local-a, local-a]
+    backends: [local-a, local-a]
 `
-	if _, err := Parse([]byte(dup)); err == nil || !strings.Contains(err.Error(), `duplicate server "local-a"`) {
-		t.Fatalf("duplicate server ref: err = %v, want duplicate server", err)
+	if _, err := Parse([]byte(dup)); err == nil || !strings.Contains(err.Error(), `duplicate backend "local-a"`) {
+		t.Fatalf("duplicate backend ref: err = %v, want duplicate backend", err)
 	}
 
 	// An empty server list is also rejected.
@@ -215,14 +215,14 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
 models:
   m1:
-    servers: []
+    backends: []
 `
-	if _, err := Parse([]byte(empty)); err == nil || !strings.Contains(err.Error(), "at least one server is required") {
+	if _, err := Parse([]byte(empty)); err == nil || !strings.Contains(err.Error(), "at least one backend is required") {
 		t.Fatalf("empty server list: err = %v, want at-least-one error", err)
 	}
 
@@ -233,14 +233,14 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
   local-b:
     url: http://127.0.0.1:8010
 models:
   m1:
-    servers: [local-a]
+    backends: [local-a]
 `
 	if cfg, err := Parse([]byte(unused)); err != nil || !cfg.DiscoversModels() {
 		t.Fatalf("discovery server: %v", err)
@@ -276,12 +276,12 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
 models:
   display-name:
-    servers: [local-a]
+    backends: [local-a]
     upstream_model: ORIGINAL_ID
 `
 	cfg, err := Parse([]byte(yaml))
@@ -359,16 +359,16 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   a:
     url: http://127.0.0.1:8001
   b:
     url: http://127.0.0.1:8002
 models:
   m1:
-    servers: [a, b]
+    backends: [a, b]
   m2:
-    servers: [a]
+    backends: [a]
 `
 	explicit := `
 version: 1
@@ -376,19 +376,19 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   a:
     url: http://127.0.0.1:8001
   b:
     url: http://127.0.0.1:8002
 models:
   m1:
-    servers: [a, b]
+    backends: [a, b]
     type: generation
     strategy: least-inflight
     upstream_model: m1
   m2:
-    servers: [a]
+    backends: [a]
     type: generation
     strategy: single
     upstream_model: m2
@@ -421,7 +421,7 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   unset:
     url: http://127.0.0.1:8001
   on:
@@ -432,9 +432,9 @@ servers:
     relay_upstream_errors: false
 models:
   m1:
-    servers: [unset, on, off]
+    backends: [unset, on, off]
   m2:
-    servers: [off]
+    backends: [off]
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -468,16 +468,16 @@ func TestSourceEffectiveKeepsRelayOff(t *testing.T) {
 		t.Fatalf("ParseEffective: %v", err)
 	}
 	var doc struct {
-		Servers map[string]map[string]any `yaml:"servers"`
+		Servers map[string]map[string]any `yaml:"backends"`
 	}
 	if err := yaml.Unmarshal(out, &doc); err != nil {
 		t.Fatalf("unmarshal effective: %v", err)
 	}
 	if got, ok := doc.Servers["tuned"]["relay_upstream_errors"]; !ok || got != false {
-		t.Fatalf("effective servers.tuned.relay_upstream_errors = %v (present %v), want false\n%s", got, ok, out)
+		t.Fatalf("effective backends.tuned.relay_upstream_errors = %v (present %v), want false\n%s", got, ok, out)
 	}
 	if got := doc.Servers["plain"]["relay_upstream_errors"]; got != true {
-		t.Fatalf("effective servers.plain.relay_upstream_errors = %v, want the default true\n%s", got, out)
+		t.Fatalf("effective backends.plain.relay_upstream_errors = %v, want the default true\n%s", got, out)
 	}
 	again, err := Parse(out)
 	if err != nil {
@@ -520,7 +520,7 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   tuned:
     url: http://127.0.0.1:8001
 ` + limits + `
@@ -528,9 +528,9 @@ servers:
     url: http://127.0.0.1:8002
 models:
   m1:
-    servers: [tuned, plain]
+    backends: [tuned, plain]
   m2:
-    servers: [tuned]
+    backends: [tuned]
 `
 }
 
@@ -573,14 +573,14 @@ func TestSourceServerAdmissionLimitsRejected(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ limits, want string }{
-		{"    max_concurrency: 0", "servers.tuned.max_concurrency"},
-		{"    max_concurrency: -1", "servers.tuned.max_concurrency"},
-		{fmt.Sprintf("    max_concurrency: %d", maxServerConcurrency+1), "servers.tuned.max_concurrency"},
-		{"    queue_size: -1", "servers.tuned.queue_size"},
-		{fmt.Sprintf("    queue_size: %d", maxServerQueueSize+1), "servers.tuned.queue_size"},
-		{"    queue_timeout: 0s", "servers.tuned.queue_timeout"},
-		{"    queue_timeout: -5s", "servers.tuned.queue_timeout"},
-		{"    queue_timeout: 31m", "servers.tuned.queue_timeout"},
+		{"    max_concurrency: 0", "backends.tuned.max_concurrency"},
+		{"    max_concurrency: -1", "backends.tuned.max_concurrency"},
+		{fmt.Sprintf("    max_concurrency: %d", maxServerConcurrency+1), "backends.tuned.max_concurrency"},
+		{"    queue_size: -1", "backends.tuned.queue_size"},
+		{fmt.Sprintf("    queue_size: %d", maxServerQueueSize+1), "backends.tuned.queue_size"},
+		{"    queue_timeout: 0s", "backends.tuned.queue_timeout"},
+		{"    queue_timeout: -5s", "backends.tuned.queue_timeout"},
+		{"    queue_timeout: 31m", "backends.tuned.queue_timeout"},
 	} {
 		_, err := Parse([]byte(serverLimitsYAML(tc.limits)))
 		if err == nil {
@@ -604,13 +604,13 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   clef:
     url: http://127.0.0.1:8011
 models:
   clef-flash:
     type: decision
-    servers: [clef]
+    backends: [clef]
 `
 
 // TestSourceDecisionServerDefaults pins §D11: the minimal decision block
@@ -672,7 +672,7 @@ func TestSourceDecisionServerSkipsMetrics(t *testing.T) {
 	if cfg.Backends[defaultBackendName("clef-flash", "clef")].NoMetrics {
 		t.Fatal("metrics: true ignored on a decision server")
 	}
-	mixed := decisionServerYAML + "  qwen:\n    servers: [clef]\n"
+	mixed := decisionServerYAML + "  qwen:\n    backends: [clef]\n"
 	cfg, err = Parse([]byte(mixed))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -697,15 +697,15 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   shared:
     url: http://127.0.0.1:8011
 models:
   clef-flash:
     type: decision
-    servers: [shared]
+    backends: [shared]
   qwen:
-    servers: [shared]
+    backends: [shared]
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -738,21 +738,21 @@ server:
   listen:
     network: unix
     address: /run/mellomting/mellomting.sock
-servers:
+backends:
   clef:
     url: http://127.0.0.1:8011
 ` + limits + `
 models:
   clef-flash:
     type: decision
-    servers: [clef]
+    backends: [clef]
 `
 	}
 
 	// Above the decision bound: refused, naming the server.
 	if _, err := Parse([]byte(decision("    queue_timeout: 31s"))); err == nil ||
-		!strings.Contains(err.Error(), "servers.clef.queue_timeout") {
-		t.Fatalf("31s on a decision server: err = %v, want a servers.clef.queue_timeout rejection", err)
+		!strings.Contains(err.Error(), "backends.clef.queue_timeout") {
+		t.Fatalf("31s on a decision server: err = %v, want a backends.clef.queue_timeout rejection", err)
 	}
 	// At the bound: kept.
 	cfg, err := Parse([]byte(decision("    queue_timeout: 30s")))
@@ -765,8 +765,8 @@ models:
 	// A generation server's bound is its request timeout: 31m is
 	// refused there too, and the default wait is untouched.
 	if _, err := Parse([]byte(serverLimitsYAML("    queue_timeout: 31m"))); err == nil ||
-		!strings.Contains(err.Error(), "servers.tuned.queue_timeout") {
-		t.Fatalf("31m on a generation server: err = %v, want a servers.tuned.queue_timeout rejection", err)
+		!strings.Contains(err.Error(), "backends.tuned.queue_timeout") {
+		t.Fatalf("31m on a generation server: err = %v, want a backends.tuned.queue_timeout rejection", err)
 	}
 }
 
@@ -812,7 +812,7 @@ func TestSourceEffectiveShowsServerLimits(t *testing.T) {
 		t.Fatalf("ParseEffective: %v", err)
 	}
 	var doc struct {
-		Servers map[string]map[string]any `yaml:"servers"`
+		Servers map[string]map[string]any `yaml:"backends"`
 	}
 	if err := yaml.Unmarshal(out, &doc); err != nil {
 		t.Fatalf("unmarshal effective: %v", err)
@@ -823,7 +823,7 @@ func TestSourceEffectiveShowsServerLimits(t *testing.T) {
 	} {
 		for key, v := range want {
 			if got, ok := doc.Servers[server][key]; !ok || got != v {
-				t.Fatalf("effective servers.%s.%s = %v (present %v), want %v\n%s", server, key, got, ok, v, out)
+				t.Fatalf("effective backends.%s.%s = %v (present %v), want %v\n%s", server, key, got, ok, v, out)
 			}
 		}
 	}
@@ -887,9 +887,9 @@ func TestSourceServerRequestTimeout(t *testing.T) {
 	}
 
 	for limits, want := range map[string]string{
-		"    request_timeout: 0s":                          "servers.clef.request_timeout",
-		"    request_timeout: 31m":                         "servers.clef.request_timeout",
-		"    request_timeout: 60s\n    queue_timeout: 61s": "servers.clef.queue_timeout",
+		"    request_timeout: 0s":                          "backends.clef.request_timeout",
+		"    request_timeout: 31m":                         "backends.clef.request_timeout",
+		"    request_timeout: 60s\n    queue_timeout: 61s": "backends.clef.queue_timeout",
 	} {
 		if _, err := Parse([]byte(with(limits))); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want one naming %s", limits, err, want)

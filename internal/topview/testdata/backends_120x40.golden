@@ -1,12 +1,12 @@
-╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
+╭┤ mellomting 13:23:34 up 17h09m ├────────────┤ 1 Overview  2 Keys  3 Models  4 Backends  5 Requests  6 Usage  7 Logs ├╮
 │ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     decode tok/s      4.0k             ⢀⢀⣄⣴⡀⡀          ↑10k   │
 │ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.8k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
 │ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    13.1k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │
 │ in 214.1k · out 80.5k    ⣠⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣷⣿⣶⣤⣤⣶⣶⣤⣤⣤⣤         66% cached · 1m 15.9k    ⣿⣿⣶⣶⣶⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        │
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭┤Servers · 5 · sort load├─────────────────────────────────────────────────────────────────────────────────────────────╮
-│  SERVER          KIND   STATE        GPU            SLOTS           QUEUE ENGINE             REQ/S FAILED/MIN    P50 │
+╭┤Backends · 5 · sort load├────────────────────────────────────────────────────────────────────────────────────────────╮
+│  BACKEND         KIND   STATE        GPU            SLOTS           QUEUE ENGINE             REQ/S FAILED/MIN    P50 │
 │▶ gpu2            config cooldown 26s                ■···· 1/8        0/16 SGLang 1 run 0 …     1.5         33    21s │
 │  connector-lab-6 conne… ok           8 GPU 87% 84°C ■■■■■ 24/24         – vLLM 6 run 20 w…     6.1         11    21s │
 │  ollama1         config ok                          ■■■·· 2/4        0/16 Ollama 2 loaded…     3.7          0    21s │

@@ -76,26 +76,31 @@ func subcommand(args []string, defaults string) (string, []string) {
 	return defaults, args
 }
 
-// configCmd runs `mellomting config [check|show-effective]`.
+// configCmd runs `mellomting config [check|show-effective|upgrade]`.
 //
 // Exit codes: 0 ok, 1 invalid or unreadable configuration, 2 usage error.
 func configCmd(args []string) int {
-	if groupHelp(args, "config", "  check           Validate configuration\n  show-effective  Show configuration with defaults") {
+	if groupHelp(args, "config", "  check           Validate configuration\n  show-effective  Show configuration with defaults\n  upgrade         Replace deprecated YAML keys") {
 		return 0
 	}
 	sub, rest := subcommand(args, "check")
+	var summary string
 	switch sub {
-	case "check", "show-effective":
+	case "check":
+		summary = "Validate configuration."
+	case "show-effective":
+		summary = "Show configuration with defaults."
+	case "upgrade":
+		summary = "Replace deprecated YAML keys in the selected configuration."
 	default:
-		fmt.Fprintf(os.Stderr, "mellomting: unknown config subcommand %q (want check or show-effective)\n", sub)
+		fmt.Fprintf(os.Stderr, "mellomting: unknown config subcommand %q (want check, show-effective, or upgrade)\n", sub)
 		return 2
 	}
-
-	summary := "Validate configuration."
-	if sub == "show-effective" {
-		summary = "Show configuration with defaults."
-	}
 	fs := commandFlags("config "+sub, summary)
+	var dryRun bool
+	if sub == "upgrade" {
+		fs.BoolVar(&dryRun, "dry-run", false, "print the upgraded YAML without replacing the file")
+	}
 	var configPath string
 	addConfigFlags(fs, &configPath, configDirFlagHelp, configFlagHelp)
 	if err := parseCommandFlags(fs, rest); err != nil {
@@ -111,6 +116,13 @@ func configCmd(args []string) int {
 		return 1
 	}
 
+	if sub == "upgrade" {
+		if err := upgradeConfig(resolved, dryRun, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "mellomting: config upgrade failed: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	if sub == "check" {
 		cfg, err := config.Load(resolved)
 		if err != nil {
@@ -764,7 +776,7 @@ func usage(w io.Writer) {
   usage      Report token usage
   top        Watch traffic, limits and backends (--simulate to try it)
   acme       Retry ACME certificate issuance now
-  config     Check or inspect configuration
+  config     Check, inspect, or upgrade configuration
   sandbox    Check sandbox support
   install    Install the binary, or a systemd or launchd service
   version    Show version

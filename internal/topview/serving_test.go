@@ -57,7 +57,7 @@ func TestServingDetail(t *testing.T) {
 	// one leads with the model's share of it.
 	ui.Sel[Overview] = "replica:chat-large\x00connector-lab-6"
 	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"server connector-lab-6 · serving chat-large", "LOAD", "prefix cache 58%", "preempted "} {
+	for _, want := range []string{"backend connector-lab-6 · serving chat-large", "LOAD", "prefix cache 58%", "preempted "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("replica detail lacks %q:\n%s", want, out)
 		}

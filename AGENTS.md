@@ -4,23 +4,17 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## What this project is
 
-Mellomting is a small, security-conscious, OpenAI-compatible LLM proxy and
-multiplexer written in Go. It authenticates clients with opaque bearer keys,
-applies per-key policy and rate limits, routes public model names to
-inference servers (vLLM, SGLang, llama.cpp, Ollama) that are configured or
-that attach themselves through another Mellomting configured with `attach`
-(PLAN §104), streams SSE responses correctly, accounts token usage into
-JSONL, and confines itself after startup with Landlock, or Seatbelt on
-macOS.
+Mellomting is an OpenAI-compatible inference proxy written in Go. It
+authenticates bearer keys, applies per-key policy and rate limits, and routes
+public model names to configured or attached inference servers (PLAN §104).
+It streams SSE, writes token usage to JSONL when accounting is enabled, and
+supports Landlock on Linux and Seatbelt on macOS.
 
 - One Go binary: `mellomting`
 - One YAML config + one YAML API-key file
 - No database, no management HTTP API, no dashboard, no plugins
 
-The intended mental model: **a small authenticated inference router, not an
-AI platform.** Its advantage is being small enough that an operator can
-understand its security boundary. When in doubt, choose the small explicit
-feature whose security properties are easy to reason over.
+Choose features whose security boundaries an operator can audit.
 
 ## The design spec
 
@@ -65,7 +59,7 @@ written in RFC 2119 terms (MUST / MUST NOT / SHOULD / MAY).
   and pass unknown fields through unchanged (PLAN §12).
 - Bound everything: request bodies, header size, SSE event size, global and
   per-key concurrency, backend queues, retries (PLAN §4, §9.1, §22, §23).
-- Streaming is first-class; a request is never retried once response bytes
+- A request is never retried once response bytes
   have reached the client (PLAN §24).
 - The sandbox is applied only after every startup FD is settled and before
   the listener accepts (PLAN §57), to all Go runtime threads, and never as
@@ -220,7 +214,7 @@ open, and what is not obvious from there.
   prior-knowledge HTTP/2, and registers the advertised models under the
   connector key's namespace. The other end is `serve` with an `attach`
   section. The connector sends a hashed machine ID so `top` groups host >
-  server > model, and its host's GPUs from an `nvidia-smi` child
+  backend > model, and its host's GPUs from an `nvidia-smi` child
   (`connector/gpu.go`) started before the sandbox and not restarted if it
   exits; the unit's `PrivateDevices=no` exists for that child.
   Connectors were agents before: the wire names (`/v1/agent/*`,
@@ -234,8 +228,7 @@ open, and what is not obvious from there.
   beneath it, `sim` behind `--simulate`).
 - Setup: `init` writes a configuration, to the XDG directories when not
   root (PLAN §77a), for a proxy, for a connector (`--edge`) or for an edge
-  that serves connectors alone (`--connectors`); `discovery` finds the servers'
-  models. `install --systemd` (`systemd`) and `install --launchd`
+  that serves connectors alone (`--connectors`); `serve` polls their model lists. `install --systemd` (`systemd`) and `install --launchd`
   (`launchd`) provision the service. The scaffold `install` writes at
   `/etc/mellomting/config.yaml` is deliberately invalid until filled in,
   so `serve` stays fail-closed, and an existing config is never rewritten.
@@ -245,7 +238,7 @@ open, and what is not obvious from there.
 - The screen holds still: rows do not move with traffic and a figure does
   not change width as it changes. Hence decaying averages for token rates
   and whole numbers for token and byte rates.
-- Design for one host, one server, one model first; that is most
+- Design for one host, one backend, one model first; that is most
   deployments.
 - Table columns are sized by content (`col` in `rows.go`, `layoutFor` in
   `frame.go`): which grow, which are dropped first on a narrow terminal,

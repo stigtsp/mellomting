@@ -538,7 +538,7 @@ func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 	d.cfg = filepath.Join(d.dir, "config.yaml")
 	backend := testsupport.FakeModelsServer(t, "qwen3.8-27b")
 	if code, _, errOut := runCmd(t, d.bin, d.dir, 60*time.Second,
-		"init", "--server", backend.URL, "--listen", d.addr, "--config", d.cfg); code != 0 {
+		"init", "--backend", backend.URL, "--listen", d.addr, "--config", d.cfg); code != 0 {
 		t.Fatalf("init exit %d: %s", code, errOut)
 	}
 

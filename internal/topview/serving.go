@@ -230,8 +230,8 @@ func (m *Model) replicaName(s server) string {
 //
 // Rules section it: traffic, the server, its host's GPUs.
 func servingColumns(gpu bool) []col {
-	const tr, sv, hw = "traffic", "server", "gpu"
-	cols := []col{{title: "MODEL / SERVER", w: 14, grow: true}, {title: "REQ/S", w: 5, right: true, group: tr},
+	const tr, sv, hw = "traffic", "backend", "gpu"
+	cols := []col{{title: "MODEL / BACKEND", w: 14, grow: true}, {title: "REQ/S", w: 5, right: true, group: tr},
 		{title: "TTFB", w: 5, right: true, drop: 6, group: tr},
 		{title: "DECODE", w: 6, right: true, drop: 9, group: tr}, {title: "PREFILL", w: 7, right: true, drop: 3, group: tr},
 		{title: "SLOTS", w: 12, group: sv}, {title: "ENGINE", w: 9, drop: 5, group: sv}, {title: "KV", w: 5, group: sv},
@@ -290,7 +290,7 @@ func (m *Model) modelLine(g serving) row {
 	name := styled(m.modelT(g.model), bold)
 	switch len(g.reps) {
 	case 0:
-		r.cells = m.gpuCells([]cell{name, txt(rateNum(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no server", bad)}, txt(""), txt(""), txt(""))
+		r.cells = m.gpuCells([]cell{name, txt(rateNum(g.rps)), m.ttfbCell(h), txt(""), txt(""), txt(""), txt(""), txt(""), txt(""), styled("no backend", bad)}, txt(""), txt(""), txt(""))
 	case 1:
 		rep := g.reps[0]
 		line := cell{segs: []seg{{m.modelT(g.model), bold}, {" → ", dim}, {m.replicaName(rep.s), term.Style{}}}, meter: -1}
@@ -402,7 +402,7 @@ func servingTitle(m *Model, groups []serving, more int) string {
 			}
 		}
 	}
-	t := fmt.Sprintf("Serving · %s · %s", plural(len(groups), "model"), plural(len(srv), "server"))
+	t := fmt.Sprintf("Serving · %s · %s", plural(len(groups), "model"), plural(len(srv), "backend"))
 	if cooling > 0 {
 		t += fmt.Sprintf(" · %d cooling", cooling)
 	}

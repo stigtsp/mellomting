@@ -1,17 +1,16 @@
-# Add your inference server and model below, then run:
-#   mellomting config check
-# The service cannot start until both entries are filled in.
-# Use 'mellomting config show-effective' to inspect defaults.
+# Set a server URL below, then run 'mellomting config check'.
+# Models are discovered at runtime. Fill in the models section only
+# to restrict a server to explicit mappings.
 
 version: 1
 
-servers:
+backends:
   # local:
   #   url: http://127.0.0.1:8000
 
 models:
   # my-model:                 # model name advertised by your server
-  #   servers: [local]
+  #   backends: [local]
 
 server:
   listen: /run/mellomting/mellomting.sock

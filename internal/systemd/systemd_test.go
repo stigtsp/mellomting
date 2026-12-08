@@ -423,10 +423,10 @@ func TestScaffoldHasNoPlanReferences(t *testing.T) {
 func TestScaffoldFailsValidationUntilCompleted(t *testing.T) {
 	_, err := config.Parse(ConfigTemplate())
 	if err == nil {
-		t.Fatal("scaffold passed validation: it must require backends and models before serve can start")
+		t.Fatal("empty scaffold passed validation")
 	}
 	s := err.Error()
-	if !strings.Contains(s, "servers") || !strings.Contains(s, "models") {
+	if !strings.Contains(s, "backends") || !strings.Contains(s, "models") {
 		t.Fatalf("scaffold validation error does not point at the missing sections: %v", err)
 	}
 }
@@ -815,11 +815,12 @@ func TestIsScaffold(t *testing.T) {
 	if !IsScaffold(ConfigTemplate()) {
 		t.Fatal("current template not recognised")
 	}
+	old := ConfigTemplate()
 	for _, r := range scaffoldRevisions {
-		if !bytes.Contains(ConfigTemplate(), []byte(r.now)) {
+		if !bytes.Contains(old, []byte(r.now)) {
 			t.Fatalf("revision text no longer in the template: %q", r.now)
 		}
-		old := bytes.Replace(ConfigTemplate(), []byte(r.now), []byte(r.was), 1)
+		old = bytes.ReplaceAll(old, []byte(r.now), []byte(r.was))
 		if !IsScaffold(old) {
 			t.Fatal("earlier scaffold not recognised")
 		}

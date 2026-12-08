@@ -7,8 +7,8 @@
 │▶● accounting dropped 105 records since start: the disk did not keep up       │
 │ ● gpu2: embed-small in cooldown, not routed there for 26s more               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭┤Serving · 4 models · 5 servers · 1 cooling├──────────────────────────────────╮
-│  MODEL / SERVER   REQ/S DECODE │ SLOTS        KV    │ BUSY TEMP  STATE       │
+╭┤Serving · 4 models · 5 backends · 1 cooling├─────────────────────────────────╮
+│  MODEL / BACKEND  REQ/S DECODE │ SLOTS        KV    │ BUSY TEMP  STATE       │
 │  chat-fast → gpu…   7.0    817 │ ■■··· 14/32  23%↓  │ –          ok          │
 │  chat-large ×2       10   1.2k │ ■■■·· 38/56        │            11 fail/m   │
 │  embed-small ×2     3.1      0 │ ■···· 2/24         │            33 fail/m … │
@@ -16,7 +16,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · ol… │
-│  KEY                MODEL                    SERVER         PHASE        AGE │
+│  KEY                MODEL                    BACKEND        PHASE        AGE │
 │  coding_agents      chat-large               gpu1           waiting      55s │
 │  coding_agents      chat-fast                gpu1           streaming    27s │
 │  coding_agents      chat-large               gpu1           streaming    10s │

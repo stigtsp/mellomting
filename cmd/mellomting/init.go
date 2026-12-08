@@ -46,12 +46,11 @@ var (
 	initServerNameLike    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 )
 
-// serverList is a repeatable flag value for --server.
-type serverList []string
+type stringList []string
 
-func (s *serverList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) String() string { return strings.Join(*s, ",") }
 
-func (s *serverList) Set(v string) error {
+func (s *stringList) Set(v string) error {
 	*s = append(*s, v)
 	return nil
 }
@@ -75,7 +74,7 @@ type initArguments struct {
 	DryRun      bool
 	Servers     []discovery.Server
 	// Connectors enables connectors (init --connectors): the proxy accepts attaching
-	// servers, and --server becomes optional.
+	// backends, and --backend becomes optional.
 	Connectors bool
 	// Hosts and ACME are server.hosts and server.tls.acme (init --host,
 	// --acme).
@@ -114,37 +113,36 @@ func systemdUnitInstalled() bool {
 //
 // Exit codes: 0 ok, 1 platform/preflight failure, 2 usage error.
 func initCmd(args []string) int {
-	fs := commandFlags("init", "Create configuration and key files from inference servers.\n"+
-		"With --edge, create a configuration that attaches the servers to that\n"+
-		"proxy instead; the connector key is read from standard input and checked\n"+
-		"with the proxy first:\n\n"+
+	fs := commandFlags("init", "Create configuration and key files for inference backends.\n"+
+		"With --edge, attach local backends to an existing proxy. Pass the connector\n"+
+		"key on standard input so init can check it with the proxy:\n\n"+
 		"  echo \"$CONNECTOR_KEY\" | sudo mellomting init --edge https://proxy.example.org\n\n"+
-		"With --connectors, the proxy also accepts servers that attach themselves\n"+
-		"(see init --edge on their side); --server is then optional, and an\n"+
-		"edge for connectors alone needs none.\n\n"+
+		"With --connectors, accept backends from attaching connectors. --backend is\n"+
+		"optional for a proxy served entirely by connectors.\n\n"+
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
 		"$XDG_CONFIG_HOME/mellomting (default ~/.config/mellomting), for a daemon\n"+
 		"run as yourself; on macOS that is the only choice. Other commands find\n"+
 		"either without --config-dir.\n\n"+
 		"Requires Linux or macOS; use --dry-run elsewhere. Existing files are preserved.")
-	var servers serverList
+	var servers stringList
 	var configPath, listen, sandboxMode, edge, caFile, backendKeyFile string
 	var dryRun, insecureEdge, user, connectors, acme bool
-	var hosts serverList
-	fs.Var(&servers, "server", "server `URL` or NAME=URL, required; repeat for multiple servers.\nWith --edge: a plain URL, default "+defaultAttachServer)
+	var hosts stringList
+	fs.Var(&servers, "backend", "inference backend `URL` or NAME=URL; repeat for multiple backends.\nWith --edge: a plain URL, default "+defaultAttachServer)
+	fs.Var(&servers, "server", "")
 	addConfigFlags(fs, &configPath,
 		"destination `DIR` (default: /etc/mellomting as root, otherwise ~/.config/mellomting)",
 		"destination file `PATH`, for a configuration outside a configuration directory")
 	fs.BoolVar(&user, "user", false, "insist on the per-user directories, the default when not root")
 	fs.StringVar(&listen, "listen", defaultInitListen, "listener `ADDRESS`: IP:port or absolute socket path")
 	fs.StringVar(&sandboxMode, "sandbox", sandbox.ModeBestEffort, "sandbox `MODE` for this platform: required, best-effort, disabled")
-	fs.BoolVar(&connectors, "connectors", false, "accept servers that attach as connectors; --server becomes optional")
+	fs.BoolVar(&connectors, "connectors", false, "accept attaching connectors; --backend becomes optional")
 	fs.Var(&hosts, "host", "DNS `NAME` the proxy is served under; repeat for several")
 	fs.BoolVar(&acme, "acme", false, "obtain certificates for the --host names over ACME; --listen defaults to :443")
 	fs.BoolVar(&dryRun, "dry-run", false, "validate and print config without writing files")
-	fs.StringVar(&edge, "edge", "", "attach the servers to the proxy at `URL` instead of serving them")
+	fs.StringVar(&edge, "edge", "", "attach the backends to the proxy at `URL`")
 	fs.StringVar(&caFile, "ca-file", "", "with --edge: PEM `PATH` of CAs for the proxy (default: system roots)")
-	fs.StringVar(&backendKeyFile, "backend-key-file", "", "with --edge: `PATH` of a bearer token for the servers")
+	fs.StringVar(&backendKeyFile, "backend-key-file", "", "with --edge: `PATH` of a bearer token for the backends")
 	fs.BoolVar(&insecureEdge, "insecure-edge", false, "with --edge: allow a plain http proxy off loopback (sends the connector key unencrypted)")
 	if err := parseCommandFlags(fs, args); err != nil {
 		return flagExitCode(err)
@@ -155,6 +153,9 @@ func initCmd(args []string) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["server"] {
+		fmt.Fprintln(os.Stderr, "mellomting: init: --server is deprecated; use --backend")
+	}
 	// Either flag names a destination; init treats them alike.
 	if set["config-dir"] {
 		set["config"] = true
@@ -315,10 +316,10 @@ func runInit(args initArguments) int {
 
 func printInitSummary(w io.Writer, args initArguments) error {
 	if len(args.Servers) == 0 {
-		_, err := fmt.Fprintln(w, "no servers: models come from attaching connectors")
+		_, err := fmt.Fprintln(w, "no direct backends: models come from attaching connectors")
 		return err
 	}
-	_, err := fmt.Fprintf(w, "serve will discover models from %s\n", plural(len(args.Servers), "server"))
+	_, err := fmt.Fprintf(w, "serve will discover models from %s\n", plural(len(args.Servers), "backend"))
 	return err
 }
 
@@ -360,7 +361,7 @@ func parseInitArguments(connectors bool, configPath, listen, sandboxMode string,
 			return initArguments{}, err
 		}
 	case !connectors:
-		return initArguments{}, fmt.Errorf("at least one --server is required, or --connectors for an edge that connectors attach to\nexample: mellomting init --server http://127.0.0.1:8000")
+		return initArguments{}, fmt.Errorf("at least one --backend is required, or --connectors for an edge that connectors attach to\nexample: mellomting init --backend http://127.0.0.1:8000")
 	}
 	if listen == "" {
 		listen = defaultInitListen
@@ -396,7 +397,7 @@ func parseInitArguments(connectors bool, configPath, listen, sandboxMode string,
 
 func parseInitServers(raw []string) ([]discovery.Server, error) {
 	if len(raw) > discovery.MaxServers {
-		return nil, fmt.Errorf("at most %d --server values are accepted", discovery.MaxServers)
+		return nil, fmt.Errorf("at most %d --backend values are accepted", discovery.MaxServers)
 	}
 	type parsedServer struct {
 		name     string
@@ -421,7 +422,7 @@ func parseInitServers(raw []string) ([]discovery.Server, error) {
 	if anyExplicit {
 		for i, p := range parsed {
 			if !p.explicit {
-				return nil, fmt.Errorf("server %d: if any server has a name, all servers must have names", i+1)
+				return nil, fmt.Errorf("backend %d: if any backend has a name, all backends must have names", i+1)
 			}
 		}
 	} else if len(parsed) == 1 {
@@ -437,36 +438,36 @@ func parseInitServers(raw []string) ([]discovery.Server, error) {
 	out := make([]discovery.Server, 0, len(parsed))
 	for i, p := range parsed {
 		if !initServerNamePattern.MatchString(p.name) {
-			return nil, fmt.Errorf("server %d: invalid name %q; use 1–63 lowercase letters, digits or hyphens, starting with a letter", i+1, p.name)
+			return nil, fmt.Errorf("backend %d: invalid name %q; use 1–63 lowercase letters, digits or hyphens, starting with a letter", i+1, p.name)
 		}
 		if names[p.name] {
-			return nil, fmt.Errorf("server %d: duplicate name %q", i+1, p.name)
+			return nil, fmt.Errorf("backend %d: duplicate name %q", i+1, p.name)
 		}
 		names[p.name] = true
 
 		u, err := backend.ParseBaseURL(p.url)
 		if err != nil {
-			return nil, fmt.Errorf("server %d: %v", i+1, err)
+			return nil, fmt.Errorf("backend %d: %v", i+1, err)
 		}
 		if u.Path != "" {
-			return nil, fmt.Errorf("server %d: URL must not contain a path", i+1)
+			return nil, fmt.Errorf("backend %d: URL must not contain a path", i+1)
 		}
 		host := u.Hostname()
 		ip := net.ParseIP(host)
 		if ip == nil {
-			return nil, fmt.Errorf("server %d: URL host must be a literal IP address", i+1)
+			return nil, fmt.Errorf("backend %d: URL host must be a literal IP address", i+1)
 		}
 		port := u.Port()
 		if port == "" {
-			return nil, fmt.Errorf("server %d: URL must include an explicit port", i+1)
+			return nil, fmt.Errorf("backend %d: URL must include an explicit port", i+1)
 		}
 		portNum, err := strconv.Atoi(port)
 		if err != nil || portNum < 1 || portNum > 65535 {
-			return nil, fmt.Errorf("server %d: URL port must be decimal in 1..65535", i+1)
+			return nil, fmt.Errorf("backend %d: URL port must be decimal in 1..65535", i+1)
 		}
 		destination := u.Scheme + "|" + canonicalInitIP(ip) + "|" + strconv.Itoa(portNum)
 		if destinations[destination] {
-			return nil, fmt.Errorf("server %d: duplicate address %s://%s:%d", i+1, u.Scheme, canonicalInitIP(ip), portNum)
+			return nil, fmt.Errorf("backend %d: duplicate address %s://%s:%d", i+1, u.Scheme, canonicalInitIP(ip), portNum)
 		}
 		destinations[destination] = true
 		out = append(out, discovery.Server{Name: p.name, BaseURL: p.url})
@@ -721,7 +722,7 @@ func renderInitConfig(args initArguments, policy config.BackendNetwork) ([]byte,
 		doc["security"] = security
 	}
 	if len(servers) > 0 {
-		doc["servers"] = servers
+		doc["backends"] = servers
 	}
 	if args.Connectors {
 		doc["connectors"] = map[string]any{"enabled": true}

@@ -48,7 +48,7 @@ limits:
   global_requests_per_second: 100
   global_burst: 200
 
-servers:
+backends:
   local-a:
     url: http://127.0.0.1:8001
   local-b:
@@ -62,6 +62,6 @@ models:
     policy:
       max_output_tokens: 32768
 
-    servers:
+    backends:
       - local-a
       - local-b

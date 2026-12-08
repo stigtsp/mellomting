@@ -1,18 +1,15 @@
 # Operations
 
-Examples use an installed `mellomting` binary; for a local build, use
-`bin/mellomting`. Commands find the configuration by themselves (see
-[Without root](#without-root)); `--config-dir DIR`, after the command or
-subcommand, names another. Nothing is looked up in the working directory.
+Examples use the installed `mellomting` binary. From a checkout, use
+`bin/mellomting`. To select another configuration directory, pass
+`--config-dir DIR` after the command or subcommand. See [Without root](#without-root)
+for the default lookup order.
 
 ## Installation
 
-```sh
-sudo bin/mellomting install
-```
-
-installs `/usr/local/bin/mellomting`; without `sudo`, `~/.local/bin/mellomting`.
-It creates no configuration or auth files and refuses symlink destinations.
+Run `sudo bin/mellomting install` to install `/usr/local/bin/mellomting`,
+or `bin/mellomting install` for `~/.local/bin/mellomting`. This creates
+only the binary and refuses symlink destinations.
 
 ### systemd
 
@@ -24,7 +21,7 @@ configuration, a random pepper and an empty users file, each `0640`
 `root:mellomting`. Existing configuration and auth files are never
 rewritten, and custom auth paths remain operator-managed.
 
-The service is not started. Complete the server and model entries, check
+The service is not started. Configure at least one inference server or enable connectors, check
 the configuration, and create a key first:
 
 ```sh
@@ -39,16 +36,17 @@ default.
 
 ### Without root
 
-A proxy for your own use, on Linux or macOS, can run as you. Run as anyone
-but root, `install` puts the binary in `~/.local/bin`, and `init` writes the
-configuration, users file and pepper to `$XDG_CONFIG_HOME/mellomting`
-(default `~/.config/mellomting`) and names an admin socket in
-`$XDG_STATE_HOME/mellomting` (default `~/.local/state/mellomting`),
-creating both at 0700:
+On Linux or macOS, `install` places the binary in `~/.local/bin` when run
+as your own user. `init` creates two directories with mode 0700:
+
+- `$XDG_CONFIG_HOME/mellomting` (default `~/.config/mellomting`) holds
+  the configuration, users file, and pepper.
+- `$XDG_STATE_HOME/mellomting` (default `~/.local/state/mellomting`) holds
+  the admin socket while the daemon is running.
 
 ```sh
 bin/mellomting install
-mellomting init --server http://127.0.0.1:11434
+mellomting init --backend http://127.0.0.1:11434
 mellomting key create me
 mellomting serve
 ```
@@ -74,7 +72,7 @@ The daemon, proxy or connector, runs as the logged-in user. Download
 shasum -a 256 -c --ignore-missing SHA256SUMS
 chmod +x mellomting-darwin-arm64
 ./mellomting-darwin-arm64 install
-mellomting init --server http://127.0.0.1:11434
+mellomting init --backend http://127.0.0.1:11434
 mellomting key create me
 mellomting install --launchd
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/mellomting.plist
@@ -109,7 +107,7 @@ nothing into `/etc/mellomting` and does not start the service:
 
 ```sh
 sudo apt install ./mellomting_<version>_<arch>.deb
-sudo mellomting init --server http://127.0.0.1:8000 --config-dir /etc/mellomting
+sudo mellomting init --backend http://127.0.0.1:8000 --config-dir /etc/mellomting
 sudo mellomting key create production
 sudo systemctl enable --now mellomting
 ```
@@ -120,10 +118,8 @@ and accounting log, but keeps the service account.
 
 ## Connectors
 
-With `connectors.enabled: true` (see [Configuration](CONFIGURATION.md#connectors)),
-remote inference servers attach themselves. `init --connectors` writes it, and
-needs no `--server` for an edge that connectors alone serve; `--host` names the
-edge and `--acme` obtains its certificates, listening on `:443`:
+An edge accepts connectors when `connectors.enabled` is true. To create an
+edge with a certificate for `edge.example.org` and listen on port 443:
 
 ```sh
 sudo mellomting init --connectors --host edge.example.org --acme
@@ -133,21 +129,21 @@ On the edge, create one connector key per deployment, and client keys for the
 namespace:
 
 ```sh
-CONNECTOR_KEY=$(mellomting key create gpu_lab --connector lab --expires 2027-01-01)
-mellomting key create alice --models 'lab/*'
+sudo systemctl enable --now mellomting
+sudo mellomting key create gpu_lab --connector lab
+sudo mellomting key create alice --models 'lab/*'
 ```
 
 A connector key does nothing but attach: every other route rejects it. Its
 namespace is the first segment of every model its connectors register, so a
 server advertising `qwen3` appears as `lab/qwen3`.
 
-Next to the inference server, install Mellomting as on the edge and let
-`init` write a configuration that attaches the server instead of serving
-clients:
+On the inference host, install Mellomting and set `CONNECTOR_KEY` to the
+key printed for `gpu_lab`. Attach the local server to the edge:
 
 ```sh
 echo "$CONNECTOR_KEY" | sudo mellomting init --edge https://edge.example.org \
-  --server http://127.0.0.1:8000
+  --backend http://127.0.0.1:8000
 sudo systemctl enable --now mellomting
 ```
 
@@ -172,9 +168,9 @@ systemd kills the drain. While the only connector serving a model drains, new
 requests for that model get 404; run two connectors per model for restarts
 without a gap.
 
-Less common:
+### Connector options
 
-- `init --edge` flags: `--server` repeats for several local servers and
+- `init --edge` flags: `--backend` repeats for several local servers and
   defaults to `http://127.0.0.1:8000`; `--backend-key-file` sends a bearer
   token to the local servers, which the edge never sees; `--ca-file`
   verifies the edge against your own CA; `--insecure-edge` sends the key
@@ -196,7 +192,7 @@ Less common:
   the edge's reason for each.
 - A TLS terminator or reverse proxy in front of the edge must pass HTTP/1.1
   `Upgrade` requests through. CDNs and WAFs may not: see
-  `docs/CONNECTOR_INTERMEDIARIES.md` (open problem).
+  [connector attach behind proxies and WAFs](CONNECTOR_INTERMEDIARIES.md).
 
 On the edge, `connector attached` and `connector detached` log lines give each
 connector's models, the detach reason and the requests served, and `mellomting
@@ -208,15 +204,15 @@ duration (never bodies).
 ### Connector on macOS, without root
 
 Follow [macOS with launchd](#macos-with-launchd), with `init --edge` in
-place of `init --server` and `key create`:
+place of `init --backend` and `key create`:
 
 ```sh
 echo "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
-  --server http://127.0.0.1:11434
+  --backend http://127.0.0.1:11434
 ```
 
 `init` writes the configuration and `connector.key` to `~/.config/mellomting`.
-`--server` defaults to vLLM's port; on a Mac, Ollama listens on 11434, LM
+`--backend` defaults to vLLM's port; on a Mac, Ollama listens on 11434, LM
 Studio on 1234, `llama-server` and `mlx_lm.server` on 8080. Any server that
 lists its models at `/v1/models` attaches. While the Mac sleeps the connector
 is gone from the edge, which returns 404 for models only it serves; it
@@ -224,8 +220,8 @@ reattaches on wake.
 
 ### Scaling to hundreds of sessions
 
-One connector connection carries any number of concurrent streams. What limits
-concurrency is configuration; raise every layer a request passes through:
+A connector multiplexes requests over one connection. For 256 concurrent
+sessions, check the limits at each layer:
 
 | Layer | Setting | Default | For about 256 sessions |
 | --- | --- | --- | --- |
@@ -252,16 +248,16 @@ is omitted when unknown:
 | `max_output_tokens` | `policy.max_output_tokens`; not on embedding models |
 | `supported_parameters` | `tools` and `reasoning`, when every reporting server has them |
 | `architecture.input_modalities` | `text`, plus `image` and `audio` when every reporting server takes them |
-| `type` | the model's configured `type`: `generation`, `embedding` or `decision`; not on attached models |
+| `type` | explicit model mappings only: `generation`, `embedding`, or `decision` |
 
-The edge reads its configured servers at startup and every minute, and
-connectors report their own server's. vLLM and SGLang report the window; for
+The edge polls configured backends. Connectors report metadata over their
+attachments. vLLM and SGLang report the window; for
 Ollama it is the model's `num_ctx`, else the window it is loaded with,
 never the larger trained maximum; for llama.cpp it is what one slot can
 use. A llama.cpp router lists only trained maximums, so its models have
 no window. Capabilities come from SGLang and Ollama, and input modalities
-from llama.cpp; vLLM reports none, and nothing is guessed. A server with
-`metrics: false` is not read.
+from llama.cpp; vLLM reports none, and nothing is guessed. For a server with explicit model mappings, `metrics: false` also disables
+metadata polling. A server using live discovery still receives model probes.
 
 `server.models_compat: vllm` is for opencode v2's vLLM provider, which
 discovers models only from cards that claim `owned_by: "vllm"`: generation
@@ -333,7 +329,7 @@ could not be read safely. The line is off by default because a rejection
 message can quote the request that caused it.
 
 When that message is relayed to the client (see
-[Configuration](CONFIGURATION.md#servers-and-models)), an Info line
+[Configuration](CONFIGURATION.md#backends-and-models)), an Info line
 `relayed backend error detail` records the relay and its size, not its
 text.
 
@@ -353,25 +349,25 @@ explains the terms.
 
 | View | Shows |
 |------|-------|
-| Overview | throughput, what is holding traffic back, recent log errors, and Serving: each model with its servers |
+| Overview | throughput, what is holding traffic back, recent log errors, and Serving: each model with its backends |
 | Keys | in flight against `concurrent_requests`, rate, token quota |
 | Models | request and token rates per model |
-| Servers | edge admission beside the server's own load report |
+| Backends | edge admission beside the backend's own load report |
 | Requests | those in flight, or the last 64 to finish |
-| Usage | token use per key, model or server, from the accounting log |
+| Usage | token use per key, model or backend, from the accounting log |
 | Logs | the last 2000 log records the daemon holds |
 
-- Server load reports come from `/metrics` (vLLM; SGLang started with
+- Backend load reports come from `/metrics` (vLLM; SGLang started with
   `--enable-metrics`; `llama-server` started with `--metrics`) or
-  `/api/ps` (Ollama); a server that publishes
-  neither shows "no metrics". `metrics: false` on a server stops the
+  `/api/ps` (Ollama); a backend that publishes
+  neither shows "no metrics". `metrics: false` on a backend stops the
   reads, and a connector's operator can refuse with `attach.metrics: false`.
-  A connector's server detail adds its host's GPUs (`attach.gpus`), one row
+  A connector's backend detail adds its host's GPUs (`attach.gpus`), one row
   each, with any GPU whose clocks are held down named below. A host runs
-  one or more servers, each serving one or more models. Servers' `GPU`
-  column sums a host's GPUs on its server's row; a host running several
-  servers gets a row of its own above them, its GPUs in that row's
-  detail. Only connectors say which machine they are on. When any server
+  one or more backends, each serving one or more models. Backends' `GPU`
+  column sums a host's GPUs on its backend's row; a host running several
+  backends gets a row of its own above them, its GPUs in that row's
+  detail. Only connectors say which machine they are on. When any backend
   reports GPUs, Serving adds `GPU` (mean busy, the hottest GPU, `!` for
   clocks held down or ECC errors) and `PWR`; a held GPU stays marked for
   30 seconds, as the driver's reasons flap, and is an Attention line, as

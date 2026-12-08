@@ -1,4 +1,4 @@
-╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
+╭┤ mellomting 13:23:34 up 17h09m ├────────────┤ 1 Overview  2 Keys  3 Models  4 Backends  5 Requests  6 Usage  7 Logs ├╮
 │ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     decode tok/s      4.0k             ⢀⢀⣄⣴⡀⡀          ↑10k   │
 │ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.8k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
 │ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    13.1k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │

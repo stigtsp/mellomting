@@ -8,7 +8,7 @@ import (
 	"reflect"
 )
 
-// maxAttachServers bounds attach.servers: each one holds a connection to
+// maxAttachServers bounds attach.backends: each one holds a connection to
 // the edge.
 const maxAttachServers = 16
 
@@ -21,7 +21,7 @@ type Attach struct {
 	// KeyFile holds the connector key.
 	KeyFile string `yaml:"key_file"`
 	// Servers are the local inference servers' base URLs.
-	Servers []string `yaml:"servers"`
+	Servers []string `yaml:"backends"`
 	// BackendKeyFile holds a bearer token for the local servers.
 	BackendKeyFile string `yaml:"backend_key_file,omitempty"`
 	// CAFile holds the PEM CAs the edge is verified with, instead of the
@@ -91,7 +91,7 @@ func attachExcludes(doc sourceDoc) []string {
 	}{
 		{"server", doc.Server}, {"auth", doc.Auth}, {"accounting", doc.Accounting},
 		{"limits", doc.Limits}, {"responses", doc.Responses}, {"retry", doc.Retry}, {"routing", doc.Routing},
-		{"connectors", doc.connectors()}, {"servers", doc.Servers}, {"models", doc.Models},
+		{"connectors", doc.connectors()}, {"backends", doc.Servers}, {"models", doc.Models},
 		{"security.backend_network", doc.Security.BackendNetwork},
 	}
 	var errs []string
@@ -154,21 +154,21 @@ func validateAttach(a *Attach) []string {
 		errs = append(errs, "attach.gpus: true needs attach.metrics, which carries them")
 	}
 	if a.MaxConcurrency < 0 || a.MaxConcurrency > maxServerConcurrency {
-		errs = append(errs, fmt.Sprintf("attach.max_concurrency: must be between 1 and %d, or 0 to ask the server, got %d", maxServerConcurrency, a.MaxConcurrency))
+		errs = append(errs, fmt.Sprintf("attach.max_concurrency: must be between 1 and %d, or 0 to ask the backend, got %d", maxServerConcurrency, a.MaxConcurrency))
 	}
 	switch n := len(a.Servers); {
 	case n == 0:
-		errs = append(errs, "attach.servers: at least one server is required")
+		errs = append(errs, "attach.backends: at least one backend is required")
 	case n > maxAttachServers:
-		errs = append(errs, fmt.Sprintf("attach.servers: at most %d servers, got %d", maxAttachServers, n))
+		errs = append(errs, fmt.Sprintf("attach.backends: at most %d backends, got %d", maxAttachServers, n))
 	}
 	seen := make(map[string]bool, len(a.Servers))
 	for i, s := range a.Servers {
 		if err := checkServerURL(s); err != nil {
-			errs = append(errs, fmt.Sprintf("attach.servers[%d]: %v", i, err))
+			errs = append(errs, fmt.Sprintf("attach.backends[%d]: %v", i, err))
 		}
 		if seen[s] {
-			errs = append(errs, fmt.Sprintf("attach.servers[%d]: %q is listed twice", i, s))
+			errs = append(errs, fmt.Sprintf("attach.backends[%d]: %q is listed twice", i, s))
 		}
 		seen[s] = true
 	}

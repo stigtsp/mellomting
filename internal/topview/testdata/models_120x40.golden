@@ -1,4 +1,4 @@
-╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
+╭┤ mellomting 13:23:34 up 17h09m ├────────────┤ 1 Overview  2 Keys  3 Models  4 Backends  5 Requests  6 Usage  7 Logs ├╮
 │ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     decode tok/s      4.0k             ⢀⢀⣄⣴⡀⡀          ↑10k   │
 │ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.8k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
 │ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    13.1k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │
@@ -6,7 +6,7 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Models · 4 · sort req/s├─────────────────────────────────────────────────────────────────────────────────────────────╮
-│  MODEL            REQ/S   TOK/S FAILED/MIN REFUSED/MIN    P50   TTFB SERVERS               LAST 5M                   │
+│  MODEL            REQ/S   TOK/S FAILED/MIN REFUSED/MIN    P50   TTFB BACKENDS              LAST 5M                   │
 │▶ chat-large          10   24.4k         11           3    21s   1.1s connector-lab-6, gpu1 ▂▄▄▄▄▄▄▆▆▅▅▅▇█▅▅▃▂▂▃▄▃▂▂▃ │
 │  chat-fast          7.0   16.7k          0           0    21s   1.1s gpu1                  ▁▂▃▃▂▃▃▄▄▄▄▃▅▅▃▃▂▁▂▂▂▂▂▁▂ │
 │  local-30b          3.7    9.0k          0           0    21s   1.1s ollama1               ▁▁▁▁▂▁▁▁▁▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁ │

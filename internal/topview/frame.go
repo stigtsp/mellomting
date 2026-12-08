@@ -288,7 +288,7 @@ func (f *frame) hints() {
 		items = slices.Insert(items, 4, "F follow", "v level", "= request")
 		items = slices.DeleteFunc(items, func(s string) bool { return s == "s sort" })
 	case Usage:
-		items = slices.Insert(items, 4, "w names/days", "d keys/models/servers")
+		items = slices.Insert(items, 4, "w names/days", "d keys/models/backends")
 	}
 	if f.ui.Filtering {
 		items = []string{"filter: " + f.ui.Filter + "▏", "↑↓ select", "⏎ done", "esc clear", "^C quit"}
@@ -405,7 +405,7 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, " · oldest %s (%s)", dur(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
-	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "SERVER", w: 14, flex: true}, {title: "PHASE", w: 9},
+	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "BACKEND", w: 14, flex: true}, {title: "PHASE", w: 9},
 		{title: "AGE", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 2}, {title: "REMOTE", w: 22, drop: 1}}
 	rows := requestRows(f.m)
 	for i := range rows {
@@ -753,7 +753,7 @@ func hbar(frac float64, w int) string {
 var emptyText = [numViews]string{
 	Keys:     "no client keys in the users file",
 	Models:   "no models configured and none attached",
-	Servers:  "no servers configured and no connectors attached",
+	Servers:  "no backends configured and no connectors attached",
 	Requests: "no requests in flight",
 	Logs:     "no log records yet",
 	Usage:    "no accounting records in the last 7 days",

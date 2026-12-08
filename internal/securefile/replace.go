@@ -26,7 +26,7 @@ import (
 //     itself survives a crash; and
 //   - the temporary file is removed on every failure path.
 func Replace(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return replace(path, mode, 0, write)
+	return replace(path, mode, 0, nil, write)
 }
 
 // ReplacePreservingOwner is Replace, except that the result stays
@@ -45,7 +45,7 @@ func Replace(path string, mode os.FileMode, write func(io.Writer) error) error {
 // to the same arrangement as one created by the installer itself
 // (PLAN §29.1).
 func ReplacePreservingOwner(path string, mode, clamp os.FileMode, write func(io.Writer) error) error {
-	return replace(path, mode, clamp, write)
+	return replace(path, mode, clamp, nil, write)
 }
 
 // ServiceGroup reports the group a file created in a directory should
@@ -85,7 +85,16 @@ func dirGroup(dir string) (int, bool) {
 	return ServiceGroup(int(sys.Gid), os.Getegid())
 }
 
-func replace(path string, mode, clamp os.FileMode, write func(io.Writer) error) error {
+// ReplaceExisting publishes an edit of the given version of an existing file.
+// The replacement must retain its owner, group and permissions.
+func ReplaceExisting(path string, original os.FileInfo, write func(io.Writer) error) error {
+	if original == nil || !original.Mode().IsRegular() {
+		return errors.New("expected an existing regular file")
+	}
+	return replace(path, original.Mode().Perm(), 0o777, original, write)
+}
+
+func replace(path string, mode, clamp os.FileMode, original os.FileInfo, write func(io.Writer) error) error {
 	existing, statErr := os.Lstat(path)
 	switch {
 	case statErr == nil:
@@ -125,7 +134,10 @@ func replace(path string, mode, clamp os.FileMode, write func(io.Writer) error) 
 			// Best-effort: an unprivileged caller cannot chown to a group
 			// it is not in. The mode clamp still applies and the rename
 			// below proceeds regardless.
-			_ = tmp.Chown(int(st.Uid), int(st.Gid))
+			if err := tmp.Chown(int(st.Uid), int(st.Gid)); err != nil && original != nil {
+				abort()
+				return fmt.Errorf("preserve ownership of %q: %w", path, err)
+			}
 		}
 	default:
 		// A file that does not exist yet has no owner to preserve, so it
@@ -142,13 +154,13 @@ func replace(path string, mode, clamp os.FileMode, write func(io.Writer) error) 
 		abort()
 		return werr
 	}
-	if err := tmp.Sync(); err != nil {
-		abort()
-		return fmt.Errorf("sync %q: %w", tmpName, err)
-	}
 	if err := tmp.Chmod(mode); err != nil {
 		abort()
 		return fmt.Errorf("chmod %q: %w", tmpName, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		abort()
+		return fmt.Errorf("sync %q: %w", tmpName, err)
 	}
 	if err := tmp.Close(); err != nil {
 		closed = true
@@ -156,6 +168,13 @@ func replace(path string, mode, clamp os.FileMode, write func(io.Writer) error) 
 		return fmt.Errorf("close %q: %w", tmpName, err)
 	}
 	closed = true
+	if original != nil {
+		current, err := os.Lstat(path)
+		if err != nil || !sameRevision(original, current) {
+			abort()
+			return fmt.Errorf("%s changed during upgrade", path)
+		}
+	}
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("replace %q: %w", path, err)
@@ -167,4 +186,14 @@ func replace(path string, mode, clamp os.FileMode, write func(io.Writer) error) 
 		_ = d.Close()
 	}
 	return nil
+}
+
+// chown changes neither size nor mtime, and replacing the file by rename
+// can retain both. Check ownership and inode as well.
+func sameRevision(original, current os.FileInfo) bool {
+	a := original.Sys().(*syscall.Stat_t)
+	b := current.Sys().(*syscall.Stat_t)
+	return os.SameFile(original, current) && a.Uid == b.Uid && a.Gid == b.Gid &&
+		original.Mode() == current.Mode() && original.Size() == current.Size() &&
+		original.ModTime().Equal(current.ModTime())
 }

@@ -69,8 +69,7 @@ type Config struct {
 	warnings []string
 }
 
-// Warnings are settings that are valid but have no effect, for config
-// check to report.
+// Warnings identifies deprecated keys and settings that may need operator attention.
 func (c *Config) Warnings() []string { return c.warnings }
 
 // Responses bounds the in-memory Responses API affinity table (PLAN §21).
@@ -452,7 +451,7 @@ type Backend struct {
 	QueueSize         int      `yaml:"queue_size"`
 	QueueTimeout      Duration `yaml:"queue_timeout"`
 	// NoMetrics stops the daemon reading this backend's server for
-	// `top` (servers.<name>.metrics: false).
+	// `top` (backends.<name>.metrics: false).
 	NoMetrics bool `yaml:"-"`
 	// RelayUpstreamErrors appends this backend's own sanitized error
 	// message to the client-facing error it produces (PLAN §43, §72).

@@ -62,7 +62,7 @@ func attachOptionsWithKey(a *config.Attach, key string, log *slog.Logger) ([]con
 	for _, s := range a.Servers {
 		u, err := backend.ParseBaseURL(s)
 		if err != nil {
-			return nil, fmt.Errorf("attach.servers: %w", err)
+			return nil, fmt.Errorf("attach.backends: %w", err)
 		}
 		opts = append(opts, connector.Options{
 			Edge:           edge,

@@ -52,7 +52,7 @@ func initAttachCmd(a initAttach, listenSet, sandboxSet bool) int {
 	}
 	for _, s := range a.servers {
 		if name, _, ok := strings.Cut(s, "="); ok && initServerNameLike.MatchString(name) {
-			fmt.Fprintf(os.Stderr, "mellomting: init: --server %q: with --edge servers are not named; give the URL alone\n", s)
+			fmt.Fprintln(os.Stderr, "mellomting: init: with --edge, --backend takes a URL without a name")
 			return 2
 		}
 	}

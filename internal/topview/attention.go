@@ -49,21 +49,21 @@ func attention(m *Model) []attn {
 				if st == bad {
 					score = 5e5
 				}
-				add(score, st, "server:"+s.name, "%s: %s", who, t)
+				add(score, st, "backend:"+s.name, "%s: %s", who, t)
 			}
 		}
 		if d, model := cooldown(s, now); d > 0 {
-			add(1e6+d.Seconds(), bad, "server:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), dur(d))
+			add(1e6+d.Seconds(), bad, "backend:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), dur(d))
 		}
 		if s.queued > 0 {
 			if s.queueMax > 0 {
-				add(2*float64(s.queued), warn, "server:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", sn, s.queued, s.queueMax, s.max)
+				add(2*float64(s.queued), warn, "backend:"+s.name, "%s edge queue %d/%d: max_concurrency %d reached", sn, s.queued, s.queueMax, s.max)
 			} else {
-				add(2*float64(s.queued), warn, "server:"+s.name, "%s: %d queued at the edge, max_concurrency %d reached", sn, s.queued, s.max)
+				add(2*float64(s.queued), warn, "backend:"+s.name, "%s: %d queued at the edge, max_concurrency %d reached", sn, s.queued, s.max)
 			}
 		}
 		if r := s.metrics; r != nil && r.HasQueue && r.Waiting > 0 {
-			add(2*r.Waiting, warn, "server:"+s.name, "%s %s queueing %.0f (%.0f running, KV %.0f%%)",
+			add(2*r.Waiting, warn, "backend:"+s.name, "%s %s queueing %.0f (%.0f running, KV %.0f%%)",
 				sn, engineName(r.Engine), r.Waiting, r.Running, r.KVPercent)
 		}
 		h := m.get("server", s.name)
@@ -71,7 +71,7 @@ func attention(m *Model) []attn {
 			// The class is from the whole window: buckets count
 			// failures by status, not by class.
 			class, _ := dominant(h.errors)
-			add(n, bad, "server:"+s.name, "%s failed %s/min (5m: mostly %s)", sn, num(n), class)
+			add(n, bad, "backend:"+s.name, "%s failed %s/min (5m: mostly %s)", sn, num(n), class)
 		}
 	}
 	for _, k := range keyRows(m) {
@@ -165,7 +165,7 @@ func (f *frame) target(r row) row {
 	case "key":
 		name := keyName(f.m, id)
 		return row{id: r.ref, kind: kind, name: name, shown: f.m.nameT(name)}
-	case "server":
+	case "backend":
 		return row{id: r.ref, kind: kind, name: id, shown: f.m.serverT(id)}
 	}
 	return r

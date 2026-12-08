@@ -185,7 +185,7 @@ func TestInitEdgeDryRun(t *testing.T) {
 func TestInitEdgeFlagConflicts(t *testing.T) {
 	for _, args := range [][]string{
 		{"--edge", "https://e.example.org", "--listen", "127.0.0.1:9000", "--dry-run"},
-		{"--server", "http://127.0.0.1:8000", "--ca-file", "/x", "--dry-run"},
+		{"--backend", "http://127.0.0.1:8000", "--ca-file", "/x", "--dry-run"},
 		{"--edge", "http://edge.example.org", "--dry-run"},
 	} {
 		if code, _, _ := captureOutput(t, func() int { return initCmd(args) }); code != 2 {

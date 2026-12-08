@@ -268,3 +268,27 @@ func TestReplacePreservingOwnerKeepsPrivateOnDarwin(t *testing.T) {
 		t.Fatalf("mode = %#o, want 0600", st.Mode().Perm())
 	}
 }
+
+func TestReplaceExistingDetectsConcurrentEdit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("original"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = ReplaceExisting(path, original, func(w io.Writer) error {
+		if _, err := io.WriteString(w, "new"); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte("edited meanwhile"), 0o640)
+	})
+	if err == nil {
+		t.Fatal("overwrote concurrent edit")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "edited meanwhile" {
+		t.Fatal(string(data), err)
+	}
+}

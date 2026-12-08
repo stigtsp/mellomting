@@ -437,7 +437,7 @@ func TestUsageMapsBackendsToServers(t *testing.T) {
 	// by server, the generated backends folded into one.
 	ui.Sel[Usage], ui.Detail = rows[0].id, true
 	out := Frame(m, ui, 120, 40).String()
-	for _, want := range []string{"models 7d     chat-fast 67% · chat-large 33%", "servers 7d    gpu1 100%"} {
+	for _, want := range []string{"models 7d     chat-fast 67% · chat-large 33%", "backends 7d   gpu1 100%"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
@@ -648,7 +648,7 @@ func TestAttentionOpensItsItem(t *testing.T) {
 	}
 	ui.Sel[Overview] = rows[cool].id
 	ui.handle(term.Key{Code: term.Enter}, m)
-	if out := Frame(m, ui, 80, 24).String(); !strings.Contains(out, "server gpu2") {
+	if out := Frame(m, ui, 80, 24).String(); !strings.Contains(out, "backend gpu2") {
 		t.Fatalf("Enter on the cooldown line did not open gpu2:\n%s", out)
 	}
 	before := len(attnRows(m, &ui))
@@ -801,7 +801,7 @@ func TestUsageByDay(t *testing.T) {
 	if !ui.Detail {
 		t.Fatal("d closed the day's detail")
 	}
-	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "by server (d)") || !strings.Contains(out, "gpu1") {
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "by backend (d)") || !strings.Contains(out, "gpu1") {
 		t.Fatalf("not split by server:\n%s", out)
 	}
 	ui.Redact = true

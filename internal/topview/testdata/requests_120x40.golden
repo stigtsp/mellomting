@@ -1,4 +1,4 @@
-╭┤ mellomting 13:23:34 up 17h09m ├─────────────┤ 1 Overview  2 Keys  3 Models  4 Servers  5 Requests  6 Usage  7 Logs ├╮
+╭┤ mellomting 13:23:34 up 17h09m ├────────────┤ 1 Overview  2 Keys  3 Models  4 Backends  5 Requests  6 Usage  7 Logs ├╮
 │ completed/s         24          ⢀⣀⡀  ⣤⣦⡀           ↑80     decode tok/s      4.0k             ⢀⢀⣄⣴⡀⡀          ↑10k   │
 │ offered 29/s             ⣠⣴⣶⣶⣶⣶⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣦⣶⣤⣤⣤⣴         1m 3.8k · peak 7.9k      ⣷⣿⣾⣿⣿⣦⣶⣶⣶⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶⣦⣶⣶⣦⣶⣾        │
 │ net         294.7 KB/s          ⢀⣀⡀⡀⢀⣤⣦⡀           ↑1MB    prefill tok/s    13.1k   ⡀          ⣀⣀⣤⣤⣴⣶⣶⣦⣤⣤⣀⣀   ↑25k   │
@@ -6,7 +6,7 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 256 · offered 29/s · completed 24/s · fai… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────────────────────────────────────────────╮
-│  KEY              REMOTE               MODEL                SERVER       PHASE         AGE IN PHASE   TTFB BYTES OUT │
+│  KEY              REMOTE               MODEL                BACKEND      PHASE         AGE IN PHASE   TTFB BYTES OUT │
 │▶ doc_indexer      198.51.100.7:58249   chat-large           connector-l… streaming   2m40s    2m39s  415ms   31.5 KB │
 │  doc_indexer      198.51.100.7:50452   chat-large           connector-l… waiting     2m04s    2m03s      –       0 B │
 │  doc_indexer      198.51.100.7:42136   chat-large           connector-l… waiting     1m17s    1m16s      –       0 B │

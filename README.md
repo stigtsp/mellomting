@@ -47,13 +47,13 @@ With the Debian package, choose one of these commands.
 **HTTP on a trusted LAN**
 
 ```sh
-sudo mellomting init --server http://127.0.0.1:8000 --listen :8080
+sudo mellomting init --backend http://127.0.0.1:8000 --listen :8080
 ```
 
 **HTTPS with Let’s Encrypt**
 
 ```sh
-sudo mellomting init --server http://127.0.0.1:8000 --host mellomting.example.org --acme
+sudo mellomting init --backend http://127.0.0.1:8000 --host mellomting.example.org --acme
 ```
 
 With ACME enabled, Mellomting binds to TCP port 443 for HTTPS and port 80
@@ -74,7 +74,7 @@ sudo systemctl enable --now mellomting
 ### Run as your user
 
 ```sh
-mellomting init --server http://127.0.0.1:8000 --listen :8080
+mellomting init --backend http://127.0.0.1:8000 --listen :8080
 mellomting key create local
 mellomting serve
 ```
@@ -130,7 +130,7 @@ access to models under `lab/`. Each command prints its key once.
 
 ```sh
 printf '%s\n' "$CONNECTOR_KEY" | mellomting init --edge https://edge.example.org \
-  --server http://127.0.0.1:8000
+  --backend http://127.0.0.1:8000
 systemctl enable --now mellomting
 ```
 
@@ -139,7 +139,7 @@ called `qwen3` on the inference host appears as `lab/qwen3`. Run
 `mellomting top` on the public host to see which hosts are attached.
 
 The public host can also serve a backend it reaches directly. For example, if it
-runs its own inference server, add `--server http://127.0.0.1:8000` to
+runs its own inference server, add `--backend http://127.0.0.1:8000` to
 the public host's `init --connectors` command. Direct and attached models appear
 in the same client model list, subject to the key's grants.
 

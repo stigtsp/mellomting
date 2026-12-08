@@ -132,8 +132,22 @@ func parse(data []byte, dir string) (*Config, effectiveDoc, error) {
 	if err := checkShape(data); err != nil {
 		return nil, effectiveDoc{}, wrapYAML(err)
 	}
-	if err := CheckYAMLTree(data); err != nil {
+	root, err := checkedYAMLTree(data)
+	if err != nil {
 		return nil, effectiveDoc{}, wrapYAML(err)
+	}
+
+	deprecated, err := RewriteDeprecatedKeys(root)
+	if err != nil {
+		return nil, effectiveDoc{}, wrapYAML(err)
+	}
+	if len(deprecated) != 0 {
+		// Node.Decode bypasses KnownFields. Decode the migrated tree
+		// through the same strict source decoder as new configurations.
+		data, err = yaml.Marshal(root)
+		if err != nil {
+			return nil, effectiveDoc{}, wrapYAML(err)
+		}
 	}
 
 	var doc sourceDoc
@@ -151,6 +165,16 @@ func parse(data []byte, dir string) (*Config, effectiveDoc, error) {
 	applyDefaults(cfg, dir)
 	if err := validate(cfg); err != nil {
 		return nil, effectiveDoc{}, err
+	}
+	for _, path := range deprecated {
+		replacement := "backends"
+		if path == "agents" {
+			replacement = "connectors"
+		}
+		cfg.warnings = append(cfg.warnings, fmt.Sprintf("%s is deprecated; use %s", path, replacement))
+	}
+	if len(deprecated) > 0 {
+		cfg.warnings = append(cfg.warnings, "run 'mellomting config upgrade' on this configuration to update deprecated keys")
 	}
 	// Defaults are left out: show-effective prints them, and its output
 	// must load back without a warning.
@@ -220,14 +244,19 @@ func CheckSingleDocument(data []byte) error {
 // both the config loader and the auth users-file loader, so a wildcard
 // ACL hidden inside a `<<:` merge key cannot evade review (T-M9).
 func CheckYAMLTree(data []byte) error {
+	_, err := checkedYAMLTree(data)
+	return err
+}
+
+func checkedYAMLTree(data []byte) (*yaml.Node, error) {
 	var root yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&root); err != nil {
-		return err
+		return nil, err
 	}
 	var walk func(n *yaml.Node) error
 	walk = func(n *yaml.Node) error {
-		if n.Kind == yaml.AliasNode {
+		if n.Kind == yaml.AliasNode || n.Anchor != "" {
 			return fmt.Errorf("line %d: YAML aliases and anchors are not allowed", n.Line)
 		}
 		if !allowedTag(n.Tag) {
@@ -240,7 +269,7 @@ func CheckYAMLTree(data []byte) error {
 		}
 		return nil
 	}
-	return walk(&root)
+	return &root, walk(&root)
 }
 
 // allowedTag reports whether a YAML node tag is one of the plain

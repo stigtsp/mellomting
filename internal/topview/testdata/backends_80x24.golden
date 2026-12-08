@@ -1,10 +1,10 @@
-╭┤ mellomting 13:23:34 up 17h09m ├───────────────────────────┤ 1-7 4 Servers ├─╮
+╭┤ mellomting 13:23:34 up 17h09m ├──────────────────────────┤ 1-7 4 Backends ├─╮
 │ completed/s    24   ⣠⣤⣤⣤⣴⣦⣀⣀⣀⣀ ↑80     decode       4.0k   ⣤⣤⣤⣴⣶⣷⣤⣤⣤⣤ ↑8k    │
 │ net    294.7 KB/s   ⣤⣤⣴⣶⣾⣧⣄⣤⣀⣀ ↑800KB  prefill     13.1k   ⣤⣀⣀⣤⣴⣶⣶⣶⣦⣤ ↑25k   │
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭┤Servers · 5 · sort load├─────────────────────────────────────────────────────╮
-│  SERVER          STATE        SLOTS           QUEUE ENGINE             REQ/S │
+╭┤Backends · 5 · sort load├────────────────────────────────────────────────────╮
+│  BACKEND         STATE        SLOTS           QUEUE ENGINE             REQ/S │
 │▶ gpu2            cooldown 26s ■···· 1/8        0/16 SGLang 1 run 0 …     1.5 │
 │  connector-lab-6 ok           ■■■■■ 24/24         – vLLM 6 run 20 w…     6.1 │
 │  ollama1         ok           ■■■·· 2/4        0/16 Ollama 2 loaded…     3.7 │

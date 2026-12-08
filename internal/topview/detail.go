@@ -66,7 +66,7 @@ func (f *frame) detail(r row, x, y, w, h int) {
 		title = id
 	case "replica":
 		model, srv, _ := strings.Cut(id, "\x00")
-		title = fmt.Sprintf("server %s · serving %s", f.m.serverT(srv), f.m.modelT(model))
+		title = fmt.Sprintf("backend %s · serving %s", f.m.serverT(srv), f.m.modelT(model))
 	}
 	f.box(x, y, w, h, title)
 	var secs []section
@@ -75,7 +75,7 @@ func (f *frame) detail(r row, x, y, w, h int) {
 	switch kind {
 	case "key":
 		secs, graphs = f.keyDetail(id)
-	case "server":
+	case "backend":
 		secs, graphs = f.serverDetail(id)
 	case "host":
 		secs, graphs = f.hostDetail(id)
@@ -433,7 +433,7 @@ func latencyLines(m *Model, h *hist) []line {
 	}
 	if r := sum(retries); r > 0 {
 		out = append(out, line{{fmt.Sprintf("%-11s", "retries 5m"), dim},
-			{fmt.Sprintf("%s · %s on another server · %s rescued",
+			{fmt.Sprintf("%s · %s on another backend · %s rescued",
 				num(r), num(sum(fallbacks)), num(sum(rescued))), term.Style{}}})
 	}
 	return out
@@ -534,7 +534,7 @@ func (f *frame) keyDetail(id string) ([]section, []graph) {
 			servers[m.serverT(r.Backend)]++
 		}
 	}
-	live := []line{{{"models ", dim}, {counted(models), term.Style{}}}, {{"servers ", dim}, {counted(servers), term.Style{}}}}
+	live := []line{{{"models ", dim}, {counted(models), term.Style{}}}, {{"backends ", dim}, {counted(servers), term.Style{}}}}
 	return []section{{title: "TRAFFIC", lines: traffic}, {title: "LIMITS", lines: limits}, {title: "LATENCY", lines: latencyLines(m, h)}, {title: "IN FLIGHT", lines: live}},
 		[]graph{m.graph5m("offered/s", h, offered, 75), m.graph5m("tok/s", h, tokAll, 141)}
 }
@@ -665,7 +665,7 @@ func (f *frame) modelDetail(name string) ([]section, []graph) {
 		dlabel = "≈ decode tok/s"
 	}
 	return []section{{title: "TRAFFIC", lines: traffic}, {title: "TOKENS", lines: toks}, {title: "LATENCY", lines: latencyLines(m, h)},
-			{title: "SERVERS", lines: m.modelServers(name), wide: true}},
+			{title: "BACKENDS", lines: m.modelServers(name), wide: true}},
 		[]graph{m.graph5m("req/s", h, attempted, 141), {label: dlabel, vals: dec.series, color: term.Ansi256(141), end: m.seq, span: "last 5m"}}
 }
 
@@ -679,9 +679,9 @@ func (m *Model) modelServers(name string) []line {
 		}
 	}
 	if len(g.reps) == 0 {
-		return []line{{{"no server serves it now", bad}}}
+		return []line{{{"no backend serves it now", bad}}}
 	}
-	rows := [][]seg{{{"SERVER", dim}, {"REQ/S", dim}, {"TTFB", dim}, {"DECODE", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"KV", dim}, {"HIT", dim}, {"STATE", dim}}}
+	rows := [][]seg{{{"BACKEND", dim}, {"REQ/S", dim}, {"TTFB", dim}, {"DECODE", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"KV", dim}, {"HIT", dim}, {"STATE", dim}}}
 	for _, rep := range g.reps {
 		rh := rep.hist(m)
 		ttfb := m.ttfbCell(rh)
@@ -780,7 +780,7 @@ func (f *frame) finishedDetail(id string) []line {
 	}
 	server := m.serverT(r.Server)
 	if server == "" {
-		server = "no server"
+		server = "no backend"
 	}
 	return []line{
 		{{"key ", dim}, {m.nameT(r.KeyName), term.Style{Bold: true}}},

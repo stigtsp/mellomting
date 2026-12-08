@@ -90,7 +90,7 @@ func TestParseInitServers(t *testing.T) {
 	t.Run("mixed named and unnamed servers", func(t *testing.T) {
 		t.Parallel()
 		_, err := parseInitServers([]string{"a=http://127.0.0.1:8000", "http://127.0.0.1:8001"})
-		if err == nil || !strings.Contains(err.Error(), "all servers must have names") {
+		if err == nil || !strings.Contains(err.Error(), "all backends must have names") {
 			t.Fatalf("err = %v, want naming rule", err)
 		}
 	})
@@ -209,7 +209,7 @@ func TestParseInitArguments(t *testing.T) {
 	t.Run("missing servers", func(t *testing.T) {
 		t.Parallel()
 		_, err := parseInitArguments(false, "", defaultInitListen, "required", false, false, nil)
-		if err == nil || !strings.Contains(err.Error(), "example: mellomting init --server http://127.0.0.1:8000") {
+		if err == nil || !strings.Contains(err.Error(), "example: mellomting init --backend http://127.0.0.1:8000") {
 			t.Fatalf("err = %v, want example", err)
 		}
 	})
@@ -341,6 +341,41 @@ func TestInitPreflightSandbox(t *testing.T) {
 	})
 }
 
+func TestInitBackendFlagCompatibility(t *testing.T) {
+	const first = "http://127.0.0.1:8001"
+	const second = "http://127.0.0.1:8002"
+	const third = "http://127.0.0.1:8003"
+	const warning = "--server is deprecated; use --backend"
+
+	for _, tc := range []struct {
+		name  string
+		extra []string
+	}{
+		{name: "proxy"},
+		{name: "connector", extra: []string{"--edge", "https://edge.example.org"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"--dry-run", "--config", filepath.Join(t.TempDir(), "config.yaml")}, tc.extra...)
+			run := func(options ...string) (string, string) {
+				t.Helper()
+				code, out, stderr := captureOutput(t, func() int { return initCmd(append(args, options...)) })
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, stderr)
+				}
+				return out, stderr
+			}
+			want, stderr := run("--backend", first, "--backend", second, "--backend", third)
+			if !strings.Contains(want, "backends:") || strings.Contains(want, "servers:") || strings.Contains(stderr, warning) {
+				t.Fatalf("canonical output = %q, stderr = %q", want, stderr)
+			}
+			got, stderr := run("--server", first, "--backend", second, "--server", third)
+			if got != want || strings.Count(stderr, warning) != 1 {
+				t.Fatalf("mixed flags output = %q, want %q; stderr = %q", got, want, stderr)
+			}
+		})
+	}
+}
+
 func TestInitCmd(t *testing.T) {
 	validServer := "http://127.0.0.1:8000"
 
@@ -352,7 +387,7 @@ func TestInitCmd(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code = %d", code)
 		}
-		if stderr != "" || !strings.Contains(stdout, "mellomting init") {
+		if stderr != "" || !strings.Contains(stdout, "--backend URL") || strings.Contains(stdout, "--server") {
 			t.Fatalf("stdout = %q stderr = %q", stdout, stderr)
 		}
 	})
@@ -365,16 +400,16 @@ func TestInitCmd(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("code = %d", code)
 		}
-		if !strings.Contains(stderr, "example: mellomting init --server http://127.0.0.1:8000") {
+		if !strings.Contains(stderr, "example: mellomting init --backend http://127.0.0.1:8000") {
 			t.Fatalf("stderr = %q", stderr)
 		}
 	})
 
 	t.Run("unknown flags rejected", func(t *testing.T) {
 		withInitSandbox(t, supportedLandlockReport())
-		for _, flag := range []string{"--backend", "--model", "--tls-cert", "--yes", "--allow-partial"} {
+		for _, flag := range []string{"--model", "--tls-cert", "--yes", "--allow-partial"} {
 			code, _, _ := captureOutput(t, func() int {
-				return initCmd([]string{validServer, flag})
+				return initCmd([]string{flag, validServer})
 			})
 			if code != 2 {
 				t.Fatalf("%s: code = %d", flag, code)
@@ -388,7 +423,7 @@ func TestInitCmd(t *testing.T) {
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", ts.URL, "--config", cfg, "--dry-run"})
+			return initCmd([]string{"--backend", ts.URL, "--config", cfg, "--dry-run"})
 		})
 		if code != 0 {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
@@ -407,7 +442,7 @@ func TestInitCmd(t *testing.T) {
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", validServer, "--config", cfg, "--sandbox", "required"})
+			return initCmd([]string{"--backend", validServer, "--config", cfg, "--sandbox", "required"})
 		})
 		if code != 1 {
 			t.Fatalf("code = %d", code)
@@ -430,7 +465,7 @@ func TestInitCmd(t *testing.T) {
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", ts.URL, "--config", cfg, "--sandbox", "best-effort", "--dry-run"})
+			return initCmd([]string{"--backend", ts.URL, "--config", cfg, "--sandbox", "best-effort", "--dry-run"})
 		})
 		if code != 0 {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
@@ -450,7 +485,7 @@ func TestInitCmd(t *testing.T) {
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", ts.URL, "--config", cfg, "--sandbox", "required", "--sandbox", "disabled", "--dry-run"})
+			return initCmd([]string{"--backend", ts.URL, "--config", cfg, "--sandbox", "required", "--sandbox", "disabled", "--dry-run"})
 		})
 		if code != 0 {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
@@ -460,7 +495,7 @@ func TestInitCmd(t *testing.T) {
 	t.Run("invalid listener rejected", func(t *testing.T) {
 		withInitSandbox(t, supportedLandlockReport())
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", validServer, "--listen", "example.com:8080"})
+			return initCmd([]string{"--backend", validServer, "--listen", "example.com:8080"})
 		})
 		if code != 2 {
 			t.Fatalf("code = %d", code)
@@ -473,7 +508,7 @@ func TestInitCmd(t *testing.T) {
 	t.Run("duplicate address rejected", func(t *testing.T) {
 		withInitSandbox(t, supportedLandlockReport())
 		code, _, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", validServer, "--server", "http://[::ffff:127.0.0.1]:8000"})
+			return initCmd([]string{"--backend", validServer, "--backend", "http://[::ffff:127.0.0.1]:8000"})
 		})
 		if code != 2 {
 			t.Fatalf("code = %d", code)
@@ -487,7 +522,7 @@ func TestInitCmd(t *testing.T) {
 		withInitSandbox(t, supportedLandlockReport())
 		args := []string{}
 		for i := 0; i <= discovery.MaxServers; i++ {
-			args = append(args, "--server", fmt.Sprintf("s%d=http://127.0.0.1:%d", i, 9000+i))
+			args = append(args, "--backend", fmt.Sprintf("s%d=http://127.0.0.1:%d", i, 9000+i))
 		}
 		code, _, stderr := captureOutput(t, func() int {
 			return initCmd(args)
@@ -527,14 +562,14 @@ func TestRenderInitArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		wantConfig := `security:
+		wantConfig := `backends:
+    local:
+        url: http://127.0.0.1:8000
+security:
     backend_network:
         mode: loopback-only
 server:
     listen: 127.0.0.1:8080
-servers:
-    local:
-        url: http://127.0.0.1:8000
 version: 1
 `
 		if string(got.Config) != wantConfig {
@@ -1374,8 +1409,8 @@ func TestInitEndToEnd(t *testing.T) {
 		cfg := filepath.Join(dir, "config.yaml")
 		code, stdout, stderr := captureOutput(t, func() int {
 			return commandDispatch([]string{"mellomting", "--init",
-				"--server", "a=http://127.0.0.1:8001",
-				"--server", "b=http://127.0.0.1:8002",
+				"--backend", "a=http://127.0.0.1:8001",
+				"--backend", "b=http://127.0.0.1:8002",
 				"--config", cfg,
 			})
 		})
@@ -1383,7 +1418,7 @@ func TestInitEndToEnd(t *testing.T) {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
 		}
 		for _, want := range []string{
-			"serve will discover models from 2 servers",
+			"serve will discover models from 2 backends",
 			"initialized " + cfg,
 			"mellomting key create local --config-dir " + filepath.Dir(cfg),
 			"mellomting serve --config-dir " + filepath.Dir(cfg),
@@ -1415,7 +1450,7 @@ func TestInitEndToEnd(t *testing.T) {
 		dir := newCommitDir(t)
 		cfg := filepath.Join(dir, "config.yaml")
 		code, stdout, stderr := captureOutput(t, func() int {
-			return initCmd([]string{"--server", ts.URL, "--config", cfg, "--dry-run"})
+			return initCmd([]string{"--backend", ts.URL, "--config", cfg, "--dry-run"})
 		})
 		if code != 0 {
 			t.Fatalf("code = %d stderr=%q", code, stderr)
@@ -1428,7 +1463,7 @@ func TestInitEndToEnd(t *testing.T) {
 		}
 		// The summary goes to stderr under --dry-run so stdout stays a
 		// pipeable configuration.
-		for _, want := range []string{"serve will discover models from 1 server"} {
+		for _, want := range []string{"serve will discover models from 1 backend"} {
 			if !strings.Contains(stderr, want) {
 				t.Fatalf("stderr missing %q:\n%s", want, stderr)
 			}
@@ -1449,7 +1484,7 @@ func TestInitEndToEnd(t *testing.T) {
 		_ = w.Close()
 		oldStdout := os.Stdout
 		os.Stdout = w
-		code := initCmd([]string{"--server", ts.URL, "--config", cfg})
+		code := initCmd([]string{"--backend", ts.URL, "--config", cfg})
 		os.Stdout = oldStdout
 		_ = r.Close()
 		if code != 1 {
@@ -1624,7 +1659,7 @@ func TestInitUser(t *testing.T) {
 	sock := filepath.Join(xdg, "state", "mellomting", "admin.sock")
 
 	code, stdout, stderr := captureOutput(t, func() int {
-		return initCmd([]string{"--server", ts.URL, "--user", "--dry-run"})
+		return initCmd([]string{"--backend", ts.URL, "--user", "--dry-run"})
 	})
 	if code != 0 {
 		t.Fatalf("dry run: code = %d stderr=%q", code, stderr)
@@ -1639,7 +1674,7 @@ func TestInitUser(t *testing.T) {
 	}
 
 	code, stdout, stderr = captureOutput(t, func() int {
-		return initCmd([]string{"--server", ts.URL, "--user"})
+		return initCmd([]string{"--backend", ts.URL, "--user"})
 	})
 	if code != 0 {
 		t.Fatalf("code = %d stderr=%q", code, stderr)

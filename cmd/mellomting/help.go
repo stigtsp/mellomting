@@ -61,6 +61,9 @@ func commandFlags(name, summary string) *flag.FlagSet {
 		w := fs.Output()
 		fmt.Fprintf(w, "Usage: %s [flags]\n\n%s\n\nFlags:\n", fs.Name(), summary)
 		fs.VisitAll(func(f *flag.Flag) {
+			if f.Usage == "" { // Deprecated aliases stay out of command help.
+				return
+			}
 			value, description := flag.UnquoteUsage(f)
 			label := "--" + f.Name
 			if value != "" {

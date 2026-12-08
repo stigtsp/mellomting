@@ -56,22 +56,26 @@ func ConfigTemplate() []byte {
 
 // IsScaffold reports whether data is a scaffold some release of install
 // --systemd wrote and nobody has edited since: the current template, or
-// an earlier one that differs only in a comment.
+// an earlier template.
 func IsScaffold(data []byte) bool {
 	if bytes.Equal(data, configTemplateAsset) {
 		return true
 	}
+	prior := configTemplateAsset
 	for _, r := range scaffoldRevisions {
-		if bytes.Equal(data, bytes.Replace(configTemplateAsset, []byte(r.now), []byte(r.was), 1)) {
+		prior = bytes.ReplaceAll(prior, []byte(r.now), []byte(r.was))
+		if bytes.Equal(data, prior) {
 			return true
 		}
 	}
 	return false
 }
 
-// scaffoldRevisions records each comment change to the scaffold, so init
-// still recognises one written before it.
+// scaffoldRevisions records each change to the scaffold, so init
+// still recognises one written before it. Apply newest first.
 var scaffoldRevisions = []struct{ now, was string }{
+	{now: "backends:", was: "servers:"},
+	{now: "# Set a server URL below, then run 'mellomting config check'.\n# Models are discovered at runtime. Fill in the models section only\n# to restrict a server to explicit mappings.", was: "# Add your inference server and model below, then run:\n#   mellomting config check\n# The service cannot start until both entries are filled in.\n# Use 'mellomting config show-effective' to inspect defaults."},
 	{
 		now: "# The socket 'mellomting top' reads, open by default; disabled turns it\n# off. Only the service account and root can read it: it exposes client\n# addresses, user agents and token usage.\n",
 		was: "# Enable 'mellomting top'. Only the service account and root can read\n# this socket, which exposes client addresses, user agents and token usage.\n",

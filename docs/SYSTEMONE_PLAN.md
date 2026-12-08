@@ -7,10 +7,8 @@ wrapper. Planned 2026-10-06.
 
 A key can call a decision model such as Cloudflare Clef-Flash through
 Mellomting with `POST /v1/systemone`, under the same authentication, limits,
-accounting and live view as every other inference call. The first user is a
-CPAN triage pipeline: Clef-Flash scores a distribution cheaply, and the
-uncertain or high-risk cases escalate to the resident generation model. Both
-calls go through one authenticated endpoint.
+accounting and live view as every other inference call. In the CPAN triage pipeline, Clef-Flash scores a distribution first.
+Uncertain or high-risk cases go to the generation model through the same proxy.
 
 ## Non-goals
 
@@ -154,9 +152,9 @@ Every observed rejection is a 400, which is not retried. Connection failures
 and 502/503/504 retry under the existing budget. A decision call is
 idempotent, so a retry before any response byte has no side effect.
 
-### D8. Admission: its own server entry, the usual defaults
+### D8. Admission: its own backend entry, the usual defaults
 
-The Clef wrapper is a separate process, so it is a separate `servers:`
+The Clef wrapper is a separate process, so it is a separate `backends:`
 entry with its own admission pool, and a burst of triage calls cannot take
 Qwen's slots. Its admission limits are the ordinary defaults. The operator
 already sets `max_concurrency`, `queue_size` and `queue_timeout` per
@@ -171,8 +169,8 @@ slot for half an hour. §D11 gives a decision server its own timeouts.
 
 ### D9. Discovery and init
 
-The wrapper has no `/v1/models`, so `mellomting init --server` cannot list
-its models, and the model block is written by hand. Init is not changed.
+The wrapper has no `/v1/models` endpoint. Add the decision model to the
+`models` mapping explicitly.
 `upstream_model` defaults to the public name, so a model named `clef-flash`
 needs no `upstream_model` line.
 
@@ -195,14 +193,14 @@ note.
 The aim is that adding Clef is this, and nothing else:
 
 ```yaml
-servers:
+backends:
   clef:
     url: http://127.0.0.1:8011
 
 models:
   clef-flash:
     type: decision
-    servers: [clef]
+    backends: [clef]
 ```
 
 Each line is information Mellomting cannot work out for itself. With no

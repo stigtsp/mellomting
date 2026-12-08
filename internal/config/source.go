@@ -106,7 +106,7 @@ func resolveServers(doc sourceDoc) (map[string]serverSettings, []string) {
 		if s.RequestTimeout != nil {
 			request = *s.RequestTimeout
 			if d := request.Duration(); d <= 0 || d > defaultRequestTimeout {
-				errs = append(errs, fmt.Sprintf("servers.%s.request_timeout: must be > 0 and at most %s, got %s", name, defaultRequestTimeout, d))
+				errs = append(errs, fmt.Sprintf("backends.%s.request_timeout: must be > 0 and at most %s, got %s", name, defaultRequestTimeout, d))
 			}
 			if decisionOnly[name] {
 				header = request
@@ -123,16 +123,16 @@ func resolveServers(doc sourceDoc) (map[string]serverSettings, []string) {
 		if s.QueueTimeout != nil {
 			wait = *s.QueueTimeout
 			if d := wait.Duration(); d <= 0 || d > request.Duration() {
-				errs = append(errs, fmt.Sprintf("servers.%s.queue_timeout: must be > 0 and at most the server's request timeout (%s), got %s", name, request.Duration(), d))
+				errs = append(errs, fmt.Sprintf("backends.%s.queue_timeout: must be > 0 and at most the server's request timeout (%s), got %s", name, request.Duration(), d))
 			}
 		} else if defaultQueueTimeout > request.Duration() {
 			wait = request
 		}
 		if conc < 1 || conc > maxServerConcurrency {
-			errs = append(errs, fmt.Sprintf("servers.%s.max_concurrency: must be between 1 and %d, got %d", name, maxServerConcurrency, conc))
+			errs = append(errs, fmt.Sprintf("backends.%s.max_concurrency: must be between 1 and %d, got %d", name, maxServerConcurrency, conc))
 		}
 		if queue < 0 || queue > maxServerQueueSize {
-			errs = append(errs, fmt.Sprintf("servers.%s.queue_size: must be between 0 and %d, got %d", name, maxServerQueueSize, queue))
+			errs = append(errs, fmt.Sprintf("backends.%s.queue_size: must be between 0 and %d, got %d", name, maxServerQueueSize, queue))
 		}
 		// A decision server publishes no load report, so a decision-only
 		// server is not read unless the operator asks for it.
@@ -152,37 +152,29 @@ type sourceModel struct {
 	Type          string      `yaml:"type"`
 	Strategy      string      `yaml:"strategy"`
 	Policy        ModelPolicy `yaml:"policy"`
-	Servers       []string    `yaml:"servers"`
+	Servers       []string    `yaml:"backends"`
 	UpstreamModel string      `yaml:"upstream_model"`
 }
 
 // sourceDoc is the operator-facing source configuration (D11): the sole
-// accepted source form. The development-era backends: form and the
-// shelved qualifiers: form are rejected as unknown fields by the strict decoder
-// (PLAN §28, §88). The normalized runtime Config (D12) is produced from a
-// separate unexported type, so no source-only state leaks into the public
-// Config value.
+// accepted source form. The normalized runtime Config cannot be decoded as
+// source: its synthetic backends have a different schema (D12).
 type sourceDoc struct {
-	Version    int        `yaml:"version"`
-	Server     Server     `yaml:"server"`
-	Auth       Auth       `yaml:"auth"`
-	Security   Security   `yaml:"security"`
-	Logging    Logging    `yaml:"logging"`
-	Accounting Accounting `yaml:"accounting"`
-	Limits     Limits     `yaml:"limits"`
-	Shutdown   Shutdown   `yaml:"shutdown"`
-	Responses  Responses  `yaml:"responses"`
-	Retry      Retry      `yaml:"retry"`
-	Routing    Routing    `yaml:"routing,omitempty"`
-	// Connectors is a pointer so that a section given with its defaults
-	// counts as given when both names are.
-	Connectors *Connectors `yaml:"connectors,omitempty"`
-	// Agents is connectors under the feature's former name, read so a
-	// configuration written before the rename still loads.
-	Agents  *Connectors             `yaml:"agents,omitempty"`
-	Attach  *Attach                 `yaml:"attach,omitempty"`
-	Servers map[string]sourceServer `yaml:"servers"`
-	Models  map[string]sourceModel  `yaml:"models"`
+	Version    int                     `yaml:"version"`
+	Server     Server                  `yaml:"server"`
+	Auth       Auth                    `yaml:"auth"`
+	Security   Security                `yaml:"security"`
+	Logging    Logging                 `yaml:"logging"`
+	Accounting Accounting              `yaml:"accounting"`
+	Limits     Limits                  `yaml:"limits"`
+	Shutdown   Shutdown                `yaml:"shutdown"`
+	Responses  Responses               `yaml:"responses"`
+	Retry      Retry                   `yaml:"retry"`
+	Routing    Routing                 `yaml:"routing,omitempty"`
+	Connectors *Connectors             `yaml:"connectors,omitempty"`
+	Attach     *Attach                 `yaml:"attach,omitempty"`
+	Servers    map[string]sourceServer `yaml:"backends"`
+	Models     map[string]sourceModel  `yaml:"models"`
 }
 
 // defaultBackendName derives the synthetic internal backend name for a
@@ -206,12 +198,7 @@ func normalizeSource(doc sourceDoc) (*Config, error) {
 // test the generated-name collision path without mutating package state.
 func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server string) string) (*Config, error) {
 	var errs []string
-	if doc.Agents != nil {
-		if doc.Connectors != nil {
-			errs = append(errs, "agents: the former name of connectors; give only connectors")
-		}
-		doc.Connectors = doc.Agents
-	}
+
 	cfg := &Config{
 		Version:    doc.Version,
 		Server:     doc.Server,
@@ -255,7 +242,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	errs = append(errs, attachExcludes(doc)...)
 	needModels := !doc.connectors().Enabled && doc.Attach == nil
 	if len(doc.Servers) == 0 && needModels {
-		errs = append(errs, "servers: at least one server is required")
+		errs = append(errs, "backends: at least one backend is required")
 	}
 	if len(doc.Models) == 0 && len(doc.Servers) == 0 && needModels {
 		errs = append(errs, "models: at least one model is required")
@@ -263,14 +250,14 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	for _, publicName := range sortedModelKeys(doc.Models) {
 		sm := doc.Models[publicName]
 		if len(sm.Servers) == 0 {
-			errs = append(errs, fmt.Sprintf("models.%s.servers: at least one server is required", publicName))
+			errs = append(errs, fmt.Sprintf("models.%s.backends: at least one backend is required", publicName))
 			continue
 		}
 		// The weighted strategies were removed: servers are listed by name
 		// with no weight, so they only ever behaved as their unweighted
 		// twins. Naming the replacement beats "unsupported strategy".
 		if after, ok := strings.CutPrefix(sm.Strategy, "weighted-"); ok {
-			errs = append(errs, fmt.Sprintf("models.%s.strategy: %q is not available, since servers carry no weight; use %q", publicName, sm.Strategy, after))
+			errs = append(errs, fmt.Sprintf("models.%s.strategy: %q is not available, since backends carry no weight; use %q", publicName, sm.Strategy, after))
 		}
 		upstream := sm.UpstreamModel
 		if upstream == "" {
@@ -280,13 +267,13 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 		seen := make(map[string]bool, len(sm.Servers))
 		for _, server := range sm.Servers {
 			if seen[server] {
-				errs = append(errs, fmt.Sprintf("models.%s.servers: duplicate server %q", publicName, server))
+				errs = append(errs, fmt.Sprintf("models.%s.backends: duplicate backend %q", publicName, server))
 				continue
 			}
 			seen[server] = true
 			s, ok := doc.Servers[server]
 			if !ok {
-				errs = append(errs, fmt.Sprintf("models.%s.servers: unknown server %q", publicName, server))
+				errs = append(errs, fmt.Sprintf("models.%s.backends: unknown backend %q", publicName, server))
 				continue
 			}
 			name := backendName(publicName, server)
@@ -309,7 +296,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 	for server, s := range doc.Servers {
 		if referenced[server] {
 			if s.Namespace != "" {
-				errs = append(errs, fmt.Sprintf("servers.%s.namespace applies only to discovered models", server))
+				errs = append(errs, fmt.Sprintf("backends.%s.namespace applies only to discovered models", server))
 			}
 			continue
 		}
@@ -318,7 +305,7 @@ func normalizeSourceWith(doc sourceDoc, backendName func(publicModel, server str
 			ns = ConnectorNamespaceWildcard
 		}
 		if err := ValidateConnectorNamespace(ns); err != nil {
-			errs = append(errs, fmt.Sprintf("servers.%s.namespace: %v", server, err))
+			errs = append(errs, fmt.Sprintf("backends.%s.namespace: %v", server, err))
 			continue
 		}
 		name := backendName("", server)
@@ -366,7 +353,7 @@ type effectiveModel struct {
 	Type          string      `yaml:"type"`
 	Strategy      string      `yaml:"strategy"`
 	Policy        ModelPolicy `yaml:"policy,omitempty"`
-	Servers       []string    `yaml:"servers"`
+	Servers       []string    `yaml:"backends"`
 	UpstreamModel string      `yaml:"upstream_model,omitempty"`
 }
 
@@ -388,7 +375,7 @@ type effectiveDoc struct {
 	Routing    *Routing                   `yaml:"routing,omitempty"`
 	Connectors *Connectors                `yaml:"connectors,omitempty"`
 	Attach     *Attach                    `yaml:"attach,omitempty"`
-	Servers    map[string]effectiveServer `yaml:"servers,omitempty"`
+	Servers    map[string]effectiveServer `yaml:"backends,omitempty"`
 	Models     map[string]effectiveModel  `yaml:"models,omitempty"`
 }
 

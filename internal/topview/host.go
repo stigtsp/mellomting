@@ -163,7 +163,7 @@ func hostRow(m *Model, h host, members []row) row {
 	if errMin > 0 {
 		errCell = styled(num(errMin), bad)
 	}
-	n := strconv.Itoa(len(h.servers)) + " servers"
+	n := strconv.Itoa(len(h.servers)) + " backends"
 	return row{id: h.id, name: h.label, shown: m.hostT(h.label), kind: "host",
 		cells: []cell{styled(m.hostT(h.label), bold), styled("host", dim), state, styled(gpu, gst), slots, styled(strconv.Itoa(queued), dim),
 			styled(n, dim), txt(rateNum(rps)), errCell, styled("–", dim), {graph: spark, color: term.Ansi256(114), meter: -1}},
@@ -199,7 +199,7 @@ func groupHosts(m *Model, rows []row) []row {
 	}
 	members := map[string][]row{}
 	for _, r := range rows {
-		if hid, ok := of[r.id]; ok && r.kind == "server" {
+		if hid, ok := of[r.id]; ok && r.kind == "backend" {
 			members[hid] = append(members[hid], r)
 		}
 	}
@@ -207,7 +207,7 @@ func groupHosts(m *Model, rows []row) []row {
 	var out []row
 	for _, r := range rows {
 		hid, ok := of[r.id]
-		if !ok || r.kind != "server" {
+		if !ok || r.kind != "backend" {
 			out = append(out, r)
 			continue
 		}
@@ -236,7 +236,7 @@ func (f *frame) hostDetail(id string) ([]section, []graph) {
 	if h == nil {
 		return []section{{lines: []line{plain("gone")}}}, nil
 	}
-	rows := [][]seg{{{"SERVER", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"REQ/S", dim}, {"DECODE", dim}, {"MODELS", dim}, {"STATE", dim}}}
+	rows := [][]seg{{{"BACKEND", dim}, {"SLOTS", dim}, {"ENGINE", dim}, {"REQ/S", dim}, {"DECODE", dim}, {"MODELS", dim}, {"STATE", dim}}}
 	req, dec := make([]float64, window), make([]float64, window)
 	now := m.now()
 	for _, name := range h.servers {
@@ -257,7 +257,7 @@ func (f *frame) hostDetail(id string) ([]section, []graph) {
 		rows = append(rows, []seg{{m.serverT(name), term.Style{}}, {slotsCell(*s).text, term.Style{}}, {eng, est},
 			{rateNum(m.rate(sh, attempted)), term.Style{}}, {d.text, d.st}, {strings.Join(modelsT(m, s.models), ", "), dim}, {state, sst}})
 	}
-	secs := []section{{title: "SERVERS", lines: tableLines(rows), wide: true}}
+	secs := []section{{title: "BACKENDS", lines: tableLines(rows), wide: true}}
 	if g := gpuSection(&backendmetrics.Reading{GPUs: h.gpus}); g.lines != nil {
 		secs = append([]section{g}, secs...)
 	}
@@ -292,7 +292,7 @@ func (m *Model) hostSection(s *server) section {
 	}
 	l := []line{{{m.hostT(h.label), term.Style{}}, {" · also runs " + strings.Join(others, ", "), dim}}}
 	if g, st := gpuSummary(h.gpus); g != "" {
-		l = append(l, line{{g, st}, {" · each GPU in the host's detail, on Servers", dim}})
+		l = append(l, line{{g, st}, {" · each GPU in the host's detail, on Backends", dim}})
 	}
 	return section{title: "HOST", lines: l}
 }

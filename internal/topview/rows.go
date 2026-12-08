@@ -80,13 +80,13 @@ func columns(v View) []col {
 	case Models:
 		return []col{{title: "MODEL", w: 14, grow: true}, {title: "REQ/S", w: 7, right: true}, {title: "TOK/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true}, {title: "REFUSED/MIN", w: 11, right: true, drop: 3}, {title: "P50", w: 6, right: true, drop: 2},
-			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "SERVERS", w: 12, drop: 5, grow: true}, {title: "LAST 5M", w: 16, drop: 1}}
+			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BACKENDS", w: 12, drop: 5, grow: true}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Servers:
-		return []col{{title: "SERVER", w: 12, grow: true}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 12, grow: true}, {title: "GPU", w: 14, drop: 6, grow: true}, {title: "SLOTS", w: 13},
+		return []col{{title: "BACKEND", w: 12, grow: true}, {title: "KIND", w: 6, drop: 3}, {title: "STATE", w: 12, grow: true}, {title: "GPU", w: 14, drop: 6, grow: true}, {title: "SLOTS", w: 13},
 			{title: "QUEUE", w: 7, right: true, drop: 4}, {title: "ENGINE", w: 14, drop: 7, grow: true}, {title: "REQ/S", w: 7, right: true},
 			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
-		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "SERVER", w: 12, drop: 6},
+		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "BACKEND", w: 12, drop: 6},
 			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
@@ -484,7 +484,7 @@ func serverRows(m *Model) []row {
 		if v, ok := m.percentile(h, 0.5); ok {
 			p50 = txt(dur(ms(v)))
 		}
-		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "server",
+		rows = append(rows, row{id: s.name, name: s.name, shown: m.serverT(s.name), kind: "backend",
 			cells: []cell{txt(m.serverT(s.name)), styled(s.kind, dim), styled(state, sst), m.serverGPUCell(&s), slots, queue, styled(eng, est), txt(rateNum(rps)), errCell, p50,
 				{graph: m.spark(h, attempted), color: term.Ansi256(114), meter: -1}},
 			sortv: []float64{rank + load + float64(s.queued), rps, errMin, 0}})
@@ -676,7 +676,7 @@ func resultStyle(status int, class string) (term.Style, string) {
 
 // finishedColumns are the Requests page's columns for finished requests.
 func finishedColumns() []col {
-	return []col{{title: "KEY", w: 16}, {title: "MODEL", w: 18}, {title: "SERVER", w: 12, drop: 5}, {title: "STATUS", w: 6, right: true},
+	return []col{{title: "KEY", w: 16}, {title: "MODEL", w: 18}, {title: "BACKEND", w: 12, drop: 5}, {title: "STATUS", w: 6, right: true},
 		{title: "RESULT", w: 18}, {title: "TOOK", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 4},
 		{title: "TOKENS IN → OUT", w: 15, right: true, drop: 3}, {title: "BYTES OUT", w: 9, right: true, drop: 2},
 		{title: "ENDED", w: 8, right: true}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}

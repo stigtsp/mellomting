@@ -1,29 +1,34 @@
 # Configuration
 
-`mellomting init --server http://127.0.0.1:8000` works offline. It writes the configuration
-to `/etc/mellomting` as root, to `~/.config/mellomting` as anyone else, or
-to `--config-dir DIR`. Other commands find the first two without a flag
-([Operations](OPERATIONS.md#without-root)). It writes `config.yaml`,
-`users.yaml` (the API keys' hashes) and `auth.pepper` (the secret they are
-hashed with), and refuses to overwrite existing files. `--dry-run` prints
-the configuration without creating files; creating them requires Linux or
-macOS.
+On Linux or macOS, `mellomting init --backend http://127.0.0.1:8000` writes
+three files: `config.yaml`, `users.yaml` (key hashes), and `auth.pepper`
+(the secret used to hash keys). The inference server can be offline.
+Setup refuses to overwrite existing files. Use `--dry-run` to print the
+configuration before creating them.
 
-After editing the configuration, run `mellomting config check` and restart the proxy. Unknown fields, duplicate keys, YAML anchors,
-and multiple YAML documents are rejected. `mellomting config show-effective`
-prints every setting with its default.
+For a per-user installation the default directory is
+`$XDG_CONFIG_HOME/mellomting` (usually `~/.config/mellomting`). On Linux,
+root uses `/etc/mellomting`. Use `--config-dir DIR` for another location.
+See [configuration lookup](OPERATIONS.md#without-root) if both installations exist.
 
-## Servers and models
+After editing `config.yaml`, run `mellomting config check` and restart the
+proxy. The loader rejects unknown fields, duplicate keys, YAML anchors, and
+multiple YAML documents. Use `mellomting config show-effective` to inspect
+the resolved settings.
 
-A server needs only a URL. Mellomting reads its model list at startup and
-refreshes it about once a minute. An authenticated `GET /v1/models` returns
-the current list filtered by the client key. Once the last poll is 15 seconds
-old, a listing also triggers a shared background refresh. By default it publishes bare IDs such as
-`qwen3` in the `*` namespace. Servers advertising the same name share traffic.
-To keep a server's models separate, give it a namespace:
+Existing configurations may use `servers` for `backends`. Run
+`mellomting config upgrade --dry-run` to preview the change or
+`mellomting config upgrade` to update the file.
+
+## Backends and models
+
+Give each backend a URL. Mellomting reads its models at startup and about
+once a minute. By default, a model such as `qwen3` appears under its bare
+name. Backends advertising the same public name share its traffic.
+To keep a backend's models separate, give it a namespace:
 
 ```yaml
-servers:
+backends:
   local:
     url: http://127.0.0.1:8000
   gpu:
@@ -31,19 +36,23 @@ servers:
     namespace: lab
 ```
 
-Clients can request `qwen3` from the first server and `lab/qwen3` from the
+Clients can request `qwen3` from the first backend and `lab/qwen3` from the
 second. A named namespace also supports upstream IDs containing `/`, such
-as `org/model`. To limit a server to selected models, name it in explicit
-`models` entries. Those entries control everything exposed from that server
+as `org/model`. To limit a backend to selected models, name it in explicit
+`models` entries. Those entries control everything exposed from that backend
 and take precedence over discovered names.
 
-Server names are local labels. Model names are the names clients use.
-`init` takes `--server` several times (`--server a=http://127.0.0.1:8000
---server b=http://127.0.0.1:8001`). A model served by both, under a
+An authenticated `GET /v1/models` returns the current list filtered by the
+client key. Once the last poll is 15 seconds old, a listing can trigger a
+shared background refresh.
+
+Backend names are local labels. Model names are the names clients use.
+`init` takes `--backend` several times (`--backend a=http://127.0.0.1:8000
+--backend b=http://127.0.0.1:8001`). A model served by both, under a
 different public name and with an output cap:
 
 ```yaml
-servers:
+backends:
   a:
     url: http://127.0.0.1:8000
   b:
@@ -51,34 +60,34 @@ servers:
 models:
   chat:
     upstream_model: my-model
-    servers: [a, b]
+    backends: [a, b]
     policy:
       max_output_tokens: 32768
 ```
 
-- `strategy`: `least-inflight` (the default with several servers) or
-  `round-robin`. `least-inflight` sends a request to the server with the
+- `strategy`: `least-inflight` (the default with several backends) or
+  `round-robin`. `least-inflight` sends a request to the backend with the
   fewest in flight, and of those tied to the one it chose longest ago, so
   a client that sends one request at a time alternates between idle
-  servers. Servers carry no weight, so the weighted strategies are
+  backends. Backends carry no weight, so the weighted strategies are
   refused.
-- `upstream_model`: the name sent to the servers; defaults to the public
+- `upstream_model`: the name sent to the backends; defaults to the public
   name.
 - `type`: `generation` (the default), `embedding`, or `decision` (see
   [Decision models](#decision-models)).
 - `policy.max_output_tokens` rejects higher client limits and supplies a
   limit when absent. It never raises a client-supplied limit.
 - `policy.context_length` is the context window `/v1/models` advertises,
-  in place of what the servers report (see
+  in place of what the backends report (see
   [Operations](OPERATIONS.md#model-metadata)). It does not limit requests,
   and `max_output_tokens` may not exceed it.
 
-Each server admits a bounded number of requests at once and queues the rest.
+Each backend admits a bounded number of requests at once and queues the rest.
 Set the cap to what the engine runs concurrently — for vLLM, its
 `--max-num-seqs`:
 
 ```yaml
-servers:
+backends:
   a:
     url: http://127.0.0.1:8000
     max_concurrency: 8   # requests forwarded at once, 1-1024
@@ -86,53 +95,53 @@ servers:
     queue_timeout: 120s  # longest wait for a slot, at most 30m
 ```
 
-The limits belong to the server, not the model: every model on it shares
+The limits belong to the backend, not the model: every model on it shares
 them. A key's own `concurrent_requests` defaults to the same 8, so a single
 key is refused with `429` at its own limit rather than queued; raise it
 with `key create --concurrent-requests` where one key should queue behind
 itself.
 
-Other server keys:
+Other backend keys:
 
-- `api_key_file`: a protected file holding the server's credential. Client
-  credentials are stripped before forwarding; server credentials come from
+- `api_key_file`: a protected file holding the backend's credential. Client
+  credentials are stripped before forwarding; backend credentials come from
   configuration only.
-- `request_timeout`: replaces the server's request bound (at most 30m); its
+- `request_timeout`: replaces the backend's request bound (at most 30m); its
   header bound never exceeds it. The daemon logs each backend's bounds in a
   `backend admission` line at startup.
-- `relay_upstream_errors: false`: when a server rejects a request with 400,
-  413, 422 or 429, Mellomting appends the server's own message, bounded and
+- `relay_upstream_errors: false`: when a backend rejects a request with 400,
+  413, 422 or 429, Mellomting appends the backend's own message, bounded and
   stripped of control characters, to its sanitized error; the status and
-  error code do not change. Turn it off for a server you do not trust with
+  error code do not change. Turn it off for a backend you do not trust with
   your clients, such as a third-party gateway: its rate-limit message can
   name the account behind the credential Mellomting sends it.
-- `metrics: false`: stops the daemon reading the server's load report (for
+- `metrics: false`: stops the daemon reading the backend's load report (for
   `mellomting top`, while the admin socket is open) and, for explicitly mapped models, its model list (for
   [model metadata](OPERATIONS.md#model-metadata)).
 
 ### Decision models
 
 A decision model (`POST /v1/systemone`) is declared by hand with
-`type: decision`, because the server has no `/v1/models` for discovery to
+`type: decision`, because the backend has no `/v1/models` for discovery to
 read:
 
 ```yaml
-servers:
+backends:
   clef:
     url: http://127.0.0.1:8011
 models:
   clef-flash:
     type: decision
-    servers: [clef]
+    backends: [clef]
 ```
 
-`policy.max_output_tokens` is refused on a decision model. A server whose
+`policy.max_output_tokens` is refused on a decision model. A backend whose
 models are all `type: decision` gets a 30s request and header timeout and a
 30s queue wait in place of the generation defaults, and its load report is
 not read unless it sets `metrics: true`. A call past the bound gets a 504
-`upstream_timeout` and is not retried. For a server that takes seconds per
+`upstream_timeout` and is not retried. For a backend that takes seconds per
 call, or computes one call at a time, raise `request_timeout` and set
-`max_concurrency` to what the server runs at once, so the rest wait in
+`max_concurrency` to what the backend runs at once, so the rest wait in
 Mellomting's queue, which does not count against the bound.
 `queue_timeout` may not exceed the request bound.
 
@@ -172,9 +181,10 @@ its own certificate; no IP addresses or wildcards. It names certificates only:
 requests for other names are served. With a static certificate, startup
 refuses one that does not cover every name listed.
 
-See [Operations](OPERATIONS.md#acme-certificates) before enabling ACME: it
-needs DNS, port 80 and, on Linux, a capability in place. On Linux it also
-needs a build without cgo (release builds are; `config check` reports it).
+For ACME, point DNS at the host and allow inbound TCP on port 80 for
+HTTP-01 challenges. On Linux, use a build without cgo (including release
+builds) and grant the service permission to bind privileged ports. See
+[TLS and service capabilities](../HARDENING.md#tls).
 `acme` cannot be combined with `cert_file`/`key_file`, and `acme: false` is
 refused: omit the key.
 
@@ -282,7 +292,7 @@ connectors:
   max_quota_tokens: 262144     # most one request to an attached model counts against a client's quota
 ```
 
-With connectors enabled, `servers` and `models` may be omitted, and the proxy
+With connectors enabled, `backends` and `models` may be omitted, and the proxy
 serves attached models only. Configured models take precedence over
 attached ones with the same name. See [Operations](OPERATIONS.md#connectors) for
 keys and setting up a connector host, and PLAN §104 for the design.
@@ -300,7 +310,7 @@ a connector key and serves the edge's requests from local inference servers.
 attach:
   edge: https://edge.example.org
   key_file: /etc/mellomting/connector.key
-  servers: ["http://127.0.0.1:8000"]
+  backends: ["http://127.0.0.1:8000"]
   # backend_key_file: /etc/mellomting/backend.key   # bearer token for the servers
   # ca_file: /etc/mellomting/edge-ca.pem            # CAs for the edge (default: system roots)
   # insecure_edge: true                             # allow plain http off loopback

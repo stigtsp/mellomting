@@ -855,7 +855,7 @@ func PolicyFromConfig(bn config.BackendNetwork) (Policy, error) {
 		_, ipnet, err := net.ParseCIDR(cidr)
 		if err != nil {
 			// No config-key prefix: discovery builds a policy from
-			// --server flags, where naming a config key the operator
+			// --backend flags, where naming a config key the operator
 			// never wrote would be misleading. serve's caller reports
 			// the same failure against a config file it can name.
 			return Policy{}, fmt.Errorf("backend network CIDR %q is not a CIDR", cidr)

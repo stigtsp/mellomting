@@ -34,7 +34,7 @@ func TestHosts(t *testing.T) {
 		seq = append(seq, r.kind+":"+r.name)
 	}
 	got := strings.Join(seq, " ")
-	if !strings.Contains(got, "host:lab@203.0.113.50 server:connector-lab-6 server:connector-lab-9") {
+	if !strings.Contains(got, "host:lab@203.0.113.50 backend:connector-lab-6 backend:connector-lab-9") {
 		t.Fatalf("lab's host not grouped:\n%s", got)
 	}
 	// The common case, one server on its host, is one row carrying the

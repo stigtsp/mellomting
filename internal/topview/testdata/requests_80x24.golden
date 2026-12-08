@@ -4,7 +4,7 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────╮
-│  KEY              MODEL                SERVER       PHASE         AGE        │
+│  KEY              MODEL                BACKEND      PHASE         AGE        │
 │▶ doc_indexer      chat-large           connector-l… streaming   2m40s        │
 │  doc_indexer      chat-large           connector-l… waiting     2m04s        │
 │  doc_indexer      chat-large           connector-l… waiting     1m17s        │
