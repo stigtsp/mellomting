@@ -100,9 +100,11 @@ so edit both.
 
 `make check` is the gate: gofmt, build, vet (also with `-tags integration`),
 `go test ./...`, `go test -race ./...`, and staticcheck and govulncheck
-when installed. CI (`.github/workflows/ci.yml`) runs the same on Linux,
-plus Landlock acceptance, the capability drop, the integration journeys,
-a darwin vet and test, and the cross-compile.
+when installed. Linux CI runs the ordinary suite with cgo disabled and the
+race suite with cgo enabled. It also runs the integration journeys,
+contrib tests, and sandbox and capability checks under the shipped syscall
+filter. macOS runs vet and the full suite with strict Seatbelt enforcement.
+One build job cross-compiles every release target.
 
 - macOS passing is not Linux passing. `go test -race` needs cgo, and a cgo
   build on Linux refuses `tls.acme` (`acmeRefusedForCgo` in

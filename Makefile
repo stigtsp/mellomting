@@ -31,6 +31,9 @@ dist/mellomting-%: FORCE
 
 RELEASE_BINARIES := dist/mellomting-linux-amd64 dist/mellomting-linux-arm64 dist/mellomting-darwin-arm64
 
+.PHONY: release-binaries
+release-binaries: $(RELEASE_BINARIES) ## cross-compile the release binaries
+
 # SHA256SUMS covers the binaries and any Debian packages already in
 # dist/, so `make deb release` checksums everything a release ships.
 # The GitHub release workflow (.github/workflows/release.yml) runs

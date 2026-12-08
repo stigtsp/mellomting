@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   quality:
-    name: quality gates
+    name: Linux quality and integration
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -39,17 +39,27 @@ jobs:
       - name: Vulnerability check (govulncheck x/vuln v1.7.0)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
-      - name: Build
-        run: go build ./...
-
-      - name: Test
-        run: go test ./...
+      - name: Test (release configuration)
+        run: CGO_ENABLED=0 go test ./...
 
       - name: Test (race detector)
         run: go test -race ./...
 
-  landlock:
-    name: landlock acceptance (ABI >= 6 required)
+      - name: Integration journeys
+        run: |
+          go vet -tags integration ./integration/
+          go test -count=1 -tags integration ./integration/
+
+      - name: Coding agent integrations
+        run: |
+          if ! command -v lua && ! command -v luajit; then
+            sudo apt-get update -qq
+            sudo apt-get install -y lua5.4
+          fi
+          node --test contrib/
+
+  sandbox:
+    name: Linux sandbox and capabilities
     runs-on: ubuntu-latest
     needs: quality
     steps:
@@ -60,17 +70,6 @@ jobs:
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-
-      # The Landlock acceptance tests need kernel ABI >= 6. MELLOMTING_
-      # LANDLOCK_STRICT turns any skip into a failure, so the ABI-6/TSYNC
-      # fix and the required-mode serve path are proven to have executed
-      # (FIX-02/X2 of FIX_REVIEW_2026-08-22). On a runner without an
-      # ABI >= 6 kernel this job fails loudly instead of silently
-      # skipping the acceptance tests.
-      # TestStateDirWriteRename is the ACME certificate store's write path
-      # (create, fsync, rename) at ABI 1, 3 and the host's maximum.
-      - name: Landlock acceptance (strict)
-        run: MELLOMTING_LANDLOCK_STRICT=1 go test -count=1 -run 'TestAllThreadsEnforced|TestScopedAbstractSocket|TestStateDirWriteRename' ./internal/landlock/
 
       - name: Landlock required-mode serve tests (strict)
         run: MELLOMTING_LANDLOCK_STRICT=1 go test -count=1 -run 'TestServeSandboxRequiredApplies' ./cmd/mellomting/
@@ -95,44 +94,16 @@ jobs:
             --property=NoNewPrivileges=yes \
             /tmp/landlock.test -test.run 'TestAllThreadsEnforced|TestScopedAbstractSocket|TestStateDirWriteRename' -test.v
 
-  capabilities:
-    name: capability drop (tls.acme)
-    runs-on: ubuntu-latest
-    needs: quality
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-
       # serve drops every capability on all threads with
       # AllThreadsSyscall, which only a build without cgo has; the runner
       # has gcc, so cgo would otherwise be on and the drop refused.
       - name: Capability drop from an unprivileged process
         run: CGO_ENABLED=0 go test -count=1 -run 'TestDropCapabilitiesUnprivileged' ./cmd/mellomting/
 
-      # The test needs a process that starts holding a capability:
-      # setpriv drops to the runner user keeping CAP_NET_BIND_SERVICE in
-      # the inheritable and ambient sets, which is what the systemd
-      # unit grants. sudo resets the environment, so the variable is
-      # set by env after setpriv.
-      - name: Capability drop from a process holding CAP_NET_BIND_SERVICE
-        run: |
-          set -euo pipefail
-          CGO_ENABLED=0 go test -c -o /tmp/mellomting.test ./cmd/mellomting/
-          sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
-            --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
-            env MELLOMTING_CAPS_TEST=1 \
-            /tmp/mellomting.test -test.run 'TestDropCapabilities' -test.count=1 -test.v
-
       # The drop's capset and prctl must also get past the shipped
       # syscall filter: a filtered call kills the daemon at startup. Runs
       # the tests as the shipped unit would: the filter and the capability
-      # directives read out of deploy/mellomting.service, like the
-      # landlock job's.
+      # directives read out of deploy/mellomting.service.
       - name: Capability drop under the shipped syscall filter
         run: |
           set -euo pipefail
@@ -153,26 +124,6 @@ jobs:
             --property="AmbientCapabilities=$ambient" \
             /tmp/mellomting.test -test.run 'TestDropCapabilities' -test.count=1 -test.v
 
-  integration:
-    name: integration journeys (build-tagged)
-    runs-on: ubuntu-latest
-    needs: quality
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-
-      # The journeys sit behind //go:build integration, so the quality
-      # job's `go test ./...` never compiles them, let alone runs them.
-      # They drive the real binary end to end (init, key create, serve,
-      # request) against local fake model servers.
-      - name: Integration journeys
-        run: go test -count=1 -tags integration ./integration/
-
   nonlinux:
     name: non-linux build (darwin) vet+test
     runs-on: macos-latest
@@ -192,35 +143,13 @@ jobs:
       - name: Vet (darwin)
         run: go vet ./...
 
-      - name: Test (darwin)
-        run: go test ./...
-
-      # Seatbelt enforcement is the one thing that cannot be proven off
-      # macOS, and TestApplyEnforces skips when the host process is
-      # itself sandboxed — invisible in the run above. STRICT turns that
-      # skip into a failure, so this step is what stands behind the
-      # claim that the profile confines anything at all. The equivalent
-      # Landlock gate is the landlock job. The unanchored pattern also runs
-      # TestApplyEnforcesStateDir (the ACME store). A process that is
-      # already sandboxed cannot apply a profile, so this needs an
-      # unsandboxed macOS runner.
-      - name: Seatbelt enforcement (strict)
-        run: MELLOMTING_SEATBELT_STRICT=1 go test -count=1 -run 'TestApplyEnforces|TestServeSandboxRequired' ./internal/seatbelt/ ./cmd/mellomting/
+      - name: Test (strict Seatbelt enforcement)
+        run: MELLOMTING_SEATBELT_STRICT=1 go test ./...
 
   build:
     name: cross-compile
     runs-on: ubuntu-latest
     needs: quality
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: arm64
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -230,9 +159,5 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Version embedding is a release concern (Makefile); this job proves
-      # every primary target compiles as a static build.
-      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-        run: |
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
-          go build -trimpath -o /dev/null ./cmd/mellomting
+      - name: Build all release targets
+        run: make release-binaries
