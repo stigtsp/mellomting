@@ -7,22 +7,81 @@ no telemetry.
 
 > **Early version.** Breaking changes are possible.
 
-## Serve one backend on your LAN
+## Install Mellomting
 
-Run Mellomting on the same machine as the inference server. The backend can
-listen on loopback. Clients use the machine's LAN address to reach Mellomting.
+**Debian or Ubuntu, system service.** Download the `.deb` for your host
+(`amd64` or `arm64`) from [Releases](https://github.com/stigtsp/mellomting/releases).
+From the download directory, install it with:
 
-From a checkout on Linux or macOS, run the following as your regular user.
-On a trusted LAN, use `--listen :8080` to serve HTTP on all interfaces.
+```sh
+sudo apt install ./mellomting_*_"$(dpkg --print-architecture)".deb
+```
+
+The package installs the binary, service account, systemd unit, and log
+rotation. The service stays stopped until you configure it. To build the
+packages yourself, run `make deb` in a checkout. The files are in `dist/`.
+
+**Arch, other Linux distributions, or a per-user install on Linux or macOS.**
+From a checkout with Go and Make installed, run:
 
 ```sh
 make build
-bin/mellomting init --server http://127.0.0.1:8000 --listen :8080
-bin/mellomting key create local
-bin/mellomting serve
+bin/mellomting install
 ```
 
-From a LAN client, use the inference host's hostname or IP address
+This installs `mellomting` in `~/.local/bin`. Put that directory on your
+`PATH`. For a system service on Arch or another Linux distribution with
+systemd, use `sudo bin/mellomting install --systemd` instead and configure
+the scaffold it creates. See [systemd installation](docs/OPERATIONS.md#systemd).
+
+## Serve one backend on your LAN
+
+Run Mellomting on the inference host. The backend listens on loopback at
+`127.0.0.1:8000`. Mellomting listens on port 8080 on all interfaces for
+clients on your trusted LAN. This example uses plain HTTP.
+
+### Run as a system service
+
+With the Debian package, choose one of these commands.
+
+**HTTP on a trusted LAN**
+
+```sh
+sudo mellomting init --server http://127.0.0.1:8000 --listen :8080
+```
+
+**HTTPS with Let’s Encrypt** (replace `llm.example.org` with your hostname)
+
+```sh
+sudo mellomting init --server http://127.0.0.1:8000 --host llm.example.org --acme
+```
+
+With ACME enabled, Mellomting binds to TCP port 443 for HTTPS and port 80
+for certificate validation.
+
+If you used `install --systemd`, set the backend URL and listener in
+`/etc/mellomting/config.yaml`, then run `sudo mellomting config check`.
+See [Listener and TLS](docs/CONFIGURATION.md#listener-and-tls) for ACME
+requirements and the equivalent YAML.
+
+With either installation, create a client key and start the service:
+
+```sh
+sudo mellomting key create local
+sudo systemctl enable --now mellomting
+```
+
+### Run as your user
+
+```sh
+mellomting init --server http://127.0.0.1:8000 --listen :8080
+mellomting key create local
+mellomting serve
+```
+
+### Connect a client
+
+For the plain HTTP setup, use the inference host's LAN hostname or IP address
 (`192.168.1.20` here). Set `API_KEY` to the key printed by `key create`.
 
 ```sh
@@ -53,8 +112,8 @@ flowchart LR
 ```
 
 **On the public host**, allow inbound TCP on ports 80 and 443. Point your
-public DNS name at this host. Install the Debian package and run these
-commands as root, replacing `edge.example.org` with your hostname:
+public DNS name at this host. The following commands assume a fresh Debian
+package installation. Run them as root, replacing `edge.example.org` with your hostname:
 
 ```sh
 mellomting init --connectors --host edge.example.org --acme
@@ -66,7 +125,7 @@ mellomting key create alice --models 'lab/*'
 The first key is for the connector. The second is for a client and grants
 access to models under `lab/`. Each command prints its key once.
 
-**On the inference host**, install the Debian package and set
+**On the inference host**, the example also uses the Debian package. Set
 `CONNECTOR_KEY` to the first key. Run as root:
 
 ```sh
@@ -89,10 +148,7 @@ in the same client model list, subject to the key's grants.
 - Run it as a service: [systemd](docs/OPERATIONS.md#systemd),
   [launchd on macOS](docs/OPERATIONS.md#macos-with-launchd), or the
   [Debian package](docs/OPERATIONS.md#debian-package).
-- Serve HTTPS with [your own certificate](docs/CONFIGURATION.md#listener-and-tls)
-  or [Let's Encrypt](docs/OPERATIONS.md#acme-certificates).
-- Attach inference servers the proxy cannot dial, such as a GPU instance
-  behind NAT: [Connectors](docs/OPERATIONS.md#connectors).
+- Configure [static TLS or Let’s Encrypt](docs/CONFIGURATION.md#listener-and-tls).
 - Use it from opencode, pi, maki or Codex:
   [Coding agent integrations](contrib/README.md).
 
