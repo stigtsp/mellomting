@@ -34,27 +34,27 @@ In an OpenAI-compatible client, use
 list. Mellomting discovers models during service, so the backend can be
 offline when you run `init`.
 
-## Connect inference hosts to a public VM
+## Connect inference hosts to a public host
 
-Use the VM as the client endpoint when inference hosts sit behind NAT.
-Each host runs a second copy of Mellomting as a connector. It opens an
-outbound HTTPS connection to the VM, which sends inference requests back
-over that connection. Only the VM needs a public address.
+Clients connect to Mellomting on a public host. Each inference host behind
+NAT runs Mellomting as a connector. The connector opens an outbound HTTPS
+connection to the public host, which sends inference requests back over
+that connection.
 
 ```mermaid
 flowchart LR
-    accTitle: Public VM with an attached inference host and an optional direct backend
-    c["Client"] -->|HTTPS with client key| vm["Mellomting on VM"]
+    accTitle: Public host with an attached inference host and an optional direct backend
+    c["Client"] -->|HTTPS with client key| edge["Mellomting on public host"]
     subgraph host["Inference host behind NAT"]
         conn["Mellomting connector"] -->|loopback| backend["Inference server"]
     end
-    conn -->|opens HTTPS connection| vm
-    vm -.->|optional direct route| direct["Reachable inference server"]
+    conn -->|opens HTTPS connection| edge
+    edge -.->|optional direct route| direct["Reachable inference server"]
 ```
 
-**On the VM**, point your public DNS name at the VM and allow inbound TCP
-on ports 80 and 443. Install the Debian package and run these commands as
-root, replacing `edge.example.org` with your name:
+**On the public host**, allow inbound TCP on ports 80 and 443. Point your
+public DNS name at this host. Install the Debian package and run these
+commands as root, replacing `edge.example.org` with your hostname:
 
 ```sh
 mellomting init --connectors --host edge.example.org --acme
@@ -77,11 +77,11 @@ systemctl enable --now mellomting
 
 Clients use `https://edge.example.org/v1` with the client key. A model
 called `qwen3` on the inference host appears as `lab/qwen3`. Run
-`mellomting top` on the VM to see which hosts are attached.
+`mellomting top` on the public host to see which hosts are attached.
 
-The VM can also serve a backend it reaches directly. For example, if it
+The public host can also serve a backend it reaches directly. For example, if it
 runs its own inference server, add `--server http://127.0.0.1:8000` to
-the VM's `init --connectors` command. Direct and attached models appear
+the public host's `init --connectors` command. Direct and attached models appear
 in the same client model list, subject to the key's grants.
 
 ## Next steps
