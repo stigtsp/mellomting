@@ -15,15 +15,6 @@ import (
 // pre-auth limits; the per-key limits do not apply, since the request
 // ends here and the connection is no longer an HTTP request.
 func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.Key, remote string) {
-	if s.connectors == nil {
-		writeErr(w, http.StatusNotFound, "invalid_request_error", "not_found", msgNotFound)
-		return
-	}
-	if !key.IsConnector() {
-		s.attachRefused("not a connector key", key, remote)
-		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
-		return
-	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		writeErr(w, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", msgBadMethod)

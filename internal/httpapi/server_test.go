@@ -23,6 +23,7 @@ import (
 	"mellomting/internal/auth"
 	"mellomting/internal/backend"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 	"mellomting/internal/proxy"
 	"mellomting/internal/routing"
 )
@@ -1756,5 +1757,39 @@ func TestUnauthenticatedAnswersCloseConnection(t *testing.T) {
 		if got := w.Header().Get("Connection"); got != "" {
 			t.Errorf("%s: authenticated answer sets Connection = %q", tc.name, got)
 		}
+	}
+}
+
+func TestRoleRefusalPreservesGlobalToken(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		connectors   bool
+		connectorKey bool
+		path         string
+		want         int
+	}{
+		{"disabled attach", false, false, connector.AttachPath, http.StatusNotFound},
+		{"client key on attach", true, false, connector.AttachPath, http.StatusUnauthorized},
+		{"connector key on inference", true, true, "/v1/models", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := buildEnvWithUsers(t, nil, func(c *config.Config) {
+				c.Limits.GlobalRequestsPerSecond, c.Limits.GlobalBurst = 0.001, 1
+			}, auth.KeyLimits{}, testsupport.DiscardLogger(), func(users *auth.UsersFile) {
+				if tc.connectorKey {
+					users.Keys[0].Models = nil
+					users.Keys[0].Connector = "lab"
+				}
+			})
+			if tc.connectors {
+				e.srv.SetConnectors(connector.NewRegistry(config.Connectors{}, e.srv.router, 0, nil))
+			}
+			if got := e.do(t, http.MethodGet, tc.path, "bearer", "").Code; got != tc.want {
+				t.Fatalf("refusal = %d, want %d", got, tc.want)
+			}
+			if got := e.do(t, http.MethodGet, "/v1/models", "bearer2", "").Code; got != http.StatusOK {
+				t.Fatalf("sibling request = %d", got)
+			}
+		})
 	}
 }

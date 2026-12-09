@@ -336,6 +336,19 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return
 	}
+	// Only a key authorized for this role may spend the shared rate budget.
+	attach := r.URL.Path == connector.AttachPath
+	if attach && s.connectors == nil {
+		writeErr(w, http.StatusNotFound, "invalid_request_error", "not_found", msgNotFound)
+		return
+	}
+	if attach != key.IsConnector() {
+		if attach {
+			s.attachRefused("not a connector key", key, remote)
+		}
+		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
+		return
+	}
 	w.Header().Del("Connection")
 
 	// Global request-rate limit (PLAN §32–§34), charged only once a key
@@ -349,16 +362,8 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 		return
 	}
 
-	// Connector keys attach connectors and do nothing else (PLAN §104); every
-	// other route rejects them exactly like an unknown key, and the
-	// attach path accepts nothing but them.
-	if r.URL.Path == connector.AttachPath {
+	if attach {
 		s.handleAttach(w, r, key, remote)
-		return
-	}
-	if key.IsConnector() {
-		w.Header().Set("Connection", "close")
-		writeErr(w, http.StatusUnauthorized, "authentication_error", "invalid_api_key", msgBadAuth)
 		return
 	}
 
