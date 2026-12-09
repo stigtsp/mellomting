@@ -148,3 +148,36 @@ func TestLocalDiscoveryRefresh(t *testing.T) {
 		t.Fatal(r.List())
 	}
 }
+
+func TestLocalDiscoveryTakesConnectorName(t *testing.T) {
+	r := connectorsOnlyRouter(t)
+	cards := map[string]discovery.Model{"m": {ID: "m"}}
+	attach := func(name, backend string) {
+		t.Helper()
+		if err := r.AddDynamic(name, backend, cards["m"], "key", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attach("lab/m", "connector-a")
+	attach("lab/m", "connector-b")
+	attach("lab/other", "connector-a")
+	for range 2 {
+		r.SetDiscovered("local", "lab", cards)
+		for _, b := range []string{"connector-a", "connector-b"} {
+			if _, ok := r.UpstreamForModel("lab/m", b); ok {
+				t.Fatalf("displaced connector %s still routes lab/m", b)
+			}
+		}
+		if got, err := r.Select("lab/m", nil, nil); err != nil || got.Backend != "local" {
+			t.Fatalf("selected %v, %v", got, err)
+		}
+		if _, ok := r.UpstreamForModel("lab/other", "connector-a"); !ok {
+			t.Fatal("lost unrelated connector route")
+		}
+		r.SetDiscovered("local", "lab", nil)
+		if r.Has("lab/m") {
+			t.Fatal("withdrawing local discovery resurrected a displaced route")
+		}
+		attach("lab/m", "connector-a")
+	}
+}

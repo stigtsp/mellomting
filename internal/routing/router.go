@@ -296,9 +296,15 @@ func (r *Router) SetDiscovered(backendName, namespace string, cards map[string]d
 	defer r.dynMu.Unlock()
 	r.removeDynamic(backendName, public)
 	for name, card := range public {
-		if _, static := r.models[name]; !static {
-			_ = r.addDynamic(name, backendName, card, "", "")
+		if _, static := r.models[name]; static {
+			continue
 		}
+		// Local discovery outranks an attachment regardless of registration
+		// order. Drop every connector replica before publishing the local one.
+		if r.dyn[name].owner != "" {
+			delete(r.dyn, name)
+		}
+		_ = r.addDynamic(name, backendName, card, "", "")
 	}
 }
 
