@@ -43,8 +43,9 @@ When no limit is supplied, Mellomting inserts the cap. Lower client limits
 are preserved.
 
 `n` (Chat Completions, Completions) and `best_of` (Completions) share the
-cap: the limit times the larger of them must not exceed it, and an inserted
-limit is the cap divided by it. `n` or `best_of` that is not a positive
+cap. Completions counts the larger of these per prompt in a batch. A flat
+array of token IDs counts as one prompt. An inserted limit is the cap
+divided by the total number of candidates. `n` or `best_of` that is not a positive
 integer receives HTTP 400 with code `invalid_choice_count`.
 
 ## Streaming usage

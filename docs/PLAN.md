@@ -1710,7 +1710,8 @@ Policy:
 - the cap bounds the whole request: Chat and Completions `n` and
   Completions `best_of` generate that many outputs, each up to the limit,
   so the limit times the larger of them must fit the cap, and an injected
-  limit is the cap divided by it.
+  limit is the cap divided by it. For batched Completions, count those
+  candidates for each prompt. A flat token array represents one prompt.
 
 Make this behaviour explicit in `COMPATIBILITY.md`.
 

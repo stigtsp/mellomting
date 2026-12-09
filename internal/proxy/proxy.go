@@ -1351,6 +1351,13 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 		if mult, merr = choiceCount(fields, o.endpoint); merr != nil {
 			return 0, false, merr
 		}
+		if o.endpoint == "completions" {
+			prompts, err := completionPromptCount(fields["prompt"], cap/mult)
+			if err != nil {
+				return 0, false, err
+			}
+			mult *= prompts
+		}
 		cap /= mult
 		if cap == 0 {
 			return 0, false, errCapExceeded
@@ -1389,6 +1396,32 @@ func prepareOutbound(fields map[string]json.RawMessage, o operation, cap int, st
 	}
 
 	return reservation, injectedUsage, nil
+}
+
+// completionPromptCount counts prompts without decoding their text or building
+// a slice of every element. A flat token array is one prompt. Strings and
+// nested token arrays each represent a separate prompt.
+func completionPromptCount(raw json.RawMessage, maxPrompts int) (int, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '[' || !bytes.ContainsAny(raw[1:], `"[`) {
+		return 1, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return 0, errJSON
+	}
+	var prompt json.RawMessage
+	count := 0
+	for dec.More() {
+		if count >= maxPrompts {
+			return 0, errCapExceeded
+		}
+		if err := dec.Decode(&prompt); err != nil {
+			return 0, errJSON
+		}
+		count++
+	}
+	return count, nil
 }
 
 // choiceCount is how many outputs one request generates: the larger of
