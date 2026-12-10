@@ -1044,13 +1044,14 @@ func TestLiveFramesShowTrafficAndPreserveHistory(t *testing.T) {
 	ui := NewUI(Options{})
 	before := Frame(m, ui, 120, 40)
 	m.Apply(live)
-	if m.pulse == "" || !m.activeRows[requests[0].RequestID] || !m.activeModels[requests[0].Model] || m.Since() != seq || m.LogsAfter() != logSeq || len(m.St.Keys) == 0 {
+	if m.pulse == 0 || m.activeRows[requests[0].RequestID] == 0 || m.activeModels[requests[0].Model] == 0 || m.Since() != seq || m.LogsAfter() != logSeq || len(m.St.Keys) == 0 {
 		t.Fatal("live progress or retained history missing")
 	}
-	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, "mellomting"+m.pulse) {
+	glyph, _ := m.pulse.lamp(m.lastPulse)
+	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, "mellomting"+glyph) {
 		t.Fatal("traffic light missing from frame")
 	}
-	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, m.pulse+requests[0].Model) {
+	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, glyph+requests[0].Model) {
 		t.Fatal("model missing activity marker")
 	}
 	var diff, full bytes.Buffer
@@ -1068,12 +1069,12 @@ func TestLiveFramesShowTrafficAndPreserveHistory(t *testing.T) {
 	requests[0].AgeMillis += 200
 	live.Requests = requests
 	m.Apply(live)
-	if m.pulse != "" || len(m.activeRows) != 0 {
+	if m.pulse != 0 || len(m.activeRows) != 0 {
 		t.Fatal("age change lit an idle request")
 	}
 	live.Recent = []inflight.Finished{{RequestID: "short-request"}}
 	m.Apply(live)
-	if m.pulse == "" {
+	if m.pulse == 0 {
 		t.Fatal("missed a request completed between frames")
 	}
 }
@@ -1194,5 +1195,30 @@ func TestViewerFallsBackToStats(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestActivityLightsReflectRowTrafficRate(t *testing.T) {
+	for _, tc := range []struct {
+		interval int64
+		want     string
+	}{{200, "•"}, {1000, "◦"}, {3000, "·"}} {
+		m := NewModel(time.UTC)
+		m.activityEnabled = true
+		before := []inflight.Record{{RequestID: "quiet", Model: "idle"}, {RequestID: "small", Model: "shared"}, {RequestID: "large", Model: "shared"}}
+		m.Apply(adminapi.Stats{NowMillis: 1000, Requests: before})
+		after := slices.Clone(before)
+		after[1].BytesOut = 1
+		after[2].BytesOut = 2048
+		m.Apply(adminapi.Stats{LiveOnly: true, NowMillis: 1000 + tc.interval, Requests: after})
+		glyph, _ := m.activeRows["large"].lamp(false)
+		small, _ := m.activeRows["small"].lamp(false)
+		if glyph != tc.want || small != "·" || m.activeModels["idle"] != 0 {
+			t.Errorf("%dms: large=%s small=%s idle=%v", tc.interval, glyph, small, m.activeModels["idle"])
+		}
+		sum := m.activeRows["small"] + m.activeRows["large"]
+		if m.activeModels["shared"] != sum || m.pulse != sum {
+			t.Fatalf("model or header lost activity")
+		}
 	}
 }

@@ -42,7 +42,7 @@ var helpText = []struct{ key, text string }{
 	{"TOKENS", "on Usage, tokens charged: input and output, or the reservation"},
 	{"CACHED", "input tokens the backend took from its prefix cache"},
 	{"REASONING", "output tokens a reasoning model spent thinking"},
-	{"· / •", "request activity since the last update; on a model or request, traffic for that row"},
+	{"· ◦ •", "brighter dots mean more request activity or bytes per second; each row shows its own traffic"},
 	{"TTFB", "from the request's arrival to its first byte back, queueing included"},
 	{"AT LIMIT", "share of the window the key spent at concurrent_requests"},
 	{"QUOTA", "tokens used of tokens_per_hour this hour"},

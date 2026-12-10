@@ -29,6 +29,27 @@ var (
 	bannerSt = term.Style{FG: term.Ansi256(231), BG: term.Ansi256(160), Bold: true}
 )
 
+// activityRate measures observed request progress per second. Glyph density
+// carries the level even on terminals with colour disabled.
+type activityRate float64
+
+func (a activityRate) lamp(beat bool) (string, term.Style) {
+	var glyph string
+	var shade uint8
+	switch {
+	case a >= 20:
+		glyph, shade = "•", 248
+	case a >= 8:
+		glyph, shade = "◦", 246
+	default:
+		glyph, shade = "·", 244
+	}
+	if beat {
+		shade++
+	}
+	return glyph, term.Style{FG: term.Ansi256(shade), Dim: a < 8}
+}
+
 type frame struct {
 	s    *term.Screen
 	m    *Model
@@ -125,8 +146,8 @@ func (f *frame) header() int {
 	}
 	seg("┤", borderSt)
 	seg(" mellomting", titleSt)
-	if m.pulse != "" && !f.ui.Paused && m.err == "" {
-		seg(m.pulse, dim)
+	if m.pulse > 0 && !f.ui.Paused && m.err == "" {
+		seg(m.pulse.lamp(m.lastPulse))
 	} else {
 		seg(" ", titleSt)
 	}
@@ -631,11 +652,17 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 		}
 		// The spare cell beside the selection arrow keeps activity out of
 		// the column layout, even on a narrow terminal.
-		active := r.kind == "request" && f.m.activeRows[r.id] || r.kind == "model" && f.m.activeModels[r.name]
-		if active && f.m.pulse != "" && !f.ui.Paused && f.m.err == "" {
-			lamp := dim
+		var rate activityRate
+		switch r.kind {
+		case "request":
+			rate = f.m.activeRows[r.id]
+		case "model":
+			rate = f.m.activeModels[r.name]
+		}
+		if rate > 0 && !f.ui.Paused && f.m.err == "" {
+			glyph, lamp := rate.lamp(f.m.lastPulse)
 			lamp.BG = st.BG
-			f.s.Text(x+1, ry, f.m.pulse, lamp)
+			f.s.Text(x+1, ry, glyph, lamp)
 		}
 		cx := x + 2
 		for k, c := range keep {

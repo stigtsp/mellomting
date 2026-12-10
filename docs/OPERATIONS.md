@@ -350,7 +350,8 @@ explains the terms.
 
 The interactive view streams request changes over the admin socket. A small
 dot by the clock pulses on request activity; the same light marks the model in Serving
-and the row in Requests. History and rates update once a second.
+and the row in Requests. The dot grows brighter and denser as more requests
+advance or more bytes move per second. History and rates update once a second.
 `--interval` selects fixed refreshes, also used with older daemons.
 
 | View | Shows |

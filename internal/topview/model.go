@@ -86,9 +86,9 @@ type sid struct{ dim, id string }
 // Model is everything received from the daemon, merged across polls.
 type Model struct {
 	activityEnabled bool
-	pulse           string
-	activeRows      map[string]bool
-	activeModels    map[string]bool
+	pulse           activityRate
+	activeRows      map[string]activityRate
+	activeModels    map[string]activityRate
 	lastPulse       bool
 	Loc             *time.Location
 	// gpu is each server's GPU state held between polls (gpu.go).
@@ -156,7 +156,7 @@ func (m *Model) Since() int64 {
 
 // noteActivity ignores advancing ages: a waiting request keeps its light off.
 func (m *Model) noteActivity(st adminapi.Stats) {
-	m.pulse = ""
+	m.pulse = 0
 	if !m.activityEnabled || !m.have {
 		return
 	}
@@ -167,34 +167,39 @@ func (m *Model) noteActivity(st adminapi.Stats) {
 	clear(m.activeRows)
 	clear(m.activeModels)
 	if m.activeRows == nil {
-		m.activeRows = map[string]bool{}
-		m.activeModels = map[string]bool{}
+		m.activeRows = map[string]activityRate{}
+		m.activeModels = map[string]activityRate{}
+	}
+	// One observed progress event and each 256 transferred bytes contribute
+	// one unit. Floor the interval at the live frame cadence so adjacent
+	// snapshots cannot turn a single small change into a bright flash.
+	seconds := float64(max(st.NowMillis-m.St.NowMillis, 200)) / 1000
+	rate := func(bytesIn, bytesOut int64) activityRate {
+		return activityRate((1 + (float64(max(bytesIn, 0))+float64(max(bytesOut, 0)))/256) / seconds)
 	}
 	for _, r := range st.Requests {
 		p, ok := old[r.RequestID]
 		if !ok || r.BytesIn != p.BytesIn || r.BytesOut != p.BytesOut || r.Phase != p.Phase || r.Tokens != p.Tokens {
-			m.activeRows[r.RequestID] = true
-			m.activeModels[r.Model] = true
+			weight := rate(r.BytesIn-p.BytesIn, r.BytesOut-p.BytesOut)
+			m.activeRows[r.RequestID] = weight
+			m.activeModels[r.Model] += weight
+			m.pulse += weight
 		}
 	}
 	var previous string
 	if len(m.St.Recent) > 0 {
 		previous = m.St.Recent[0].RequestID
 	}
-	completed := false
 	for _, r := range st.Recent {
 		if r.RequestID == previous {
 			break
 		}
-		completed = true
-		m.activeModels[r.Model] = true
+		weight := rate(0, r.BytesOut-old[r.RequestID].BytesOut)
+		m.activeModels[r.Model] += weight
+		m.pulse += weight
 	}
-	if len(m.activeRows) > 0 || completed {
+	if m.pulse > 0 {
 		m.lastPulse = !m.lastPulse
-		m.pulse = "·"
-		if m.lastPulse {
-			m.pulse = "•"
-		}
 	}
 }
 
