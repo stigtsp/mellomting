@@ -18,6 +18,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -63,15 +64,16 @@ var serverOf = map[string][]string{
 
 // Sim is a made-up daemon. It is not safe for concurrent use.
 type Sim struct {
-	store   *stats.Store
-	now     time.Time
-	started time.Time
-	seed    uint64
-	clock   func() time.Time
-	quota   int64
-	logs    *logging.Ring
-	log     slog.Handler
-	reqs    int64
+	snapshotMu sync.Mutex // a resumed stream can start while its cancelled predecessor is finishing a snapshot
+	store      *stats.Store
+	now        time.Time
+	started    time.Time
+	seed       uint64
+	clock      func() time.Time
+	quota      int64
+	logs       *logging.Ring
+	log        slog.Handler
+	reqs       int64
 }
 
 // New fills the five-minute window ending at start. With a clock, each
@@ -88,14 +90,24 @@ func New(seed uint64, start time.Time, clock func() time.Time) *Sim {
 
 // Stats is the simulated GET /stats.
 func (s *Sim) Stats(_ context.Context, since, logsAfter int64) (adminapi.Stats, error) {
+	var at time.Time
 	if s.clock != nil {
-		s.advanceTo(s.clock())
+		at = s.clock()
+	}
+	return s.snapshotAt(at, since, logsAfter), nil
+}
+
+func (s *Sim) snapshotAt(at time.Time, since, logsAfter int64) adminapi.Stats {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if !at.IsZero() {
+		s.advanceTo(at)
 	}
 	st := s.Snapshot(since)
 	if logsAfter >= 0 {
 		st.Logs, st.LogsFirst = s.logs.Since(uint64(logsAfter), adminapi.MaxLogBytes)
 	}
-	return st, nil
+	return st
 }
 
 func (s *Sim) advanceTo(t time.Time) {

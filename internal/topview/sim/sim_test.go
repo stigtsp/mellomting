@@ -3,11 +3,14 @@ package sim
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"mellomting/internal/adminapi"
 	"mellomting/internal/inflight"
 	"mellomting/internal/usagehist"
 )
@@ -117,5 +120,79 @@ func TestSimUsageHistory(t *testing.T) {
 	from, _ := h.Covers()
 	if start.Sub(from) < 6*24*time.Hour || len(h.Totals(usagehist.ByServer, usagehist.Span, start)) < 3 {
 		t.Fatalf("history covers from %v, servers %v", from, h.Totals(usagehist.ByServer, usagehist.Span, start))
+	}
+}
+
+func TestStreamKeepsRequestsAcrossHistoryFrames(t *testing.T) {
+	s := New(11, start, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	var first adminapi.Stats
+	frames := 0
+	var partial bool
+	err := s.Stream(ctx, 0, 0, func(st adminapi.Stats) {
+		if frames == 0 {
+			first = st
+		} else if st.LiveOnly {
+			partial = true
+			if st.Stats.Seq != 0 || len(st.Logs) > 0 {
+				t.Error("live frame repeated history")
+			}
+		} else {
+			before := map[string]bool{}
+			for _, r := range first.Requests {
+				before[r.RequestID] = true
+			}
+			held := 0
+			for _, r := range st.Requests {
+				if before[r.RequestID] {
+					held++
+				}
+			}
+			if held == 0 || !partial || st.Stats.Seq <= first.Stats.Seq {
+				t.Errorf("history rollover: %d held, partial=%t, seq=%d", held, partial, st.Stats.Seq)
+			}
+			cancel()
+		}
+		frames++
+	})
+	if err != context.Canceled || frames < 3 {
+		t.Fatalf("stream ended after %d frames: %v", frames, err)
+	}
+}
+
+func TestTrafficBurstsAreLocal(t *testing.T) {
+	s := New(7, start, nil)
+	st := s.Snapshot(0)
+	f := traffic{requests: st.Requests, recent: st.Recent, now: start, rng: rand.New(rand.NewPCG(5, 9))}
+	active := map[string]bool{}
+	idle, finished := 0, 0
+	for i := range 200 {
+		before := slices.Clone(f.requests)
+		changed := f.advance(start.Add(time.Duration(i+1) * 200 * time.Millisecond))
+		n := 0
+		for j, r := range f.requests {
+			prev := before[j]
+			if r.RequestID == prev.RequestID && r.Phase == prev.Phase && r.BytesOut == prev.BytesOut {
+				continue
+			}
+			if r.Model != f.model {
+				t.Fatal("unrelated model lit up")
+			}
+			if r.RequestID != prev.RequestID {
+				finished++
+			}
+			n++
+			active[r.Model] = true
+		}
+		if n == 0 {
+			idle++
+		}
+		if changed != (n > 0) || n > 3 || len(f.recent) > inflight.RecentCap {
+			t.Fatalf("unbounded or spurious activity: %d", n)
+		}
+	}
+	if idle == 0 || finished == 0 || len(active) < 2 {
+		t.Fatalf("insufficient variation: %d lulls, %d completions, %v", idle, finished, active)
 	}
 }
