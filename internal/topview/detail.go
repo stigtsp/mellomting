@@ -579,7 +579,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	}
 	for _, hi := range s.health {
 		if d := time.UnixMilli(hi.CooldownUntilMillis).Sub(m.now()); d > 0 {
-			load = append(load, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", m.modelT(hi.Model), dur(d)), bad}})
+			load = append(load, line{{"cooldown ", dim}, {fmt.Sprintf("%s for %s more", m.modelT(hi.Model), elapsed(d)), bad}})
 		}
 	}
 	load = append(load, problemLines(h)...)
@@ -603,7 +603,7 @@ func (f *frame) serverDetail(name string) ([]section, []graph) {
 	if a := s.connector; a != nil {
 		connectorLines = []line{
 			{{"key ", dim}, {m.nameT(a.KeyName), term.Style{}}, {" · namespace ", dim}, {m.nameT(a.Namespace), term.Style{}}},
-			{{"from ", dim}, {a.Remote, term.Style{}}, {" · " + a.State + " · attached " + dur(ms(a.AgeMillis)), dim}},
+			{{"from ", dim}, {a.Remote, term.Style{}}, {" · " + a.State + " · attached " + elapsed(ms(a.AgeMillis)), dim}},
 			plain("%d requests, %d got no response · %d streams open", a.Requests, a.Failures, a.Streams),
 		}
 	}
@@ -807,8 +807,8 @@ func (f *frame) requestDetail(id string) []line {
 			{{"key ", dim}, {f.m.nameT(r.KeyName), term.Style{Bold: true}}, {" from ", dim}, {r.Remote, term.Style{}}},
 			{{"user agent ", dim}, {f.m.scanT(r.UserAgent), term.Style{}}},
 			plain("%s %s → %s", r.Endpoint, f.m.modelT(r.Model), f.m.serverT(r.Backend)),
-			{{"now ", dim}, {fmt.Sprintf("%s for %s", r.Phase, dur(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
-				{fmt.Sprintf(" · age %s · first byte %s", dur(ms(r.AgeMillis)), ttfb), term.Style{}}},
+			{{"now ", dim}, {fmt.Sprintf("%s for %s", r.Phase, elapsed(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
+				{fmt.Sprintf(" · age %s · first byte %s", elapsed(ms(r.AgeMillis)), ttfb), term.Style{}}},
 			plain("in %s · out %s · tokens %s", size(float64(r.BytesIn)), size(float64(r.BytesOut)), tokensSoFar(r.Tokens)),
 			{{"id ", dim}, {r.RequestID, dim}},
 		}

@@ -154,7 +154,7 @@ func (f *frame) header() int {
 	if m.have {
 		seg(m.now().Format("15:04:05"), tabSt)
 		if m.St.StartedMillis > 0 {
-			seg(" up "+dur(m.now().Sub(time.UnixMilli(m.St.StartedMillis))), dim)
+			seg(" up "+elapsed(m.now().Sub(time.UnixMilli(m.St.StartedMillis))), dim)
 		}
 	}
 	seg(" ", tabSt)
@@ -347,7 +347,7 @@ func (f *frame) banner(top int) {
 		// The data beneath stays as last received, so say how old it is.
 		msg = " disconnected: " + f.m.err + " · retrying "
 		if !f.m.lostAt.IsZero() && f.m.have {
-			msg = fmt.Sprintf(" disconnected for %s: %s · showing %s · retrying ", dur(time.Since(f.m.lostAt)), f.m.err, f.m.now().Format("15:04:05"))
+			msg = fmt.Sprintf(" disconnected for %s: %s · showing %s · retrying ", elapsed(time.Since(f.m.lostAt)), f.m.err, f.m.now().Format("15:04:05"))
 		}
 	case !f.m.have:
 		msg = " connecting… "
@@ -428,7 +428,7 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, "%s %d", p, counts[p])
 	}
 	if len(reqs) > 0 {
-		fmt.Fprintf(&b, " · oldest %s (%s)", dur(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
+		fmt.Fprintf(&b, " · oldest %s (%s)", elapsed(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
 	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "BACKEND", w: 14, flex: true}, {title: "PHASE", w: 9},

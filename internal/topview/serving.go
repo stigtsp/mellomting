@@ -97,7 +97,7 @@ func replicaState(m *Model, r replica) (cell, int, string) {
 	sev := pressure(m, r.s)
 	for _, h := range r.s.health {
 		if d := time.UnixMilli(h.CooldownUntilMillis).Sub(now); h.Model == r.model && d > 0 {
-			return styled("cool "+dur(d), bad), sevBad, "cool"
+			return styled("cool "+elapsed(d), bad), sevBad, "cool"
 		}
 	}
 	if a := r.s.connector; a != nil && a.State != "" && a.State != "serving" {

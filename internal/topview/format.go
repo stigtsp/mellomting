@@ -82,6 +82,9 @@ func size(v float64) string {
 // sizeShort is size without the space, for a graph's scale: 1.5MB.
 func sizeShort(v float64) string { return strings.Replace(size(v), " ", "", 1) }
 
+// elapsed keeps ticking counters steady between whole seconds.
+func elapsed(d time.Duration) string { return dur(d.Truncate(time.Second)) }
+
 // dur prints a duration in its two largest units: 850ms, 41s, 2m31s,
 // 17h09m.
 func dur(d time.Duration) string {

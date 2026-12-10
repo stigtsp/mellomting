@@ -53,7 +53,7 @@ func attention(m *Model) []attn {
 			}
 		}
 		if d, model := cooldown(s, now); d > 0 {
-			add(1e6+d.Seconds(), bad, "backend:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), dur(d))
+			add(1e6+d.Seconds(), bad, "backend:"+s.name, "%s: %s in cooldown, not routed there for %s more", sn, m.modelT(model), elapsed(d))
 		}
 		if s.queued > 0 {
 			if s.queueMax > 0 {

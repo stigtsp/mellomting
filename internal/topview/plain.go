@@ -34,7 +34,7 @@ func Plain(w io.Writer, st adminapi.Stats, opt Options) {
 	// date and zone a screen leaves to the reader's clock.
 	fmt.Fprintf(w, "%s %s", paint("1;38;5;75", "mellomting"), m.now().Format("2006-01-02 15:04:05 -07:00"))
 	if st.StartedMillis > 0 {
-		fmt.Fprintf(w, " up %s", dur(m.now().Sub(time.UnixMilli(st.StartedMillis))))
+		fmt.Fprintf(w, " up %s", elapsed(m.now().Sub(time.UnixMilli(st.StartedMillis))))
 	}
 	if len(st.OmittedRows) != 0 {
 		fmt.Fprint(w, "  partial lists: "+show(strings.Join(st.OmittedRows, ", ")))

@@ -442,7 +442,7 @@ func serverState(s server, now time.Time) (text string, st term.Style, rank floa
 				cooling++
 			}
 		}
-		text = "cooldown " + dur(d)
+		text = "cooldown " + elapsed(d)
 		if n := len(s.models); n > 1 && cooling < n {
 			text += fmt.Sprintf(" (%d of %d models)", cooling, n)
 		}
@@ -499,8 +499,6 @@ func phaseStyle(p inflight.Phase) term.Style {
 	switch p {
 	case inflight.PhaseQueued:
 		return bad
-	case inflight.PhaseWaiting:
-		return warn
 	case inflight.PhaseStreaming, inflight.PhaseSending:
 		return good
 	}
@@ -516,7 +514,7 @@ func requestRows(m *Model) []row {
 		}
 		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "request",
 			cells: []cell{txt(m.nameT(r.KeyName)), txt(r.Remote), txt(m.modelT(r.Model)), txt(m.serverT(r.Backend)), styled(string(r.Phase), phaseStyle(r.Phase)),
-				txt(dur(ms(r.AgeMillis))), txt(dur(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(m.scanT(r.UserAgent), dim)},
+				txt(elapsed(ms(r.AgeMillis))), txt(elapsed(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(m.scanT(r.UserAgent), dim)},
 			sortv: []float64{float64(r.AgeMillis), phaseOrder[r.Phase], 0, float64(r.BytesOut)}})
 	}
 	return rows
