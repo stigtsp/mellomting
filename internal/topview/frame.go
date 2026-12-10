@@ -431,7 +431,7 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, " · oldest %s (%s)", elapsed(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
-	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "BACKEND", w: 14, flex: true}, {title: "PHASE", w: 9},
+	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "BACKEND", w: 14, flex: true}, {title: "PHASE", w: 11},
 		{title: "AGE", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 2}, {title: "REMOTE", w: 22, drop: 1}}
 	rows := requestRows(f.m)
 	for i := range rows {

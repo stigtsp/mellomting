@@ -807,7 +807,7 @@ func (f *frame) requestDetail(id string) []line {
 			{{"key ", dim}, {f.m.nameT(r.KeyName), term.Style{Bold: true}}, {" from ", dim}, {r.Remote, term.Style{}}},
 			{{"user agent ", dim}, {f.m.scanT(r.UserAgent), term.Style{}}},
 			plain("%s %s → %s", r.Endpoint, f.m.modelT(r.Model), f.m.serverT(r.Backend)),
-			{{"now ", dim}, {fmt.Sprintf("%s for %s", r.Phase, elapsed(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
+			{{"now ", dim}, {fmt.Sprintf("%s for %s", phaseLabel(r.Phase), elapsed(ms(r.PhaseMillis))), phaseStyle(r.Phase)},
 				{fmt.Sprintf(" · age %s · first byte %s", elapsed(ms(r.AgeMillis)), ttfb), term.Style{}}},
 			plain("in %s · out %s · tokens %s", size(float64(r.BytesIn)), size(float64(r.BytesOut)), tokensSoFar(r.Tokens)),
 			{{"id ", dim}, {r.RequestID, dim}},

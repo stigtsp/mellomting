@@ -87,7 +87,7 @@ func columns(v View) []col {
 			{title: "FAILED/MIN", w: 10, right: true, drop: 5}, {title: "P50", w: 6, right: true, drop: 2}, {title: "LAST 5M", w: 16, drop: 1}}
 	case Requests:
 		return []col{{title: "KEY", w: 16}, {title: "REMOTE", w: 20, drop: 5}, {title: "MODEL", w: 20}, {title: "BACKEND", w: 12, drop: 6},
-			{title: "PHASE", w: 9}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
+			{title: "PHASE", w: 11}, {title: "AGE", w: 7, right: true}, {title: "IN PHASE", w: 8, right: true, drop: 3},
 			{title: "TTFB", w: 6, right: true, drop: 4}, {title: "BYTES OUT", w: 9, right: true, drop: 2}, {title: "USER AGENT", w: 10, flex: true, drop: 1}}
 	case Usage:
 		// The kinds of tokens outlast the request counts and the hour.
@@ -495,6 +495,17 @@ func serverRows(m *Model) []row {
 var phaseOrder = map[inflight.Phase]float64{inflight.PhaseReading: 1, inflight.PhaseRouting: 2, inflight.PhaseQueued: 6,
 	inflight.PhaseWaiting: 5, inflight.PhaseStreaming: 4, inflight.PhaseSending: 3}
 
+func phaseLabel(p inflight.Phase) string {
+	switch p {
+	case inflight.PhaseStreaming:
+		return string(p) + " ←"
+	case inflight.PhaseSending:
+		return string(p) + " →"
+	default:
+		return string(p)
+	}
+}
+
 func phaseStyle(p inflight.Phase) term.Style {
 	switch p {
 	case inflight.PhaseQueued:
@@ -513,7 +524,7 @@ func requestRows(m *Model) []row {
 			ttfb = txt(dur(ms(r.TTFBMillis)))
 		}
 		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "request",
-			cells: []cell{txt(m.nameT(r.KeyName)), txt(r.Remote), txt(m.modelT(r.Model)), txt(m.serverT(r.Backend)), styled(string(r.Phase), phaseStyle(r.Phase)),
+			cells: []cell{txt(m.nameT(r.KeyName)), txt(r.Remote), txt(m.modelT(r.Model)), txt(m.serverT(r.Backend)), styled(phaseLabel(r.Phase), phaseStyle(r.Phase)),
 				txt(elapsed(ms(r.AgeMillis))), txt(elapsed(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(m.scanT(r.UserAgent), dim)},
 			sortv: []float64{float64(r.AgeMillis), phaseOrder[r.Phase], 0, float64(r.BytesOut)}})
 	}

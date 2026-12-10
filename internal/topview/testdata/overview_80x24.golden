@@ -16,9 +16,9 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · ol… │
-│  KEY                MODEL                    BACKEND        PHASE        AGE │
-│  coding_agents      chat-large               gpu1           waiting      55s │
-│  coding_agents      chat-fast                gpu1           streaming    27s │
-│  coding_agents      chat-large               gpu1           streaming    10s │
-│  coding_agents      chat-fast                gpu1           waiting      16s │
+│  KEY                MODEL                    BACKEND       PHASE         AGE │
+│  coding_agents      chat-large               gpu1          waiting       55s │
+│  coding_agents      chat-fast                gpu1          streaming…    27s │
+│  coding_agents      chat-large               gpu1          streaming…    10s │
+│  coding_agents      chat-fast                gpu1          waiting       16s │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  a attention  ? help  q quit ├──╯

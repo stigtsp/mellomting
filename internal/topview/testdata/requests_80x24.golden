@@ -4,21 +4,21 @@
 │ refused 5/s · 1.2k in 5m, mostly by concurrent_requests · in flight 35 of 2… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭┤Requests · 18 · sort age├────────────────────────────────────────────────────╮
-│  KEY              MODEL                BACKEND      PHASE         AGE        │
-│▶ doc_indexer      chat-large           connector-l… streaming   2m40s        │
-│  doc_indexer      chat-large           connector-l… waiting     2m04s        │
-│  doc_indexer      chat-large           connector-l… waiting     1m17s        │
-│  doc_indexer      chat-large           connector-l… waiting     1m00s        │
-│  coding_agents    chat-fast            gpu1         streaming     56s        │
-│  coding_agents    chat-large           gpu1         waiting       55s        │
-│  doc_indexer      chat-large           connector-l… waiting       47s        │
-│  doc_indexer      chat-large           connector-l… streaming     46s        │
-│  coding_agents    chat-fast            gpu1         streaming     39s        │
-│  coding_agents    chat-fast            gpu1         streaming     27s        │
-│  coding_agents    chat-fast            gpu1         waiting       16s        │
-│  coding_agents    chat-large           gpu1         streaming     15s        │
-│  coding_agents    chat-large           gpu1         streaming     10s        │
-│  coding_agents    chat-large           gpu1         waiting        9s        │
-│  batch_jobs       local-30b            ollama1      streaming      4s        │
-│  batch_jobs       chat-fast            gpu1         queued         1s        │
+│  KEY              MODEL                BACKEND      PHASE           AGE      │
+│▶ doc_indexer      chat-large           connector-l… streaming ←   2m40s      │
+│  doc_indexer      chat-large           connector-l… waiting       2m04s      │
+│  doc_indexer      chat-large           connector-l… waiting       1m17s      │
+│  doc_indexer      chat-large           connector-l… waiting       1m00s      │
+│  coding_agents    chat-fast            gpu1         streaming ←     56s      │
+│  coding_agents    chat-large           gpu1         waiting         55s      │
+│  doc_indexer      chat-large           connector-l… waiting         47s      │
+│  doc_indexer      chat-large           connector-l… streaming ←     46s      │
+│  coding_agents    chat-fast            gpu1         streaming ←     39s      │
+│  coding_agents    chat-fast            gpu1         streaming ←     27s      │
+│  coding_agents    chat-fast            gpu1         waiting         16s      │
+│  coding_agents    chat-large           gpu1         streaming ←     15s      │
+│  coding_agents    chat-large           gpu1         streaming ←     10s      │
+│  coding_agents    chat-large           gpu1         waiting          9s      │
+│  batch_jobs       local-30b            ollama1      streaming ←      4s      │
+│  batch_jobs       chat-fast            gpu1         queued           1s      │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  ? help  q quit ├───────────────╯
