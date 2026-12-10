@@ -925,7 +925,7 @@ func TestLogDetailRedactsBeforeWrapping(t *testing.T) {
 func TestServerDetailShowsEngine(t *testing.T) {
 	m, _ := simModel(t)
 	for name, want := range map[string][]string{
-		"gpu1":    {"vLLM · running", "version 0.11.2 · KV 959.1k tokens fp8", "first token p50 420ms · p95 1.9s"},
+		"gpu1":    {"vLLM · running", "version 0.11.2 · KV 959.1k tokens fp8", "first token p50 420ms · p95 1s"},
 		"gpu2":    {"SGLang · running", "version 0.5.21 · KV 384.9k tokens · runs 8 at once"},
 		"ollama1": {"local-30b 30.5B Q4_K_M 19 GB"},
 	} {
