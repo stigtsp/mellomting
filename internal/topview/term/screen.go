@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"io"
+	"slices"
 	"strconv"
 )
 
@@ -126,6 +127,9 @@ func (s *Screen) Diff(prev *Screen, w io.Writer) error {
 	var cur Style
 	styled := false
 	for y := range s.H {
+		if !full && slices.Equal(s.cells[y*s.W:(y+1)*s.W], prev.cells[y*s.W:(y+1)*s.W]) {
+			continue
+		}
 		for x := 0; x < s.W; {
 			if !full && *s.cell(x, y) == *prev.cell(x, y) {
 				x++

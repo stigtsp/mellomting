@@ -2038,6 +2038,13 @@ the newest complete second; a client passes it back to get only newer
 buckets, and a daemon restart (a new `started_ms`) means asking again with
 `since=0`.
 
+Interactive `top` opens `GET /stats/stream` on the same socket. Its
+newline-delimited JSON starts with a stats snapshot and carries history
+and log deltas at the usual one-second resolution. Between them, request
+activity wakes viewers with coalesced live request and completion tables.
+Each frame has the stats reply byte bound. Disconnecting or pausing releases
+the stream; reconnecting supplies the last applied history and log cursors.
+
 With `tls.acme` it also serves `GET /acme`, each domain's certificate state
 (valid until, renewal time, next attempt, last error), and `POST
 /acme/retry`, the one route on the socket that changes anything: it clears

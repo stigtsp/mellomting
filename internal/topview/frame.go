@@ -124,7 +124,12 @@ func (f *frame) header() int {
 		x += f.s.Text(x, 0, s, st)
 	}
 	seg("┤", borderSt)
-	seg(" mellomting ", titleSt)
+	seg(" mellomting", titleSt)
+	if m.pulse != "" && !f.ui.Paused && m.err == "" {
+		seg(m.pulse, dim)
+	} else {
+		seg(" ", titleSt)
+	}
 	if m.have {
 		seg(m.now().Format("15:04:05"), tabSt)
 		if m.St.StartedMillis > 0 {
@@ -623,6 +628,14 @@ func (f *frame) grid(x, y, w, h int, cols []col, rows []row, sel int) {
 			f.s.Fill(x, ry, w, 1, ' ', selSt)
 			f.s.Text(x, ry, "▶", term.Style{FG: term.Ansi256(75), BG: selSt.BG, Bold: true})
 			st = selSt
+		}
+		// The spare cell beside the selection arrow keeps activity out of
+		// the column layout, even on a narrow terminal.
+		active := r.kind == "request" && f.m.activeRows[r.id] || r.kind == "model" && f.m.activeModels[r.name]
+		if active && f.m.pulse != "" && !f.ui.Paused && f.m.err == "" {
+			lamp := dim
+			lamp.BG = st.BG
+			f.s.Text(x+1, ry, f.m.pulse, lamp)
 		}
 		cx := x + 2
 		for k, c := range keep {

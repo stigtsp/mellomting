@@ -46,6 +46,7 @@ type Options struct {
 	// a terminal; never set for a pipe.
 	Color    bool
 	Interval time.Duration
+	PollOnly bool // an explicit --interval selects fixed refreshes
 	// Rows bounds the requests Plain prints; 0 prints all.
 	Rows int
 	// Usage is the accounting history, or nil with UsageErr saying why.

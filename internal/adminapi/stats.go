@@ -22,6 +22,8 @@ const (
 // everything `mellomting top` sets beside it — limits, live load,
 // backend reports — so one poll draws a whole frame.
 type Stats struct {
+	// LiveOnly frames replace just the request tables between history updates.
+	LiveOnly      bool         `json:"live_only,omitempty"`
 	NowMillis     int64        `json:"now_ms"`
 	StartedMillis int64        `json:"started_ms"`
 	Global        GlobalInfo   `json:"global"`
@@ -117,14 +119,15 @@ type HealthInfo struct {
 type StatsSource interface {
 	// logsAfter < 0 asks for no log records.
 	Stats(since, logsAfter int64) Stats
+	Inflight() int
 }
 
 // marshalStats keeps ordered prefixes of the live collections. The history
 // and log ring already budget their own output.
-func marshalStats(st Stats) ([]byte, error) {
-	base := st
+func marshalStats(st *Stats) ([]byte, error) {
+	base := *st
 	base.Stats.Series, base.Recent, base.Logs = nil, nil, nil
-	base.Keys, base.Servers, base.Connectors, base.Requests = nil, nil, nil, nil
+	base.Keys, base.Servers, base.Connectors, base.Requests, base.Models = nil, nil, nil, nil, nil
 	envelope, err := json.Marshal(base)
 	if err != nil {
 		return nil, err
@@ -137,6 +140,7 @@ func marshalStats(st Stats) ([]byte, error) {
 	st.Requests = fitRows(st.Requests, "requests", &left, &st.OmittedRows)
 	st.Keys = fitRows(st.Keys, "keys", &left, &st.OmittedRows)
 	st.Servers = fitRows(st.Servers, "servers", &left, &st.OmittedRows)
+	st.Models = fitRows(st.Models, "models", &left, &st.OmittedRows)
 	st.Connectors = fitRows(st.Connectors, "connectors", &left, &st.OmittedRows)
 	if len(st.OmittedRows) > 0 {
 		st.Stats.Truncated = true

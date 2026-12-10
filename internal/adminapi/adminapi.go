@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"mellomting/internal/acme"
 	"mellomting/internal/connector"
@@ -64,7 +65,8 @@ func Handler(live *inflight.Registry, connectors Connectors, st StatsSource, cer
 		writeJSON(w, body, err)
 	})
 	if st != nil {
-		mux.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
+		slots := make(chan struct{}, 8)
+		statsHandler := func(w http.ResponseWriter, r *http.Request) {
 			query := r.URL.Query()
 			cursor := func(key string, fallback int64) (int64, bool) {
 				v := query.Get(key)
@@ -86,9 +88,28 @@ func Handler(live *inflight.Registry, connectors Connectors, st StatsSource, cer
 			if !ok {
 				return
 			}
-			body, err := marshalStats(st.Stats(since, logsAfter))
+			if r.URL.Path == "/stats/stream" {
+				if r.Method != http.MethodGet {
+					w.Header().Set("Allow", http.MethodGet)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				default:
+					http.Error(w, "too many live viewers", http.StatusServiceUnavailable)
+					return
+				}
+				streamStats(w, r, live, st, since, logsAfter)
+				return
+			}
+			frame := st.Stats(since, logsAfter)
+			body, err := marshalStats(&frame)
 			writeJSON(w, body, err)
-		})
+		}
+		mux.HandleFunc("GET /stats", statsHandler)
+		mux.HandleFunc("GET /stats/stream", statsHandler)
 	}
 	if certs != nil {
 		mux.HandleFunc("GET /acme", func(w http.ResponseWriter, _ *http.Request) {
@@ -130,4 +151,56 @@ func writeJSON(w http.ResponseWriter, body []byte, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(body)
+}
+
+// streamStats sends at most five frames per second per viewer. Only the
+// one-second heartbeat builds history, metadata and log deltas.
+func streamStats(w http.ResponseWriter, r *http.Request, live *inflight.Registry, src StatsSource, since, logsAfter int64) {
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	var nextFull time.Time
+	for r.Context().Err() == nil {
+		changed := live.Changes()
+		now := time.Now()
+		full := !now.Before(nextFull)
+		var frame Stats
+		if full {
+			frame = src.Stats(since, logsAfter)
+			nextFull = now.Add(time.Second)
+		} else {
+			frame = Stats{LiveOnly: true, Global: GlobalInfo{Inflight: src.Inflight()}, NowMillis: now.UnixMilli(), Requests: live.Snapshot(), Recent: live.Recent()}
+		}
+		body, err := marshalStats(&frame)
+		if err != nil || len(body) > MaxStatsReply {
+			return
+		}
+		if err := controller.SetWriteDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			return
+		}
+		if _, err := w.Write(append(body, '\n')); err != nil {
+			return
+		}
+		if err := controller.Flush(); err != nil {
+			return
+		}
+		if full {
+			since = frame.Stats.Seq
+			if n := len(frame.Logs); n > 0 {
+				logsAfter = int64(frame.Logs[n-1].Seq)
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Until(nextFull)):
+		case <-changed:
+		}
+		if delay := time.Until(now.Add(200 * time.Millisecond)); delay > 0 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+	}
 }

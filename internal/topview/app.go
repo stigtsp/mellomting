@@ -3,9 +3,11 @@ package topview
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -17,6 +19,13 @@ import (
 type Source interface {
 	// logsAfter is the last log record read; < 0 asks for none.
 	Stats(ctx context.Context, since, logsAfter int64) (adminapi.Stats, error)
+}
+
+// ErrStreamUnavailable selects snapshot polling on a pre-stream daemon.
+var ErrStreamUnavailable = errors.New("live stats stream unavailable")
+
+type streamSource interface {
+	Stream(context.Context, int64, int64, func(adminapi.Stats)) error
 }
 
 const (
@@ -35,7 +44,7 @@ type result struct {
 }
 
 // Run is the interactive viewer. Keys are read on their own goroutine
-// and the daemon is polled on another, so a key press redraws at once
+// and daemon updates arrive on another, so a key press redraws at once
 // whatever the daemon is doing; all state changes and drawing happen
 // here, under the session's panic guard.
 func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err error) {
@@ -43,51 +52,82 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 		opt.Interval = time.Second
 	}
 	m := NewModel(opt.Loc)
+	m.activityEnabled = true
 	m.SetUsage(opt.Usage, opt.UsageErr)
 	ui := NewUI(opt)
 
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	input := make(chan []byte, 32)
-	go readInput(opt.In, input)
-	results := make(chan result, 1)
+	go readInput(ctx, opt.In, input)
+	var results <-chan result
 	resize := make(chan os.Signal, 1)
 	term.NotifyResize(resize)
+	defer signal.Stop(resize)
 	next := time.NewTimer(opt.Interval)
 	defer next.Stop()
 	usageTick := time.NewTicker(usageEvery)
 	defer usageTick.Stop()
 
-	polling := false
-	startPoll := func() {
-		if polling {
+	stream, streaming := src.(streamSource)
+	streaming = streaming && !opt.PollOnly
+	var stopRead context.CancelFunc
+	stop := func() {
+		if stopRead != nil {
+			stopRead()
+			stopRead = nil
+		}
+		results = nil
+	}
+	defer stop()
+	startRead := func() {
+		if results != nil || ui.Paused {
 			return
 		}
-		polling = true
+		readCtx, cancel := context.WithCancel(ctx)
+		stopRead = cancel
+		out := make(chan result)
+		results = out
 		since, logsAfter := m.Since(), m.LogsAfter()
-		go func() {
-			var r result
+		go func(useStream bool) {
+			send := func(r result) {
+				select {
+				case out <- r:
+				case <-readCtx.Done():
+				}
+			}
 			defer func() {
 				if p := recover(); p != nil {
-					r = result{err: fmt.Errorf("poll: %v", p)}
+					send(result{err: fmt.Errorf("stats: %v", p)})
 				}
-				results <- r
 			}()
-			pctx, cancel := context.WithTimeout(ctx, pollTimeout)
+			if useStream {
+				err := stream.Stream(readCtx, since, logsAfter, func(st adminapi.Stats) { send(result{st: st}) })
+				if err == nil {
+					err = io.EOF
+				}
+				send(result{err: err})
+				return
+			}
+			pctx, cancel := context.WithTimeout(readCtx, pollTimeout)
 			defer cancel()
-			r.st, r.err = src.Stats(pctx, since, logsAfter)
-		}()
+			st, err := src.Stats(pctx, since, logsAfter)
+			send(result{st: st, err: err})
+		}(streaming)
 	}
+	var paint <-chan time.Time
 	draw := func() {
+		paint = nil
 		w, h := sess.Size()
 		ui.Height = h
-		_ = sess.Draw(Frame(m, ui, w, h))
+		err = sess.Draw(Frame(m, ui, w, h))
 	}
-
 	sess.Guard(func() {
-		startPoll()
+		startRead()
 		draw()
 		var rest []byte
 		var esc <-chan time.Time
-		for {
+		for err == nil {
 			select {
 			case <-ctx.Done():
 				return
@@ -115,8 +155,16 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				if len(rest) > 0 {
 					esc = time.After(escWait)
 				}
+				wasPaused := ui.Paused
 				for _, k := range keys {
 					ui.handle(k, m)
+				}
+				if ui.Paused != wasPaused {
+					if ui.Paused {
+						stop()
+					} else {
+						startRead()
+					}
 				}
 				if ui.Quit {
 					return
@@ -129,24 +177,35 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				rest, esc = nil, nil
 				draw()
 			case r := <-results:
-				polling = false
-				if ui.Paused {
-					break
-				}
 				if r.err != nil {
+					stop()
+					if streaming && errors.Is(r.err, ErrStreamUnavailable) {
+						streaming = false
+						startRead()
+						continue
+					}
 					m.Fail(r.err)
 					next.Reset(opt.Interval)
-				} else if m.Apply(r.st) {
-					startPoll() // the daemon restarted: fetch its whole window
 				} else {
-					next.Reset(pollDelay(opt.Interval, r.st.NowMillis))
+					if !streaming {
+						stop()
+					}
+					if m.Apply(r.st) {
+						stop()
+						startRead()
+					} else if !streaming {
+						next.Reset(pollDelay(opt.Interval, r.st.NowMillis))
+					}
 				}
+				// Merge arriving history and log deltas even when the terminal
+				// falls behind; only the newest assembled view needs painting.
+				if paint == nil {
+					paint = time.After(60 * time.Millisecond)
+				}
+			case <-paint:
 				draw()
 			case <-next.C:
-				next.Reset(opt.Interval) // a poll still out, or paused
-				if !ui.Paused {
-					startPoll()
-				}
+				startRead()
 			case <-resize:
 				sess.Redraw()
 				draw()
@@ -165,7 +224,7 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 			}
 		}
 	})
-	return nil
+	return err
 }
 
 // pollDelay is when to poll next after a reply sent at the daemon's
@@ -195,7 +254,7 @@ func describeFile(err error) string {
 }
 
 // readInput passes terminal input to Run until it fails.
-func readInput(in io.Reader, out chan<- []byte) {
+func readInput(ctx context.Context, in io.Reader, out chan<- []byte) {
 	if in == nil {
 		return // no terminal input: run until ctx ends
 	}
@@ -204,7 +263,11 @@ func readInput(in io.Reader, out chan<- []byte) {
 	for {
 		n, err := in.Read(buf)
 		if n > 0 {
-			out <- bytes.Clone(buf[:n])
+			select {
+			case out <- bytes.Clone(buf[:n]):
+			case <-ctx.Done():
+				return
+			}
 		}
 		if err != nil {
 			return

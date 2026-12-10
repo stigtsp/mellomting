@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -69,6 +71,11 @@ func topCmd(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "interval" {
+			opt.PollOnly = true
+		}
+	})
 	var src topview.Source
 	if simulate {
 		opt.Simulated = true
@@ -221,15 +228,65 @@ func newAdminSource(c *http.Client) *adminSource { return &adminSource{client: c
 
 func (a *adminSource) Stats(ctx context.Context, since, logsAfter int64) (adminapi.Stats, error) {
 	var st adminapi.Stats
-	path := "/stats?since=" + strconv.FormatInt(since, 10)
-	if logsAfter >= 0 {
-		path += "&logs_after=" + strconv.FormatInt(logsAfter, 10)
-	}
+	path := "/stats" + statsQuery(since, logsAfter)
 	status, err := readAdmin(ctx, a.client, path, adminapi.MaxStatsReply, &st)
 	if status == http.StatusNotFound {
 		return st, errOldDaemon
 	}
 	return st, err
+}
+
+func statsQuery(since, logsAfter int64) string {
+	path := "?since=" + strconv.FormatInt(since, 10)
+	if logsAfter >= 0 {
+		path += "&logs_after=" + strconv.FormatInt(logsAfter, 10)
+	}
+	return path
+}
+
+// Stream keeps a single local HTTP response open. Bound each frame and
+// each read separately: a healthy session may run for days.
+func (a *adminSource) Stream(ctx context.Context, since, logsAfter int64, emit func(adminapi.Stats)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	path := "http://admin/stats/stream" + statsQuery(since, logsAfter)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	client := *a.client
+	client.Timeout = 0
+	timer := time.AfterFunc(5*time.Second, cancel)
+	defer timer.Stop()
+	resp, err := client.Do(req)
+	if err != nil {
+		return adminReachError(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return topview.ErrStreamUnavailable
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("admin socket returned %s", resp.Status)
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 32<<10), adminapi.MaxStatsReply+1)
+	for scanner.Scan() {
+		timer.Stop()
+		var frame adminapi.Stats
+		if err := json.Unmarshal(scanner.Bytes(), &frame); err != nil {
+			return fmt.Errorf("invalid live frame: %w", err)
+		}
+		emit(frame)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		timer.Reset(5 * time.Second)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
 }
 
 // openUsage opens the accounting log for the Usage view, or says why

@@ -28,8 +28,12 @@ type Session struct {
 // last Draw.
 func (s *Session) Draw(scr *Screen) error {
 	err := scr.Diff(s.prev, s.out)
+	if err != nil {
+		s.prev = nil
+		return err
+	}
 	s.prev = scr
-	return err
+	return nil
 }
 
 // Redraw makes the next Draw rewrite every cell, after a resize or

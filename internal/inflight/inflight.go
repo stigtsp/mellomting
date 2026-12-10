@@ -15,6 +15,7 @@ import (
 	"cmp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -110,11 +111,35 @@ const RecentCap = 64
 
 // Registry holds the live requests, and the last RecentCap to finish.
 type Registry struct {
+	wake   atomic.Pointer[chan struct{}]
 	mu     sync.Mutex
 	live   map[*Request]struct{}
 	recent [RecentCap]Finished
 	next   int // where the next finished request goes
 	count  int // filled slots, up to RecentCap
+}
+
+// Changes closes on the next live change. Readers share one wakeup until
+// they take another snapshot; traffic never queues events for slow viewers.
+func (r *Registry) Changes() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	for {
+		if ch := r.wake.Load(); ch != nil {
+			return *ch
+		}
+		ch := make(chan struct{})
+		if r.wake.CompareAndSwap(nil, &ch) {
+			return ch
+		}
+	}
+}
+
+func (r *Registry) changed() {
+	if ch := r.wake.Load(); ch != nil && r.wake.CompareAndSwap(ch, nil) {
+		close(*ch)
+	}
 }
 
 // New builds an empty registry.
@@ -164,6 +189,7 @@ func (r *Registry) Begin(requestID, keyID, keyName, remote, userAgent, endpoint 
 	r.mu.Lock()
 	r.live[req] = struct{}{}
 	r.mu.Unlock()
+	r.changed()
 	return req
 }
 
@@ -185,6 +211,7 @@ func (q *Request) End() {
 		r.count = min(r.count+1, RecentCap)
 	}
 	r.mu.Unlock()
+	r.changed()
 }
 
 // Finish records how the request ended, for End to keep. Request ID,
@@ -224,6 +251,7 @@ func (q *Request) Phase(p Phase) {
 		q.phase, q.phaseSince = p, time.Now()
 	}
 	q.mu.Unlock()
+	q.reg.changed()
 }
 
 // Target records the model and backend once routing has chosen them.
@@ -234,6 +262,7 @@ func (q *Request) Target(model, backend string) {
 	q.mu.Lock()
 	q.model, q.backend = model, backend
 	q.mu.Unlock()
+	q.reg.changed()
 }
 
 // Read records how many request bytes were accepted.
@@ -244,6 +273,7 @@ func (q *Request) Read(n int) {
 	q.mu.Lock()
 	q.bytesIn = int64(n)
 	q.mu.Unlock()
+	q.reg.changed()
 }
 
 // Wrote adds response bytes as they are relayed.
@@ -257,6 +287,7 @@ func (q *Request) Wrote(n int) {
 		q.firstByte = max(time.Since(q.started), time.Millisecond)
 	}
 	q.mu.Unlock()
+	q.reg.changed()
 }
 
 // TTFB reports when the first response byte was relayed, measured from
@@ -278,6 +309,7 @@ func (q *Request) Tokens(n int64) {
 	q.mu.Lock()
 	q.tokens = n
 	q.mu.Unlock()
+	q.reg.changed()
 }
 
 // Snapshot returns the live requests, oldest first — the order an

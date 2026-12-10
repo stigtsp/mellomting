@@ -58,6 +58,8 @@ func newMetricsPoller(cfg *config.Config, clients map[string]*backend.Client, lo
 	return backendmetrics.NewPoller(fetch, log)
 }
 
+func (s *statsSource) Inflight() int { return s.api.Inflight() }
+
 func (s *statsSource) Stats(since, logsAfter int64) adminapi.Stats {
 	now := time.Now()
 	out := adminapi.Stats{

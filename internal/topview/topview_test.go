@@ -55,6 +55,7 @@ func lines(s *term.Screen) []string { return strings.Split(strings.TrimRight(s.S
 
 func TestGoldenFrames(t *testing.T) {
 	m, _ := simModel(t)
+	m.activityEnabled = true
 	for _, size := range [][2]int{{120, 40}, {80, 24}} {
 		for v := range numViews {
 			ui := NewUI(Options{})
@@ -1030,5 +1031,168 @@ func TestHeaderGraphsAligned(t *testing.T) {
 	}
 	if gw := graphWidth(pw); stepFor(300, 2*gw) != 6 {
 		t.Fatalf("120 columns: %d s a column", stepFor(300, 2*gw))
+	}
+}
+
+func TestLiveFramesShowTrafficAndPreserveHistory(t *testing.T) {
+	m, first := simModel(t)
+	m.activityEnabled = true
+	seq, logSeq := m.Since(), m.LogsAfter()
+	requests := slices.Clone(first.Requests)
+	requests[0].BytesOut++
+	live := adminapi.Stats{LiveOnly: true, NowMillis: first.NowMillis + 200, Requests: requests, Recent: first.Recent}
+	ui := NewUI(Options{})
+	before := Frame(m, ui, 120, 40)
+	m.Apply(live)
+	if m.pulse == "" || !m.activeRows[requests[0].RequestID] || !m.activeModels[requests[0].Model] || m.Since() != seq || m.LogsAfter() != logSeq || len(m.St.Keys) == 0 {
+		t.Fatal("live progress or retained history missing")
+	}
+	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, "mellomting"+m.pulse) {
+		t.Fatal("traffic light missing from frame")
+	}
+	if got := Frame(m, NewUI(Options{}), 120, 40).String(); !strings.Contains(got, m.pulse+requests[0].Model) {
+		t.Fatal("model missing activity marker")
+	}
+	var diff, full bytes.Buffer
+	after := Frame(m, ui, 120, 40)
+	if err := after.Diff(before, &diff); err != nil {
+		t.Fatal(err)
+	}
+	if err := after.Diff(nil, &full); err != nil {
+		t.Fatal(err)
+	}
+	if diff.Len() == 0 || diff.Len() > full.Len()/4 || strings.Contains(diff.String(), "\x1b[2J") {
+		t.Fatalf("one request wrote %d bytes, full screen %d", diff.Len(), full.Len())
+	}
+	requests = slices.Clone(requests)
+	requests[0].AgeMillis += 200
+	live.Requests = requests
+	m.Apply(live)
+	if m.pulse != "" || len(m.activeRows) != 0 {
+		t.Fatal("age change lit an idle request")
+	}
+	live.Recent = []inflight.Finished{{RequestID: "short-request"}}
+	m.Apply(live)
+	if m.pulse == "" {
+		t.Fatal("missed a request completed between frames")
+	}
+}
+
+type streamCall struct {
+	ctx          context.Context
+	since, after int64
+	frames       chan adminapi.Stats
+}
+type viewerSource struct {
+	calls  chan streamCall
+	polled chan struct{}
+}
+
+func (s viewerSource) Stream(ctx context.Context, since, after int64, emit func(adminapi.Stats)) error {
+	call := streamCall{ctx, since, after, make(chan adminapi.Stats)}
+	select {
+	case s.calls <- call:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case st, ok := <-call.frames:
+			if !ok {
+				return io.ErrUnexpectedEOF
+			}
+			emit(st)
+		}
+	}
+}
+func (s viewerSource) Stats(context.Context, int64, int64) (adminapi.Stats, error) {
+	s.polled <- struct{}{}
+	return adminapi.Stats{}, nil
+}
+
+func TestViewerResumesFromAppliedCursors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	src := viewerSource{calls: make(chan streamCall, 1), polled: make(chan struct{}, 1)}
+	in, keys := io.Pipe()
+	defer in.Close()
+	defer keys.Close()
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, src, term.FakeSession(io.Discard, 90, 24), Options{In: in, Interval: 15 * time.Millisecond})
+	}()
+	call := func() streamCall {
+		t.Helper()
+		select {
+		case c := <-src.calls:
+			return c
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return streamCall{}
+	}
+	send := func(c streamCall, st adminapi.Stats) {
+		t.Helper()
+		select {
+		case c.frames <- st:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	c := call()
+	send(c, adminapi.Stats{StartedMillis: 1, Stats: stats.Export{Seq: 37}, LogsFirst: 1, Logs: []logging.Entry{{Seq: 9}}})
+	close(c.frames)
+	c = call()
+	if c.since != 37 || c.after != 9 {
+		t.Fatalf("reconnect sent cursors %d/%d", c.since, c.after)
+	}
+	keys.Write([]byte("p"))
+	select {
+	case <-c.ctx.Done():
+	case <-ctx.Done():
+		t.Fatal("pause kept stream open")
+	}
+	keys.Write([]byte("p"))
+	c = call()
+	if c.since != 37 || c.after != 9 {
+		t.Fatal("resume lost cursors")
+	}
+	send(c, adminapi.Stats{StartedMillis: 2, Stats: stats.Export{Seq: 40}})
+	c = call()
+	if c.since != 0 || c.after != 0 {
+		t.Fatal("restart kept old cursors")
+	}
+	keys.Write([]byte("q"))
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-src.polled:
+		t.Fatal("polled during streaming")
+	default:
+	}
+}
+
+type oldViewerSource struct{ viewerSource }
+
+func (s oldViewerSource) Stream(context.Context, int64, int64, func(adminapi.Stats)) error {
+	return ErrStreamUnavailable
+}
+func TestViewerFallsBackToStats(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := oldViewerSource{viewerSource{polled: make(chan struct{}, 1)}}
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, src, term.FakeSession(io.Discard, 90, 24), Options{Interval: time.Hour}) }()
+	select {
+	case <-src.polled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no snapshot fallback")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

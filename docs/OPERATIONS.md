@@ -348,6 +348,11 @@ unit, or the one `init` named in a per-user configuration. `mellomting top
 --simulate` shows the view without a daemon, and `?` lists the keys and
 explains the terms.
 
+The interactive view streams request changes over the admin socket. A small
+dot by the clock pulses on request activity; the same light marks the model in Serving
+and the row in Requests. History and rates update once a second.
+`--interval` selects fixed refreshes, also used with older daemons.
+
 | View | Shows |
 |------|-------|
 | Overview | throughput, what is holding traffic back, recent log errors, and Serving: each model with its backends |

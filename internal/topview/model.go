@@ -85,7 +85,12 @@ type sid struct{ dim, id string }
 
 // Model is everything received from the daemon, merged across polls.
 type Model struct {
-	Loc *time.Location
+	activityEnabled bool
+	pulse           string
+	activeRows      map[string]bool
+	activeModels    map[string]bool
+	lastPulse       bool
+	Loc             *time.Location
 	// gpu is each server's GPU state held between polls (gpu.go).
 	gpu map[string]*gpuLatch
 	// St is the latest reply; its series have been merged into the
@@ -149,15 +154,71 @@ func (m *Model) Since() int64 {
 	return m.seq
 }
 
+// noteActivity ignores advancing ages: a waiting request keeps its light off.
+func (m *Model) noteActivity(st adminapi.Stats) {
+	m.pulse = ""
+	if !m.activityEnabled || !m.have {
+		return
+	}
+	old := make(map[string]inflight.Record, len(m.St.Requests))
+	for _, r := range m.St.Requests {
+		old[r.RequestID] = r
+	}
+	clear(m.activeRows)
+	clear(m.activeModels)
+	if m.activeRows == nil {
+		m.activeRows = map[string]bool{}
+		m.activeModels = map[string]bool{}
+	}
+	for _, r := range st.Requests {
+		p, ok := old[r.RequestID]
+		if !ok || r.BytesIn != p.BytesIn || r.BytesOut != p.BytesOut || r.Phase != p.Phase || r.Tokens != p.Tokens {
+			m.activeRows[r.RequestID] = true
+			m.activeModels[r.Model] = true
+		}
+	}
+	var previous string
+	if len(m.St.Recent) > 0 {
+		previous = m.St.Recent[0].RequestID
+	}
+	completed := false
+	for _, r := range st.Recent {
+		if r.RequestID == previous {
+			break
+		}
+		completed = true
+		m.activeModels[r.Model] = true
+	}
+	if len(m.activeRows) > 0 || completed {
+		m.lastPulse = !m.lastPulse
+		m.pulse = "·"
+		if m.lastPulse {
+			m.pulse = "•"
+		}
+	}
+}
+
 // Apply merges a reply. It returns true, and keeps nothing, when the
 // daemon restarted or its clock went back: the reply is a delta against
 // history that no longer exists, so the caller asks again with since=0.
 func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	m.err, m.lostAt = "", time.Time{}
+	if st.LiveOnly {
+		if !m.have {
+			return true
+		}
+		m.noteActivity(st)
+		m.St.Global.Inflight = st.Global.Inflight
+		m.St.Stats.Truncated = m.St.Stats.Truncated || st.Stats.Truncated
+		m.learnRequests(st)
+		m.St.Requests, m.St.Recent, m.St.NowMillis = st.Requests, st.Recent, st.NowMillis
+		return false
+	}
 	if m.have && (st.StartedMillis != m.started || st.Stats.Seq < m.seq) {
 		m.reset()
 		return true
 	}
+	m.noteActivity(st)
 	m.St, m.have, m.started, m.seq = st, true, st.StartedMillis, st.Stats.Seq
 	m.logs.apply(st)
 	// Keys reach the view from the store, the stats window and live
@@ -168,14 +229,7 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 			m.red.Key(se.ID, se.Name)
 		}
 	}
-	for _, r := range st.Requests {
-		m.red.Key(r.KeyID, r.KeyName)
-		m.red.Served(r.Model, r.Backend)
-	}
-	for _, r := range st.Recent {
-		m.red.Key(r.KeyID, r.KeyName)
-		m.red.Served(r.Model, r.Server)
-	}
+	m.learnRequests(st)
 	for i := range st.Logs {
 		e := &st.Logs[i]
 		m.red.Key(attr(e, "key_id"), attr(e, "key_name"), attr(e, "key"))
@@ -208,6 +262,17 @@ func (m *Model) Apply(st adminapi.Stats) (reset bool) {
 	}
 	m.noteGPUs()
 	return false
+}
+
+func (m *Model) learnRequests(st adminapi.Stats) {
+	for _, r := range st.Requests {
+		m.red.Key(r.KeyID, r.KeyName)
+		m.red.Served(r.Model, r.Backend)
+	}
+	for _, r := range st.Recent {
+		m.red.Key(r.KeyID, r.KeyName)
+		m.red.Served(r.Model, r.Server)
+	}
 }
 
 func (m *Model) reset() {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"mellomting/internal/adminapi"
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
 	"mellomting/internal/topview"
@@ -95,6 +96,36 @@ models:
 	startServe(t, bin, cfgPath)
 	client := waitReady(t, sock)
 
+	// Subscribe before admission so the request must wake the viewer on
+	// the same connection that delivered the initial history.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	frames := make(chan adminapi.Stats)
+	streamErr := make(chan error, 1)
+	go func() {
+		streamErr <- newAdminSource(unixClient(admin)).Stream(ctx, 0, 0, func(st adminapi.Stats) {
+			select {
+			case frames <- st:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	nextFrame := func() adminapi.Stats {
+		t.Helper()
+		select {
+		case st := <-frames:
+			return st
+		case err := <-streamErr:
+			t.Fatalf("live stream: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		return adminapi.Stats{}
+	}
+	if st := nextFrame(); st.LiveOnly || st.StartedMillis == 0 {
+		t.Fatal("missing initial history")
+	}
+
 	// Hold one request open, with a user agent to look for.
 	go func() {
 		req, err := http.NewRequest(http.MethodPost, "http://mellomting/v1/chat/completions",
@@ -114,6 +145,22 @@ models:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the backend never received the request")
 	}
+
+	for {
+		st := nextFrame()
+		if st.LiveOnly && len(st.Requests) == 1 && st.Requests[0].UserAgent == "top-test/9.9" {
+			if st.Global.Inflight != 1 {
+				t.Fatalf("inflight = %d", st.Global.Inflight)
+			}
+			break
+		}
+		// Scheduling may put the request on a history boundary.
+		if len(st.Requests) == 1 && !st.LiveOnly {
+			break
+		}
+	}
+	cancel()
+	<-streamErr
 
 	// The admin socket must not be world-readable: it shows every
 	// caller's address, user agent and token use.
@@ -275,5 +322,18 @@ func TestTopNoDaemon(t *testing.T) {
 	_, err := newAdminSource(unixClient(sock)).Stats(context.Background(), 0, -1)
 	if err == nil || !strings.Contains(err.Error(), "no daemon is listening on "+sock) || strings.Contains(err.Error(), "http://") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTopRejectsOversizedStreamFrame(t *testing.T) {
+	c := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("logs_after") {
+			t.Error("disabled log cursor sent")
+		}
+		fmt.Fprintln(w, strings.Repeat(" ", adminapi.MaxStatsReply)+"{}")
+	}))
+	err := newAdminSource(c).Stream(context.Background(), 0, -1, func(adminapi.Stats) { t.Error("accepted oversized live frame") })
+	if err == nil {
+		t.Fatal("expected frame size error")
 	}
 }
