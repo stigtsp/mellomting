@@ -498,9 +498,9 @@ var phaseOrder = map[inflight.Phase]float64{inflight.PhaseReading: 1, inflight.P
 func phaseLabel(p inflight.Phase) string {
 	switch p {
 	case inflight.PhaseStreaming:
-		return string(p) + " ←"
+		return string(p) + " «"
 	case inflight.PhaseSending:
-		return string(p) + " →"
+		return string(p) + " »"
 	default:
 		return string(p)
 	}
