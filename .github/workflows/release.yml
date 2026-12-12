@@ -90,7 +90,17 @@ jobs:
           # Re-running the job after a failed upload must not fail on an
           # existing release; assets are replaced.
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --title "$tag" --generate-notes "${prerelease[@]}"
+            notes="$RUNNER_TEMP/release-notes.md"
+            range="$tag"
+            if previous=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' --match 'v[0-9]*.[0-9]*.[0-9]*' "$tag^" 2>/dev/null); then
+              range="$previous..$tag"
+            fi
+            {
+              echo '## Changes'
+              echo
+              git log --reverse --no-merges --format='- %s (%h)' "$range"
+            } > "$notes"
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes" "${prerelease[@]}"
           fi
           gh release upload "$tag" --clobber \
             dist/mellomting-linux-amd64 \
