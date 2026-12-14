@@ -74,6 +74,10 @@ func NewWriter(cfg WriterConfig) (*Writer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open accounting log %q: %w", cfg.Path, err)
 	}
+	if err := separateTail(fh); err != nil {
+		_ = fh.Close()
+		return nil, fmt.Errorf("check accounting log tail: %w", err)
+	}
 	w := &Writer{
 		fh:       fh,
 		q:        make(chan Record, cfg.QueueSize),
@@ -88,6 +92,28 @@ func NewWriter(cfg WriterConfig) (*Writer, error) {
 	}
 	go w.run()
 	return w, nil
+}
+
+// A torn final line must not absorb the first record after restart.
+// Close the read handle before confinement so the writer stays append-only.
+func separateTail(f *os.File) error {
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return err
+	}
+	r, err := os.Open(f.Name())
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var last [1]byte
+	if _, err := r.ReadAt(last[:], st.Size()-1); err != nil {
+		return err
+	}
+	if last[0] != '\n' {
+		_, err = f.Write([]byte{'\n'})
+	}
+	return err
 }
 
 // Enqueue submits a record for writing. It never blocks: if the bounded

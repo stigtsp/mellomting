@@ -635,3 +635,26 @@ func TestQuotaUsage(t *testing.T) {
 		t.Fatal("nil quota has usage")
 	}
 }
+
+func TestWriterSeparatesTornTail(t *testing.T) {
+	now := time.Now()
+	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	if err := os.WriteFile(path, []byte(`{"time":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWriter(WriterConfig{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enqueue(Record{Time: now, KeyID: "k", ChargedTokens: 500})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	q := &Quota{clock: func() time.Time { return now }}
+	if err := q.Replay(path, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if h, d, _, _ := q.Usage("k", now); h != 500 || d != 500 {
+		t.Fatalf("replayed hour=%d day=%d", h, d)
+	}
+}
