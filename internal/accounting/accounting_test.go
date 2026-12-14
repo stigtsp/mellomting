@@ -3,6 +3,7 @@ package accounting
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"math"
 	"os"
@@ -657,4 +658,58 @@ func TestWriterSeparatesTornTail(t *testing.T) {
 	if h, d, _, _ := q.Usage("k", now); h != 500 || d != 500 {
 		t.Fatalf("replayed hour=%d day=%d", h, d)
 	}
+}
+
+func TestQuotaReplayRotations(t *testing.T) {
+	now := time.Date(2026, 8, 20, 15, 30, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	line := func(id string, at time.Time, n int64) string {
+		b, err := json.Marshal(Record{RequestID: id, Time: at, KeyID: "k", ChargedTokens: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	write := func(suffix, data string) {
+		t.Helper()
+		if strings.HasSuffix(suffix, ".gz") {
+			var buf bytes.Buffer
+			z := gzip.NewWriter(&buf)
+			if _, err := z.Write([]byte(data)); err != nil {
+				t.Fatal(err)
+			}
+			if err := z.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data = buf.String()
+		}
+		if err := os.WriteFile(path+suffix, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(budget int64, hour, day int64) {
+		t.Helper()
+		q := &Quota{clock: func() time.Time { return now }}
+		if err := q.Replay(path, budget); err != nil {
+			t.Fatal(err)
+		}
+		if h, d, _, _ := q.Usage("k", now); h != hour || d != day {
+			t.Fatalf("budget %d: hour=%d day=%d, want %d and %d", budget, h, d, hour, day)
+		}
+	}
+
+	current := line("current", now, 10)
+	previous := line("previous", now.Add(-time.Minute), 20)
+	archive := line("earlier", now.Add(-time.Hour), 40)
+	write("", "")
+	write(".1", previous)
+	check(1<<20, 20, 20)
+	write("", current)
+	write(".2.gz", archive)
+	write(".3.gz", line("yesterday", now.Add(-24*time.Hour), 80))
+	check(1<<20, 30, 70)
+	check(int64(len(current)), 10, 10)
+	check(int64(len(current)+len(previous)+len(archive)-2), 30, 30)
+	write(".1", previous+current)
+	check(1<<20, 30, 70)
 }

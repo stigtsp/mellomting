@@ -1829,6 +1829,12 @@ On startup:
 - replay accounting records covering the longest active quota window;
 - reconstruct current per-key token buckets/windows.
 
+Replay follows the numbered rotations from `deploy/mellomting.logrotate`,
+newest first. The current file and rotations share one `replay_max_bytes`
+budget measured in uncompressed bytes. A plain file can be read from
+its tail. If the budget runs out inside a gzip archive, replay misses
+the rest of that archive and all older files.
+
 Configuration:
 
 ```yaml

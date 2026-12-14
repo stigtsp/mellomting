@@ -2,7 +2,9 @@ package accounting
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -165,58 +167,119 @@ func (q *Quota) now() time.Time {
 	return time.Now()
 }
 
-// Replay reconstructs per-key token windows from a JSONL log (PLAN §40).
-// It scans up to maxBytes from the end of the file (the longest active
-// window is the recent tail) and aggregates only records that fall in the
-// current fixed hour/day, so restart does not trivially reset quotas.
-//
-// A missing or empty file yields empty state. A read error returns it; the
-// caller decides whether that is fatal (strict quota) or a warning.
+// Replay reads the current log and its numbered rotations newest first.
+// The budget counts decompressed bytes across all files. Plain files can
+// be read from the tail, gzip streams must be read from the beginning.
 func (q *Quota) Replay(path string, maxBytes int64) error {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	if maxBytes <= 0 {
+		maxBytes = math.MaxInt64
+	}
+	now := q.now()
+	var boundary Record
+	// Bound empty rotations too, as in usagehist.
+	for i := 0; i <= 64 && maxBytes > 0; i++ {
+		name := path
+		if i > 0 {
+			name = fmt.Sprintf("%s.%d", path, i)
 		}
-		return err
-	}
-	defer f.Close()
-
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	size := st.Size()
-	if maxBytes <= 0 || size <= maxBytes {
-		return q.scanBounded(bufio.NewReaderSize(f, maxAccountingLine), q.now())
-	}
-	// Read only the tail. Peek at the byte before the window: when it is
-	// a newline the window already starts on a record boundary and the
-	// first line is whole, so discarding it would drop a real record and
-	// under-count the quota. Otherwise the first line is a fragment and
-	// must go. start is positive: size exceeds a positive maxBytes here.
-	start := size - maxBytes
-	aligned := false
-	var prev [1]byte
-	if _, err := f.ReadAt(prev[:], start-1); err != nil && err != io.EOF {
-		return err
-	} else if err == nil {
-		aligned = prev[0] == '\n'
-	}
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return err
-	}
-	br := bufio.NewReaderSize(f, maxAccountingLine)
-	if !aligned {
-		if _, err := br.ReadSlice('\n'); err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+		f, err := os.Open(name)
+		compressed := i > 0 && os.IsNotExist(err)
+		if compressed {
+			f, err = os.Open(name + ".gz")
+		}
+		if os.IsNotExist(err) {
+			if i == 0 {
+				continue
+			}
+			break
+		}
+		if err != nil {
 			return err
 		}
+		n, newest, err := q.replayFile(f, compressed, maxBytes, now, &boundary)
+		_ = f.Close()
+		if err != nil {
+			return fmt.Errorf("replay %s: %w", f.Name(), err)
+		}
+		maxBytes -= n
+		if !newest.IsZero() && dayKey(newest) < dayKey(now) {
+			break
+		}
 	}
-	return q.scanBounded(br, q.now())
+	return nil
+}
+
+func (q *Quota) replayFile(f *os.File, compressed bool, budget int64, now time.Time, boundary *Record) (int64, time.Time, error) {
+	var newest time.Time
+	var src io.Reader = f
+	var fragment bool
+	if compressed {
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			return 0, newest, err
+		}
+		defer z.Close()
+		src = z
+	} else {
+		st, err := f.Stat()
+		if err != nil {
+			return 0, newest, err
+		}
+		if start := st.Size() - budget; start > 0 {
+			// Keep a complete first record when the cut falls on a newline.
+			var prev [1]byte
+			if _, err := f.ReadAt(prev[:], start-1); err != nil {
+				return 0, newest, err
+			}
+			fragment = prev[0] != '\n'
+			src = io.NewSectionReader(f, start, budget)
+		}
+	}
+	r := &io.LimitedReader{R: src, N: budget}
+	br := bufio.NewReaderSize(r, maxAccountingLine)
+	if fragment {
+		for {
+			_, err := br.ReadSlice('\n')
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err != nil && err != io.EOF {
+				return 0, newest, err
+			}
+			break
+		}
+	}
+	// During copytruncate the old file may end with records already
+	// present at the start of the newer one. Keep one boundary record
+	// instead of a set that grows with the number of requests.
+	newer := *boundary
+	first, overlap := true, false
+	err := scanBounded(br, func(line []byte) {
+		if overlap {
+			return
+		}
+		var rec Record
+		if json.Unmarshal(line, &rec) != nil || rec.Time.IsZero() {
+			return
+		}
+		if first {
+			*boundary = rec
+			first = false
+		}
+		if rec.RequestID != "" && rec == newer {
+			overlap = true
+			return
+		}
+		if rec.Time.After(newest) {
+			newest = rec.Time
+		}
+		q.replayRecord(rec, now)
+	})
+	return budget - r.N, newest, err
 }
 
 // maxAccountingLine caps the length of a single JSONL line read during
-// startup replay (Quota.scanBounded) and usage reporting (ReportFile), so
+// startup replay (Quota.replayFile) and usage reporting (ReportFile), so
 // a corrupt or adversarial accounting file can never force an unbounded
 // allocation on a startup path (PLAN §22; defence-in-depth, FIX-28).
 // Genuine records are far smaller; the cap is generous headroom.
@@ -256,18 +319,10 @@ func scanBounded(br *bufio.Reader, fn func(line []byte)) error {
 	}
 }
 
-func (q *Quota) scanBounded(br *bufio.Reader, now time.Time) error {
-	return scanBounded(br, func(line []byte) { q.replayLine(line, now) })
-}
-
-// replayLine aggregates one record into the current windows. Malformed
-// lines are skipped so a torn write never poisons replay. The charged
-// amount (charged_tokens, falling back to total_tokens for legacy
-// records) is what counts toward quota, so conservatively-charged unknown
-// usage is restored on restart (PLAN §39, §40).
-func (q *Quota) replayLine(line []byte, now time.Time) {
-	var r Record
-	if err := json.Unmarshal(line, &r); err != nil {
+// Restore the charge, including estimates for unknown usage. Legacy
+// records only carry total_tokens.
+func (q *Quota) replayRecord(r Record, now time.Time) {
+	if dayKey(r.Time) != dayKey(now) {
 		return
 	}
 	tokens := r.ChargedTokens
@@ -283,8 +338,6 @@ func (q *Quota) replayLine(line []byte, now time.Time) {
 	if hourKey(r.Time) == st.hourKey {
 		st.hour = satAdd(st.hour, tokens)
 	}
-	if dayKey(r.Time) == st.dayKey {
-		st.day = satAdd(st.day, tokens)
-	}
+	st.day = satAdd(st.day, tokens)
 	q.mu.Unlock()
 }
