@@ -31,8 +31,9 @@ var (
 
 // sseParser reads one event at a time from an SSE stream.
 type sseParser struct {
-	br    *bufio.Reader
-	event []byte
+	br      *bufio.Reader
+	event   []byte
+	afterCR bool
 }
 
 func newSSEParser(r io.Reader) *sseParser {
@@ -70,6 +71,15 @@ func (p *sseParser) nextEvent() (event []byte, err error) {
 		// Inspect only bytes already available. Waiting for a full buffer would
 		// delay the first event from a slowly generating backend.
 		block, _ := p.br.Peek(p.br.Buffered())
+		// A bare CR terminates the line immediately. Waiting for an
+		// optional LF here would delay an event until the next write.
+		if p.afterCR {
+			p.afterCR = false
+			if block[0] == '\n' {
+				_, _ = p.br.Discard(1)
+				continue
+			}
+		}
 		n := bytes.IndexAny(block, "\r\n")
 		if n < 0 {
 			n = len(block)
@@ -82,13 +92,8 @@ func (p *sseParser) nextEvent() (event []byte, err error) {
 			_, _ = p.br.Discard(n)
 			continue
 		}
-		cr := block[n] == '\r'
+		p.afterCR = block[n] == '\r'
 		_, _ = p.br.Discard(n + 1)
-		if cr {
-			if next, _ := p.br.Peek(1); len(next) == 1 && next[0] == '\n' {
-				_, _ = p.br.Discard(1)
-			}
-		}
 
 		if lineStart == len(event) {
 			if len(event) == 0 {

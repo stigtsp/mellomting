@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestSSEParserFinalEventFlushed is the T-X13 regression test: a cleanly
@@ -189,4 +190,27 @@ func FuzzSSEParser(f *testing.F) {
 			t.Fatalf("post-EOF nextEvent = %v, want io.EOF", err)
 		}
 	})
+}
+
+func TestSSEBareCRDeliversBeforeNextWrite(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	p := newSSEParser(r)
+	done := make(chan string, 1)
+	go func() {
+		ev, _ := p.nextEvent()
+		done <- string(ev)
+	}()
+	if _, err := io.WriteString(w, "data: test\r\r"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-done:
+		if got != "data: test\n\n" {
+			t.Fatalf("event = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("complete CR-terminated event blocked on the next byte")
+	}
 }
