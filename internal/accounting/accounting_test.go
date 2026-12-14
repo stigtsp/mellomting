@@ -196,8 +196,8 @@ func TestParseUsageClampsExtremes(t *testing.T) {
 	}
 	// Negative values are clamped to 0, not subtracted from quota.
 	neg := ParseUsage([]byte(`{"usage":{"prompt_tokens":-3,"completion_tokens":-2,"total_tokens":-5}}`))
-	if !neg.Present {
-		t.Fatal("expected usage present")
+	if StatusOf(neg) != UsageUnknown {
+		t.Fatalf("negative counts must trigger the unknown-usage charge: %+v", neg)
 	}
 	if neg.Input != 0 || neg.Output != 0 || neg.Total != 0 {
 		t.Fatalf("negatives not clamped: %+v", neg)

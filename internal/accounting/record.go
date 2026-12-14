@@ -154,10 +154,11 @@ func fromUsageJSON(raw json.RawMessage) Usage {
 }
 
 func normalizeUsage(input, output, total int64, prompt *inputDetails, completion *outputDetails) Usage {
+	input, output, total = clampUsage(input), clampUsage(output), clampUsage(total)
 	if input == 0 && output == 0 && total == 0 {
 		return Usage{}
 	}
-	u := Usage{Input: clampUsage(input), Output: clampUsage(output), Total: clampUsage(total), Present: true}
+	u := Usage{Input: input, Output: output, Total: total, Present: true}
 	if u.Total == 0 {
 		u.Total = satAdd(u.Input, u.Output)
 	}
