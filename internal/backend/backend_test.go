@@ -620,7 +620,11 @@ func TestBackendClientTransportBounds(t *testing.T) {
 	c := newTestClient(t, ts)
 
 	for name, hc := range map[string]*http.Client{"stream": c.http, "plain": c.httpPlain} {
-		tr, ok := hc.Transport.(*http.Transport)
+		rt := hc.Transport
+		if h, ok := rt.(headerTimeout); ok {
+			rt = h.rt
+		}
+		tr, ok := rt.(*http.Transport)
 		if !ok {
 			t.Fatalf("%s: transport is %T", name, hc.Transport)
 		}
@@ -1181,7 +1185,11 @@ func TestBackendUsesSuppliedRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, hc := range map[string]*http.Client{"stream": c.http, "plain": c.httpPlain} {
-		tr, ok := hc.Transport.(*http.Transport)
+		rt := hc.Transport
+		if h, ok := rt.(headerTimeout); ok {
+			rt = h.rt
+		}
+		tr, ok := rt.(*http.Transport)
 		if !ok {
 			t.Fatalf("%s client has no http.Transport", name)
 		}
@@ -1236,5 +1244,32 @@ func TestSharedAdmissionBoundsClientsTogether(t *testing.T) {
 	}
 	if _, err := b.Forward(context.Background(), Request{Method: "POST", Path: "/v1/chat/completions", Body: []byte(`{}`), Stream: true}); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("b.Forward with the shared slot taken: err = %v, want ErrQueueFull", err)
+	}
+}
+
+func TestStreamTimeoutBeforeHeaders(t *testing.T) {
+	for _, scheme := range []string{"http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			o := testOptions(t, scheme+"://"+ln.Addr().String())
+			o.Cfg.HeaderTimeout = config.Duration(150 * time.Millisecond)
+			c, err := New(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Leave the connection in the listen queue. The peer never
+			// reads the upload or answers the TLS ClientHello.
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			_, err = c.Forward(ctx, Request{Method: "POST", Path: "/v1/completions", Stream: true, Body: make([]byte, 16<<20)})
+			if !errors.Is(err, ErrHeaderTimeout) || ctx.Err() != nil || c.Admitted() != 0 {
+				t.Fatalf("err=%v context=%v admitted=%d", err, ctx.Err(), c.Admitted())
+			}
+		})
 	}
 }

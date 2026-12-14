@@ -158,8 +158,7 @@ type Client struct {
 	streamIdle       time.Duration
 	maxResponseBytes int
 	// http is used for streaming requests: it applies
-	// ResponseHeaderTimeout = header_timeout, because the first stream
-	// byte is expected promptly.
+	// header_timeout through upload and receipt of response headers.
 	http *http.Client
 	// httpPlain is used for non-streaming requests: its header bound is
 	// the completion bound (request_timeout), because for non-streaming
@@ -281,6 +280,8 @@ func New(o Options) (*Client, error) {
 		MaxIdleConnsPerHost: maxConc,
 		MaxConnsPerHost:     maxConc,
 		IdleConnTimeout:     90 * time.Second,
+		// net/http can continue a dial after the request is canceled.
+		TLSHandshakeTimeout: o.Cfg.ConnectTimeout.Duration(),
 		DialContext:         DialContext(policy, o.Cfg.ConnectTimeout.Duration(), resolver),
 		// PLAN §9.2 SHOULD: the proxy passes response bodies through
 		// byte-identical; transparent gzip decoding would corrupt the
@@ -291,10 +292,9 @@ func New(o Options) (*Client, error) {
 	if o.RootCAs != nil {
 		t.TLSClientConfig = &tls.Config{RootCAs: o.RootCAs, MinVersion: tls.VersionTLS12}
 	}
-	// Streaming: the first stream byte is expected promptly, so the
-	// header wait is bounded by header_timeout (PLAN §15).
+	// ResponseHeaderTimeout starts only after the upload completes.
+	// Bound the entire round trip up to headers, even on a stalled write.
 	tStream := t.Clone()
-	tStream.ResponseHeaderTimeout = o.Cfg.HeaderTimeout.Duration()
 	// Non-streaming: headers arrive only when the completion is done
 	// (X6). Bounding that wait by header_timeout truncates legitimate
 	// long generations; the completion-appropriate bound is the total
@@ -307,7 +307,7 @@ func New(o Options) (*Client, error) {
 		// so the same split is applied around it: streams wait
 		// header_timeout for headers, non-streaming requests the whole
 		// request_timeout (X6).
-		rtStream = headerTimeout{rt: o.Transport, d: o.Cfg.HeaderTimeout.Duration()}
+		rtStream = o.Transport
 		rtPlain = headerTimeout{rt: o.Transport, d: o.Cfg.RequestTimeout.Duration()}
 	}
 
@@ -322,7 +322,7 @@ func New(o Options) (*Client, error) {
 		// Authorization header and body would be re-sent. A 3xx is
 		// returned to Forward and classified as an upstream error.
 		http: &http.Client{
-			Transport: rtStream,
+			Transport: headerTimeout{rt: rtStream, d: o.Cfg.HeaderTimeout.Duration()},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
