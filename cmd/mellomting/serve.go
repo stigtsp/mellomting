@@ -45,6 +45,7 @@ import (
 	"mellomting/internal/routing"
 	"mellomting/internal/sandbox"
 	"mellomting/internal/seatbelt"
+	"mellomting/internal/seccomp"
 	"mellomting/internal/securefile"
 	"mellomting/internal/stats"
 	"mellomting/internal/tlsconfig"
@@ -127,6 +128,15 @@ func serveCmd(args []string) int {
 		log.Warn("configuration: " + w)
 	}
 
+	if runtime.GOOS == "linux" && cfg.Security.Seccomp.Mode == sandbox.ModeDisabled {
+		log.Info("seccomp disabled by configuration")
+	}
+	cfg.Security.Seccomp.Mode, err = prepareSeccomp(cfg.Security.Seccomp.Mode, log)
+	if err != nil {
+		log.Error("seccomp preflight failed", "error_class", "sandbox")
+		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)
+		return 1
+	}
 	if cfg.Attach != nil {
 		logs.Disable() // an attach-only daemon has no admin socket
 		return serveAttach(cfg, log, isSystemConfig(origin, resolved))
@@ -248,7 +258,7 @@ func (d *daemon) listenAndServe(adminLn net.Listener, configPath string, system 
 	// their own FDs), so the open-file caveat (PLAN §59) is satisfied.
 	err = dropLeftoverCapabilities(log)
 	if err == nil {
-		err = applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), log)
+		err = applySandbox(cfg, listenerAddrs(ln, adminLn, httpLn), 0, log)
 	}
 	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
@@ -486,8 +496,10 @@ func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 	// Before the sandbox too, which grants no running of programs.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var gpuPID int
 	if cfg.Attach.GPUsEnabled() {
 		if w := connector.StartGPUWatch(ctx, log.With("component", "gpu")); w != nil {
+			gpuPID = w.PID()
 			for i := range attach {
 				attach[i].GPUs = w.Snapshot
 			}
@@ -495,7 +507,7 @@ func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 	}
 	err = dropLeftoverCapabilities(log)
 	if err == nil {
-		err = applySandbox(cfg, nil, log)
+		err = applySandbox(cfg, nil, gpuPID, log)
 	}
 	if err != nil {
 		log.Error("sandbox enforcement failed", "error_class", "sandbox")
@@ -538,8 +550,32 @@ func serveAttach(cfg *config.Config, log *slog.Logger, system bool) int {
 // full policy or continues with a warning, never a partial policy;
 // required enforces it or fails startup, never falling back to the
 // library's BestEffort() downgrade (PLAN §55 step 5).
-func applySandbox(cfg *config.Config, listeners []net.Addr, log *slog.Logger) error {
-	return enforceSandbox(platformSandbox(cfg), cfg, listeners, log)
+func applySandbox(cfg *config.Config, listeners []net.Addr, gpuPID int, log *slog.Logger) error {
+	pol, err := sandboxPolicy(cfg, listeners)
+	if err != nil {
+		return err
+	}
+	if err := enforceSandbox(platformSandbox(cfg), pol, log); err != nil {
+		return err
+	}
+	// Seccomp goes last. The allowlist omits the Landlock setup syscalls.
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	mode := cfg.Security.Seccomp.Mode
+	if mode == sandbox.ModeDisabled {
+		return nil
+	}
+	profile := seccomp.FromPolicy(pol, gpuPID)
+	if err := profile.Apply(); err != nil {
+		if mode != sandbox.ModeBestEffort {
+			return fmt.Errorf("security.seccomp.mode: %s; cannot be enforced: %w", mode, err)
+		}
+		log.Warn("running without in-process seccomp", "reason", err.Error())
+		return nil
+	}
+	log.Info("seccomp enforced", "mode", mode, "features", profile.Features())
+	return nil
 }
 
 // enforceSandbox applies one backend's policy under the configured mode.
@@ -547,15 +583,10 @@ func applySandbox(cfg *config.Config, listeners []net.Addr, log *slog.Logger) er
 // refuses to start — are the same whichever backend enforces them, so
 // they live here and are exercised against a stub rather than by
 // confining the test process irreversibly.
-func enforceSandbox(b sandboxBackend, cfg *config.Config, listeners []net.Addr, log *slog.Logger) error {
+func enforceSandbox(b sandboxBackend, pol sandbox.Policy, log *slog.Logger) error {
 	if b.mode == sandbox.ModeDisabled {
 		log.Info("sandbox disabled by configuration", "backend", b.name)
 		return nil
-	}
-
-	pol, err := sandboxPolicy(cfg, listeners)
-	if err != nil {
-		return err
 	}
 
 	failClosed := func(reason, detail string) error {
@@ -566,7 +597,7 @@ func enforceSandbox(b sandboxBackend, cfg *config.Config, listeners []net.Addr, 
 			}
 			return fmt.Errorf("security.%s.mode: %s; cannot be enforced: %s", b.name, b.mode, msg)
 		}
-		log.Warn("running without a sandbox", "backend", b.name, "reason", reason, "detail", detail)
+		log.Warn("sandbox backend unavailable", "backend", b.name, "reason", reason, "detail", detail)
 		return nil
 	}
 

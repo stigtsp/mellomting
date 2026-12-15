@@ -422,12 +422,17 @@ admin socket unavailable`).
 | Platform | Mechanism | Configured by |
 | --- | --- | --- |
 | Linux | Landlock | `security.landlock.mode` |
+| Linux | seccomp | `security.seccomp.mode` |
 | macOS | Seatbelt | `security.seatbelt.mode` |
 
-Both default to `best-effort`: apply the sandbox when available, otherwise
-warn and run unconfined. Set `required` to refuse startup without it, or
+Each layer defaults to `best-effort` and warns independently on failure.
+Set `required` to refuse startup without it, or
 `disabled` to skip it. `mellomting sandbox check` reports support and the
 configured startup behavior.
+
+On Linux, `init --sandbox` sets both layers. Check for `seccomp enforced`
+in the startup log. Its [feature list](SECCOMP.md) follows the configured
+workload. Seccomp requires a cgo-free Linux amd64 or arm64 build.
 
 On Linux, `mellomting sandbox check` reports the kernel ABI, library
 maximum and usable ABI. The daemon selects the highest usable ABI on

@@ -14,6 +14,9 @@ const capsChildEnv = "MELLOMTING_CAPS_CHILD"
 // scratch directory: per-user init writes there, and no test may depend on
 // the host's own, such as a developer machine with the service installed.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == seccompProbeArg {
+		runSeccompProbe()
+	}
 	// The capability test's re-executed child ends in os.Exit, so a
 	// scratch directory made here would never be removed; it needs none.
 	if os.Getenv(capsChildEnv) != "" {

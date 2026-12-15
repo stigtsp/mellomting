@@ -32,6 +32,7 @@ import (
 	"mellomting/internal/logging"
 	"mellomting/internal/sandbox"
 	"mellomting/internal/seatbelt"
+	"mellomting/internal/seccomp"
 )
 
 func getURL(t *testing.T, client *http.Client, url, authValue string) (*http.Response, string) {
@@ -1152,38 +1153,10 @@ func assertServeRefused(t *testing.T, bin, dir, cfg, want string) error {
 	return nil
 }
 
-// sandboxTestConfig returns a minimal config for applySandbox tests.
-func sandboxTestConfig(t *testing.T) *config.Config {
-	t.Helper()
-	dir := shortTempDir(t)
-	return &config.Config{
-		Auth: config.Auth{
-			UsersFile:  filepath.Join(dir, "users.yaml"),
-			PepperFile: filepath.Join(dir, "pepper"),
-		},
-		Backends: map[string]config.Backend{
-			"b1": {BaseURL: "http://127.0.0.1:8001", UpstreamModel: "m"},
-		},
-		Security: config.Security{
-			Landlock: config.Landlock{Mode: sandbox.ModeRequired, MinimumABI: landlock.DefaultMinimumABI},
-		},
-	}
-}
-
-// TestEnforceSandboxModes verifies the mode dispatch of applySandbox
-// (PLAN §55) without applying a real policy: the minimum ABI is set to
-// a value no kernel can reach, so the gate rejects required mode and
-// accepts best-effort on every platform. The real enforcement path is
-// covered by TestAllThreadsEnforced (Linux) and the e2e tests.
-// testListenAddr stands in for the bound listener the daemon confines
-// itself around. The mode semantics below are driven through a stub
-// backend, so no test process is ever confined irreversibly.
-var testListenAddr = []net.Addr{&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}}
-
 func TestEnforceSandboxModes(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	cfg := sandboxTestConfig(t)
+	pol := sandbox.Policy{}
 
 	// A backend that cannot enforce anything here. Applying a real one
 	// would confine the test process itself, irreversibly, so the mode
@@ -1199,13 +1172,13 @@ func TestEnforceSandboxModes(t *testing.T) {
 		}
 	}
 
-	if err := enforceSandbox(unavailable(sandbox.ModeDisabled), cfg, testListenAddr, log); err != nil {
+	if err := enforceSandbox(unavailable(sandbox.ModeDisabled), pol, log); err != nil {
 		t.Fatalf("disabled: %v", err)
 	}
-	if err := enforceSandbox(unavailable(sandbox.ModeBestEffort), cfg, testListenAddr, log); err != nil {
+	if err := enforceSandbox(unavailable(sandbox.ModeBestEffort), pol, log); err != nil {
 		t.Fatalf("best-effort must continue without a sandbox, got %v", err)
 	}
-	err := enforceSandbox(unavailable(sandbox.ModeRequired), cfg, testListenAddr, log)
+	err := enforceSandbox(unavailable(sandbox.ModeRequired), pol, log)
 	if err == nil {
 		t.Fatal("required mode must fail closed when the sandbox cannot be enforced")
 	}
@@ -1219,7 +1192,7 @@ func TestEnforceSandboxModes(t *testing.T) {
 	gated := unavailable(sandbox.ModeRequired)
 	gated.check = func() sandbox.Report { return sandbox.Report{Supported: true} }
 	gated.ready = func(sandbox.Report) (string, string) { return "below the configured minimum", "stub" }
-	if err := enforceSandbox(gated, cfg, testListenAddr, log); err == nil {
+	if err := enforceSandbox(gated, pol, log); err == nil {
 		t.Fatal("required mode must fail closed when the readiness gate refuses")
 	}
 
@@ -1227,13 +1200,13 @@ func TestEnforceSandboxModes(t *testing.T) {
 	okBackend := unavailable(sandbox.ModeRequired)
 	okBackend.check = func() sandbox.Report { return sandbox.Report{Supported: true} }
 	okBackend.apply = func(sandbox.Report, sandbox.Policy) error { return nil }
-	if err := enforceSandbox(okBackend, cfg, testListenAddr, log); err != nil {
+	if err := enforceSandbox(okBackend, pol, log); err != nil {
 		t.Fatalf("an enforceable sandbox must apply: %v", err)
 	}
 }
 
 func TestLandlockUsesHighestUsableABI(t *testing.T) {
-	cfg := sandboxTestConfig(t)
+	pol := sandbox.Policy{}
 	for _, tc := range []struct{ kernel, usable, floor int }{
 		{9, 9, 4}, {10, 10, 4}, {11, 11, 4}, {99, landlock.MaxABI, 4},
 		{6, 5, 4}, {6, 5, 6}, {10, 10, 11}, {11, 11, 11},
@@ -1249,7 +1222,7 @@ func TestLandlockUsesHighestUsableABI(t *testing.T) {
 		}
 		var buf bytes.Buffer
 		log := slog.New(slog.NewJSONHandler(&buf, nil))
-		err := enforceSandbox(b, cfg, testListenAddr, log)
+		err := enforceSandbox(b, pol, log)
 		if tc.usable < tc.floor {
 			if err == nil || applied != 0 {
 				t.Fatalf("%+v: required mode accepted insufficient ABI", tc)
@@ -2130,6 +2103,9 @@ models:
     servers:
       - local-a
 `, sock, usersPath, pepperPath, section, backend.URL)
+	if seccomp.Supported {
+		cfg = strings.Replace(cfg, "security:\n", "security:\n  seccomp: {mode: required}\n", 1)
+	}
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2142,6 +2118,9 @@ models:
 	skipIfSandboxRefused(t, logB)
 	client := waitReady(t, sock) // ready only after the sandbox is applied (PLAN §57 step 19)
 
+	if seccomp.Supported && !strings.Contains(logB.String(), "seccomp enforced") {
+		t.Fatalf("no seccomp enforcement: %s", logB.String())
+	}
 	resp, body := postJSON(t, client, "http://mellomting/v1/chat/completions", key,
 		`{"model":"qwen-coder","messages":[{"role":"user","content":"hi"}]}`)
 	if resp.StatusCode != 200 {

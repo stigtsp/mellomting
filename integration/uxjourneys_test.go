@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"mellomting/internal/landlock"
+	"mellomting/internal/seccomp"
 	"mellomting/internal/systemd"
 
 	"gopkg.in/yaml.v3"
@@ -209,7 +210,7 @@ func journeyInitLandlock(t *testing.T, bin string) {
 	dir2 := privateDir(t)
 	code2, _, errOut2 := runCmd(t, bin, dir2, 60*time.Second,
 		"init", "--backend", backend.URL, "--listen", filepath.Join(dir2, "m.sock"), "--config", filepath.Join(dir2, "config.yaml"), "--sandbox", "required")
-	if report.Supported && report.UsableABI >= landlock.DefaultMinimumABI {
+	if seccomp.Supported && report.Supported && report.UsableABI >= landlock.DefaultMinimumABI {
 		if code2 != 0 {
 			t.Fatalf("init --sandbox required should pass on this kernel (ABI %d); stderr=%s", report.KernelABI, errOut2)
 		}
@@ -465,7 +466,7 @@ func journeyACMEAbsent(t *testing.T, bin string) {
 		}
 	}
 	if !found {
-		if strings.Contains(serve.out.String(), "running without a sandbox") {
+		if strings.Contains(serve.out.String(), "sandbox backend unavailable") {
 			t.Skip("no sandbox on this host; the policy summary is not logged")
 		}
 		t.Fatalf("no sandbox summary in the log:\n%s", serve.out.String())

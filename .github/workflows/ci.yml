@@ -48,7 +48,7 @@ jobs:
       - name: Integration journeys
         run: |
           go vet -tags integration ./integration/
-          go test -count=1 -tags integration ./integration/
+          CGO_ENABLED=0 go test -count=1 -tags integration ./integration/
 
       - name: Coding agent integrations
         run: |
@@ -72,14 +72,14 @@ jobs:
           go-version-file: go.mod
 
       - name: Landlock required-mode serve tests (strict)
-        run: MELLOMTING_LANDLOCK_STRICT=1 go test -count=1 -run 'TestServeSandboxRequiredApplies' ./cmd/mellomting/
+        run: CGO_ENABLED=0 MELLOMTING_LANDLOCK_STRICT=1 go test -count=1 -run 'TestServeSandboxRequiredApplies' ./cmd/mellomting/
 
       # The shipped unit filters syscalls, and @sandbox (the landlock_*
       # calls) is NOT part of @system-service — filtering without it would
       # make the daemon's own confinement fail at startup. Run the
       # Landlock acceptance tests under the exact directives deploy/
       # ships, read out of the unit so this can never drift from it.
-      - name: Shipped syscall filter permits Landlock
+      - name: Shipped syscall filter permits Landlock and seccomp
         run: |
           set -euo pipefail
           filter=$(sed -n 's/^SystemCallFilter=//p' deploy/mellomting.service)
@@ -93,6 +93,14 @@ jobs:
             --property="SystemCallArchitectures=$arches" \
             --property=NoNewPrivileges=yes \
             /tmp/landlock.test -test.run 'TestAllThreadsEnforced|TestScopedAbstractSocket|TestStateDirWriteRename|TestUDPPolicy' -test.v
+
+          CGO_ENABLED=0 go test -c -o /tmp/seccomp.test ./internal/seccomp/
+          sudo systemd-run --wait --pipe --collect \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            --property="SystemCallFilter=$filter" \
+            --property="SystemCallArchitectures=$arches" \
+            --property=NoNewPrivileges=yes \
+            /tmp/seccomp.test -test.v
 
       # serve drops every capability on all threads with
       # AllThreadsSyscall, which only a build without cgo has; the runner
@@ -122,7 +130,7 @@ jobs:
             --property=NoNewPrivileges=yes \
             --property="CapabilityBoundingSet=$bounding" \
             --property="AmbientCapabilities=$ambient" \
-            /tmp/mellomting.test -test.run 'TestDropCapabilities' -test.count=1 -test.v
+            /tmp/mellomting.test -test.run 'TestDropCapabilities|TestSeccompPreflight' -test.count=1 -test.v
 
   nonlinux:
     name: non-linux build (darwin) vet+test

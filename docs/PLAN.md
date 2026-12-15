@@ -2354,9 +2354,10 @@ host provides:
 | Platform | Mechanism | Section |
 | --- | --- | --- |
 | Linux | Landlock (§54-§63) | `security.landlock` |
+| Linux | seccomp (§65) | `security.seccomp` |
 | macOS | Seatbelt | `security.seatbelt` |
 
-Both default to `best-effort`. The sandbox is containment for a process
+All default to `best-effort`. The sandbox is containment for a process
 that is already compromised (§53), not the boundary that keeps an attacker
 out: authentication, the per-key model ACL, the limits and the backend
 network mode are that boundary, and they do not depend on it. A host that
@@ -2368,8 +2369,8 @@ defence-in-depth layer. A deployment that wants the guarantee sets
 The downgrade is never silent: a sandbox that is not applied is a WARN
 naming the backend, the reason and the detail, on every start.
 
-Only the backend for the running platform is consulted, so one
-configuration may carry both sections and be served on either. A platform
+Only the running platform's layers apply. A configuration may carry all
+three sections. A platform
 with no backend at all reports the sandbox as unavailable, and the
 configured mode decides what that means (§55).
 
@@ -2514,6 +2515,7 @@ Strict sequence:
 15. close every no-longer-needed config/secret FD
 16. construct Landlock policy
 17. set no_new_privs / apply Landlock to all runtime threads
+17a. on Linux, synchronize the seccomp allowlist across all threads (§65)
 18. verify effective mode
 19. only now begin Accept()/Serve()
 ```
@@ -2795,27 +2797,19 @@ security.backend_network (§16) and Landlock connect ports (§60).
 
 ---
 
-# 65. Additional zero-day hardening
+# 65. In-process seccomp
 
-Landlock does not cover all syscalls.
+Linux release builds MUST derive a default-deny syscall allowlist from
+the validated policy, bound listeners and any GPU child at startup.
+See the [feature map and enforcement tests](SECCOMP.md). No raw syscall
+exceptions are accepted in configuration.
 
-After the core product is stable, investigate an internal post-start seccomp policy or a carefully designed service-level equivalent to prohibit operations Mellomting never needs, particularly:
-
-```text
-execve / execveat
-ptrace
-mount-family operations
-bpf
-perf_event_open
-module-loading operations
-namespace creation
-```
-
-Do not rush into a fragile giant syscall allow-list.
-
-A small deny-list of clearly unnecessary dangerous operations may be more maintainable.
-
-This is a defence-in-depth phase, not an MVP blocker.
+Each Linux layer has its own mode (§53.1). Even with Landlock disabled,
+seccomp defaults to `best-effort`. Installation MUST use TSYNC after
+Landlock and before accepting requests or dialing. A nonzero result
+MUST be treated as failure even with zero errno. Required mode MUST
+refuse startup if unavailable. No per-thread retry or policy widening
+on reload is permitted.
 
 ---
 
@@ -3538,8 +3532,8 @@ retains `0640 root:mellomting` for those files.
 
 ## 77a.3 Local sandbox behavior (D2)
 
-On Linux, `--sandbox` selects Landlock. On macOS it selects Seatbelt.
-Both default to `best-effort` (§53.1), which `init` leaves implicit in the
+On Linux, `--sandbox` selects Landlock and seccomp. On macOS it selects Seatbelt.
+All default to `best-effort` (§53.1), which `init` leaves implicit in the
 generated file. Disabling confinement requires an explicit `--sandbox disabled`.
 
 With `--sandbox required`, `init` MUST check platform support before
@@ -4372,7 +4366,7 @@ Before a stable `1.0`:
 - qualifier bypass/failure tests (only if a qualifier is enabled; shelved
   for v1, see §96).
 
-Evaluate a small post-start seccomp deny policy.
+Review the post-start seccomp allowlist (§65) on toolchain changes.
 
 ---
 
@@ -4448,7 +4442,6 @@ Possible later work:
 - remote accounting sink;
 - streaming qualifier adapter;
 - built-in secret detector;
-- seccomp post-start sandbox;
 - cgroup-aware resource metrics.
 
 Every proposed feature should answer:

@@ -422,7 +422,7 @@ func effectiveSource(doc sourceDoc, cfg *Config) effectiveDoc {
 		// Only what applies to a daemon that attaches (attachExcludes).
 		return effectiveDoc{
 			Version:  cfg.Version,
-			Security: &Security{Landlock: cfg.Security.Landlock, Seatbelt: cfg.Security.Seatbelt},
+			Security: &Security{Landlock: cfg.Security.Landlock, Seccomp: cfg.Security.Seccomp, Seatbelt: cfg.Security.Seatbelt},
 			Logging:  &cfg.Logging,
 			Shutdown: &cfg.Shutdown,
 			Attach:   cfg.Attach,

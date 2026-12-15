@@ -36,7 +36,13 @@ var initSandboxCheck = func() sandbox.Report {
 	if runtime.GOOS == "darwin" {
 		return seatbelt.Check()
 	}
-	return landlock.Check()
+	report := landlock.Check()
+	if runtime.GOOS == "linux" && report.Supported && report.UsableABI >= landlock.DefaultMinimumABI {
+		if err := probeSeccomp(); err != nil {
+			return sandbox.Report{Platform: report.Platform, Backend: "seccomp", Reason: err.Error()}
+		}
+	}
+	return report
 }
 
 const defaultInitListen = "127.0.0.1:8080"
@@ -574,14 +580,17 @@ func initSandboxFor(goos string) initSandbox {
 	return initSandbox{section: landlockSection}
 }
 
-// doc renders the sandbox section of the generated configuration, or nil
-// for the default mode: a generated file states only what --sandbox
-// changed, and Landlock's minimum_abi is left to its default as well.
+// An explicit Linux mode covers both layers. Keep the defaults implicit
+// so a generated file never pins an old minimum Landlock ABI.
 func (s initSandbox) doc(mode string) map[string]any {
 	if mode == sandbox.ModeBestEffort {
 		return nil
 	}
-	return map[string]any{"mode": mode}
+	sections := map[string]any{s.section: map[string]string{"mode": mode}}
+	if s.section == landlockSection {
+		sections["seccomp"] = map[string]string{"mode": mode}
+	}
+	return sections
 }
 
 // preflight refuses to write a configuration this host could not then
@@ -600,7 +609,11 @@ func (s initSandbox) preflight(mode string, explicit bool, check func() sandbox.
 	}
 	report := check()
 	if !report.Supported {
-		return fmt.Errorf("%s required but unavailable: %s; use --sandbox best-effort to allow running without it", s.section, report.Reason)
+		backend := report.Backend
+		if backend == "" {
+			backend = s.section
+		}
+		return fmt.Errorf("%s required but unavailable: %s; use --sandbox best-effort to allow running without it", backend, report.Reason)
 	}
 	if s.section == landlockSection && report.UsableABI < landlock.DefaultMinimumABI {
 		return fmt.Errorf("landlock ABI %d is below the required minimum %d; use --sandbox best-effort to allow running without it", report.UsableABI, landlock.DefaultMinimumABI)
@@ -709,8 +722,8 @@ func renderInitConfig(args initArguments, policy config.BackendNetwork) ([]byte,
 	if networkDoc != nil {
 		security["backend_network"] = networkDoc
 	}
-	if sb := args.Sandbox.doc(args.SandboxMode); sb != nil {
-		security[args.Sandbox.section] = sb
+	for name, section := range args.Sandbox.doc(args.SandboxMode) {
+		security[name] = section
 	}
 
 	servers := make(map[string]any, len(args.Servers))

@@ -293,6 +293,15 @@ func TestInitPreflightSandbox(t *testing.T) {
 		}
 	})
 
+	t.Run("seccomp unavailable", func(t *testing.T) {
+		err := initSandboxFor("linux").preflight("required", true, func() sandbox.Report {
+			return sandbox.Report{Backend: "seccomp", Reason: "test probe failed"}
+		})
+		if err == nil || !strings.HasPrefix(err.Error(), "seccomp required but unavailable") {
+			t.Fatalf("wrong backend: %v", err)
+		}
+	})
+
 	t.Run("too-old required", func(t *testing.T) {
 		t.Parallel()
 		err := initSandboxFor("linux").preflight("required", false, func() sandbox.Report { return tooOldLandlockReport() })

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -19,6 +20,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == seccompProbeArg {
+		runSeccompProbe()
+	}
 	os.Exit(commandDispatch(os.Args))
 }
 
@@ -131,6 +135,11 @@ func configCmd(args []string) int {
 		}
 		system := isSystemConfig(origin, resolved)
 		warns, errs := acmeFindings(cfg, resolved, system, acmeRefusedForCgo, os.Getenv)
+		if runtime.GOOS == "linux" && cfg.Security.Seccomp.Mode == sandbox.ModeRequired {
+			if err := probeSeccomp(); err != nil {
+				errs = append(errs, fmt.Sprintf("security.seccomp.mode: required: %v", err))
+			}
+		}
 		warns = append(cfg.Warnings(), warns...)
 		for _, w := range warns {
 			fmt.Fprintf(os.Stderr, "mellomting: config check: warning: %s\n", w)
@@ -250,25 +259,41 @@ func sandboxCmd(args []string) int {
 	if report.Supported {
 		reason = fmt.Sprintf("usable ABI %d below minimum %d", report.UsableABI, minABI)
 	}
-	// The result is what `serve` would do on this host, which is the
-	// mode and the capability together: a host that can enforce a
-	// policy still enforces nothing when the mode says not to.
+	// Report both layers even if the first required one is unavailable.
+	code := 0
+	fmt.Printf("  %-18s ", report.Backend+" result:")
 	switch {
 	case mode == sandbox.ModeDisabled:
-		fmt.Println("  result:            not enforced (mode disabled)")
+		fmt.Println("not enforced (mode disabled)")
 	case ok && isLandlock:
-		fmt.Printf("  result:            ok (will enforce Landlock ABI %d)\n", report.UsableABI)
+		fmt.Printf("ok (will enforce Landlock ABI %d)\n", report.UsableABI)
 	case ok:
-		fmt.Println("  result:            ok (will enforce the Seatbelt profile)")
+		fmt.Println("ok (will enforce the Seatbelt profile)")
 	case mode == "":
-		fmt.Printf("  result:            report only (%s)\n", reason)
+		fmt.Printf("report only (%s)\n", reason)
 	case mode != sandbox.ModeRequired:
-		fmt.Printf("  result:            not enforced (%s)\n", reason)
+		fmt.Printf("not enforced (%s)\n", reason)
 	default:
-		fmt.Printf("  result:            FAIL (%s)\n", reason)
-		return 1
+		fmt.Printf("FAIL (%s)\n", reason)
+		code = 1
 	}
-	return 0
+	if report.Platform == "linux" {
+		secMode := cfg.Security.Seccomp.Mode
+		if secMode == "" {
+			secMode = sandbox.ModeBestEffort
+		}
+		if secMode == sandbox.ModeDisabled {
+			fmt.Println("  seccomp:           disabled")
+		} else if err := probeSeccomp(); err != nil {
+			fmt.Printf("  seccomp:           unavailable (%s, %v)\n", secMode, err)
+			if secMode == sandbox.ModeRequired {
+				code = 1
+			}
+		} else {
+			fmt.Printf("  seccomp:           allowlist (%s, TSYNC probe passed)\n", secMode)
+		}
+	}
+	return code
 }
 
 // keyCmd runs the offline key-management subcommands (PLAN §29). The daemon

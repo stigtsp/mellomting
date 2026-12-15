@@ -155,6 +155,7 @@ func applyDefaults(c *Config, dir string) {
 	sec := &c.Security
 	sec.BackendNetwork.Mode = cmp.Or(sec.BackendNetwork.Mode, "loopback-only")
 	sec.Landlock.Mode = cmp.Or(sec.Landlock.Mode, sandbox.ModeBestEffort)
+	sec.Seccomp.Mode = cmp.Or(sec.Seccomp.Mode, sandbox.ModeBestEffort)
 	sec.Seatbelt.Mode = cmp.Or(sec.Seatbelt.Mode, sandbox.ModeBestEffort)
 	sec.Landlock.MinimumABI = cmp.Or(sec.Landlock.MinimumABI, landlock.DefaultMinimumABI)
 
@@ -759,6 +760,11 @@ func validateSecurity(s *Security) []string {
 		errs = append(errs, fmt.Sprintf("security.landlock.minimum_abi: %d out of range 1..%d", l.MinimumABI, landlock.MaxABI))
 	}
 
+	switch s.Seccomp.Mode {
+	case sandbox.ModeRequired, sandbox.ModeBestEffort, sandbox.ModeDisabled:
+	default:
+		errs = append(errs, fmt.Sprintf("security.seccomp.mode: %q must be required, best-effort, or disabled", s.Seccomp.Mode))
+	}
 	switch s.Seatbelt.Mode {
 	case sandbox.ModeRequired, sandbox.ModeBestEffort, sandbox.ModeDisabled:
 	default:

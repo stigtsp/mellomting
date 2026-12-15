@@ -41,6 +41,7 @@ const (
 
 // GPUWatch holds the latest figures of each GPU of the host.
 type GPUWatch struct {
+	pid  int
 	mu   sync.Mutex
 	gpus map[int]gpuSeen
 	now  func() time.Time
@@ -52,6 +53,9 @@ type gpuSeen struct {
 }
 
 // Snapshot is every GPU reported in the last gpuStale, by index.
+// PID identifies the only child the connector may need to kill after startup.
+func (w *GPUWatch) PID() int { return w.pid }
+
 func (w *GPUWatch) Snapshot() []backendmetrics.GPU {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -125,7 +129,7 @@ func startGPUWatch(ctx context.Context, path string, log *slog.Logger) *GPUWatch
 		log.Warn("nvidia-smi did not start; no GPU figures", "error", err.Error())
 		return nil
 	}
-	w := &GPUWatch{gpus: make(map[int]gpuSeen), now: time.Now}
+	w := &GPUWatch{pid: cmd.Process.Pid, gpus: make(map[int]gpuSeen), now: time.Now}
 	go func() {
 		w.read(out)
 		err := cmd.Wait()

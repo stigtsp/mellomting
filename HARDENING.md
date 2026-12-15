@@ -78,8 +78,8 @@ narrower (below) and port 80 out of the proxy.
 
 ## Sandbox
 
-Linux uses Landlock; macOS uses Seatbelt. Both default to `best-effort`:
-apply the full policy when available, otherwise log a warning and continue.
+Linux uses Landlock and [seccomp](docs/SECCOMP.md). macOS uses Seatbelt.
+Each layer defaults to `best-effort` and warns independently on failure.
 Use `required` to refuse startup without confinement, or `disabled` to skip it.
 
 Check what the configured mode would do:
@@ -115,10 +115,15 @@ No execution rights are granted. From ABI 6 (Linux 6.12) Landlock also
 restricts signals and abstract Unix sockets to processes outside its domain;
 the `sandbox enforced` line reports `ipc_scoped`.
 
-From ABI 10, `udp_restricted` is true. Without runtime DNS the daemon
+The Linux release binary applies a syscall allowlist after Landlock.
+Set `security.seccomp.mode: required` to require it independently.
+A connectors-only edge without ACME or other dial targets cannot create
+new sockets under this filter, even on older kernels.
+
+From Landlock ABI 10, `udp_restricted` is true. Without runtime DNS the daemon
 gets no UDP grants. DNS permits an ephemeral local UDP port and sends
 to UDP port 53. TCP and UDP rules apply to **any address** on the allowed
-ports. Earlier ABIs leave UDP unrestricted. To require UDP confinement,
+ports. Earlier ABIs have no Landlock UDP checks. To require UDP confinement,
 set `security.landlock.mode: required` and `security.landlock.minimum_abi: 10`.
 
 Landlock requires ABI 4 (Linux 6.7) by default. Mellomting selects the

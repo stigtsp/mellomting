@@ -1,0 +1,9 @@
+//go:build !cgo
+
+package seccomp
+
+import "golang.org/x/sys/unix"
+
+const auditArch = unix.AUDIT_ARCH_AARCH64
+
+func nativeRules(m rules) {}

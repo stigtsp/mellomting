@@ -116,7 +116,7 @@ func runInitAttach(a initAttach, stdin *os.File) int {
 
 	doc := map[string]any{"version": 1, "attach": att}
 	if sb := a.sandbox.doc(a.sandboxMode); sb != nil {
-		doc["security"] = map[string]any{a.sandbox.section: sb}
+		doc["security"] = sb
 	}
 	rendered, err := yaml.Marshal(doc)
 	if err != nil {

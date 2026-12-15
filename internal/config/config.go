@@ -347,6 +347,7 @@ type Auth struct {
 type Security struct {
 	BackendNetwork BackendNetwork `yaml:"backend_network,omitempty"`
 	Landlock       Landlock       `yaml:"landlock"`
+	Seccomp        Seccomp        `yaml:"seccomp,omitempty"`
 	Seatbelt       Seatbelt       `yaml:"seatbelt,omitempty"`
 }
 
@@ -365,6 +366,11 @@ type BackendNetwork struct {
 type Landlock struct {
 	Mode       string `yaml:"mode"` // "required", "best-effort", or "disabled"
 	MinimumABI int    `yaml:"minimum_abi"`
+}
+
+// Seccomp controls the independent Linux post-start syscall allowlist.
+type Seccomp struct {
+	Mode string `yaml:"mode"`
 }
 
 // Seatbelt is the sandbox policy on macOS (PLAN §55), the counterpart

@@ -36,3 +36,5 @@ security:
 #    mode: best-effort
   landlock:
     mode: best-effort
+  seccomp:
+    mode: best-effort

@@ -2158,3 +2158,29 @@ func TestRoutingSessionAffinityOff(t *testing.T) {
 		t.Fatal("unknown routing key accepted")
 	}
 }
+
+func TestSeccompMode(t *testing.T) {
+	for _, base := range []string{validYAML, attachOnly} {
+		cfg, err := Parse([]byte(base))
+		if err != nil || cfg.Security.Seccomp.Mode != "best-effort" {
+			t.Fatalf("default seccomp: %+v, %v", cfg, err)
+		}
+		for _, mode := range []string{"required", "disabled", "best-effort", "allow-all"} {
+			raw := []byte(base + "\nsecurity:\n  seccomp:\n    mode: " + mode + "\n")
+			_, doc, err := ParseEffective(raw)
+			if mode == "allow-all" {
+				if err == nil || !strings.Contains(err.Error(), "security.seccomp.mode") {
+					t.Fatalf("invalid mode: %v", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Parse(doc)
+			if err != nil || got.Security.Seccomp.Mode != mode {
+				t.Fatalf("effective seccomp mode %s: %v\n%s", mode, err, doc)
+			}
+		}
+	}
+}

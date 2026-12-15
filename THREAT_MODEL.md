@@ -60,7 +60,9 @@ already in memory, anything the configured destination policy allows, and,
 when a backend or connector edge URL uses a hostname, the resolver.
 On Linux this grants read access to the resolver configuration directories,
 usually all of `/etc`. From Landlock ABI 10, DNS also permits ephemeral UDP
-binds and sends to port 53 on any host. Earlier ABIs leave UDP unrestricted.
+binds and sends to port 53 on any host. Earlier ABIs lack UDP port checks.
+The [seccomp allowlist](docs/SECCOMP.md) denies new UDP sockets without
+runtime DNS. It cannot restrict a permitted socket to a destination.
 With `tls.acme`, add the certificate and account keys in `storage_dir`
 (read, write, create and remove), TCP connect to the CA's port on any host
 (the TCP rule names a port; only the CA client's host check narrows it),
