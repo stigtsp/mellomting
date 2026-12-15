@@ -17,7 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -492,6 +494,37 @@ func TestRunInputIndependentOfPoll(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("q did not quit")
 	}
+}
+
+func TestRunTerminalInputEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   io.Reader
+		want error
+	}{
+		{"terminal closed", strings.NewReader(""), io.EOF},
+		{"terminal error", iotest.ErrReader(syscall.EIO), syscall.EIO},
+		{"quit after interrupted read", io.MultiReader(&interruptedOnce{}, strings.NewReader("q")), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			err := Run(ctx, hangingSource{make(chan struct{}, 1)}, term.FakeSession(io.Discard, 90, 24), Options{In: tc.in})
+			if !errors.Is(err, tc.want) || ctx.Err() != nil {
+				t.Fatalf("Run returned %v, context %v; want %v", err, ctx.Err(), tc.want)
+			}
+		})
+	}
+}
+
+type interruptedOnce struct{ interrupted bool }
+
+func (r *interruptedOnce) Read([]byte) (int, error) {
+	if r.interrupted {
+		return 0, io.EOF
+	}
+	r.interrupted = true
+	return 0, syscall.EINTR
 }
 
 // Colour on a terminal marks headings and attention only; the tables

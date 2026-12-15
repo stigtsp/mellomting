@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -59,7 +60,13 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	input := make(chan []byte, 32)
-	go readInput(ctx, opt.In, input)
+	var inputErr error
+	if opt.In != nil {
+		go func() {
+			inputErr = readInput(ctx, opt.In, input)
+			close(input)
+		}()
+	}
 	var results <-chan result
 	resize := make(chan os.Signal, 1)
 	term.NotifyResize(resize)
@@ -133,7 +140,8 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				return
 			case b, ok := <-input:
 				if !ok {
-					return // the terminal went away
+					err = fmt.Errorf("reading terminal input: %w", inputErr)
+					return
 				}
 				buf := append(rest, b...)
 				// Take everything already read, so a held key does not
@@ -142,7 +150,8 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 					select {
 					case b2, ok2 := <-input:
 						if !ok2 {
-							return
+							more = false
+							break
 						}
 						buf = append(buf, b2...)
 					default:
@@ -254,11 +263,7 @@ func describeFile(err error) string {
 }
 
 // readInput passes terminal input to Run until it fails.
-func readInput(ctx context.Context, in io.Reader, out chan<- []byte) {
-	if in == nil {
-		return // no terminal input: run until ctx ends
-	}
-	defer close(out)
+func readInput(ctx context.Context, in io.Reader, out chan<- []byte) error {
 	buf := make([]byte, 256)
 	for {
 		n, err := in.Read(buf)
@@ -266,11 +271,11 @@ func readInput(ctx context.Context, in io.Reader, out chan<- []byte) {
 			select {
 			case out <- bytes.Clone(buf[:n]):
 			case <-ctx.Done():
-				return
+				return ctx.Err()
 			}
 		}
-		if err != nil {
-			return
+		if err != nil && !errors.Is(err, syscall.EINTR) {
+			return err
 		}
 	}
 }
