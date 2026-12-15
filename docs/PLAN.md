@@ -2981,7 +2981,7 @@ from holding every slot against the CA's validators. In order:
 
 ## 68.4 Certificates
 
-One certificate per domain, each with its own ECDSA P-256 key, renewal time
+One certificate per domain, each with its own ECDSA P-384 key, renewal time
 and attempt record, so one broken name never blocks another. Each CSR has
 one DNS SAN and no CN. A new certificate is used only if it parses, its key
 matches and its only name is its domain; one whose validity starts in the
@@ -3052,12 +3052,17 @@ Encrypt's limits:
 - **Operator-class errors** (`unauthorized`, `rejectedIdentifier`, `caa`,
   `badCSR`, `externalAccountRequired`, `accountDeactivated`,
   `invalidContact`, `unsupportedContact`) go straight to the daily retry.
-- **Account.** The key is written before registering, and registration
+- **Account.** The ECDSA P-384 key is written before registering, and registration
   counts as an attempt. `accountDoesNotExist` (a reset private CA)
   re-registers once, inside the ceilings.
+- **Key migration.** P-256 certificates are due at startup, subject to
+  the same limits. Before using a P-256 account for issuance, stage a
+  P-384 key durably and use ACME `keyChange`. After an interruption,
+  check which key the CA recognizes before retrying. A stored P-256
+  order is superseded because a finalized CSR cannot change keys.
 - **Interrupted orders.** The order URL and the new certificate key are
   stored in `order.json` before finalizing, and the next attempt resumes
-  that order instead of placing another. A stored order is cleared only on
+  a P-384 order instead of placing another. A stored order is cleared only on
   a definite answer from the CA; one refused with rate limiting is kept,
   not replaced by a new order, and so is one the CA cannot answer (5xx, no
   response). One older than 7 days is given up.
@@ -3086,6 +3091,7 @@ address must work. `security.backend_network` governs backends only.
 <storage_dir>/
   <issuer>/              directory URL host (with a port other than 443), "-", a hash of host, port and path
     account.key          PEM
+    account.next.key     staged PEM during account rollover
     account.json         account URL
     <domain>/
       certificate.pem    chain

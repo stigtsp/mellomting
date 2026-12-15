@@ -3,6 +3,7 @@ package acme
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -117,6 +118,15 @@ func TestIssueOnFirstRun(t *testing.T) {
 	cert, meta, _, err := s.LoadCert("api.example.net")
 	if err != nil {
 		t.Fatalf("stored certificate: %v\n%s", err, e.logs)
+	}
+	account, _, err := s.LoadAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := account.(*ecdsa.PrivateKey)
+	leaf := cert.PrivateKey.(*ecdsa.PrivateKey)
+	if signer.Curve != elliptic.P384() || leaf.Curve != elliptic.P384() || signer.Equal(leaf) {
+		t.Fatal("want distinct P-384 account and certificate keys")
 	}
 	if got := served(t, m, "api.example.net"); string(got) != string(cert.Certificate[0]) {
 		t.Fatal("served certificate is not the stored one")

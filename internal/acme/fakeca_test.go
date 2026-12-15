@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -190,7 +191,13 @@ func (k jwk) public() (*ecdsa.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+	curve := elliptic.P384()
+	if k.Crv == "P-256" {
+		curve = elliptic.P256()
+	} else if k.Crv != "P-384" {
+		return nil, fmt.Errorf("unknown curve %q", k.Crv)
+	}
+	return ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
 }
 
 func newFakeCA(t *testing.T, clock *fakeClock) *fakeCA {
@@ -255,8 +262,12 @@ func (ca *fakeCA) set(f func()) {
 // issue signs a certificate for domain directly, for tests that start with
 // a stored certificate.
 func (ca *fakeCA) issue(domain string, notBefore, notAfter time.Time) (chainPEM, keyPEM []byte, leaf *x509.Certificate) {
+	return ca.issueCurve(domain, notBefore, notAfter, elliptic.P384())
+}
+
+func (ca *fakeCA) issueCurve(domain string, notBefore, notAfter time.Time, curve elliptic.Curve) (chainPEM, keyPEM []byte, leaf *x509.Certificate) {
 	ca.t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		ca.t.Fatal(err)
 	}
@@ -376,7 +387,7 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 	}
 	hb, _ := base64.RawURLEncoding.DecodeString(m.Protected)
 	var h jwsHeader
-	if err := json.Unmarshal(hb, &h); err != nil || h.Alg != "ES256" {
+	if err := json.Unmarshal(hb, &h); err != nil {
 		problem(w, http.StatusBadRequest, "malformed", "bad protected header")
 		return
 	}
@@ -404,9 +415,7 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "badPublicKey", "bad key")
 		return
 	}
-	sig, _ := base64.RawURLEncoding.DecodeString(m.Signature)
-	digest := sha256.Sum256([]byte(m.Protected + "." + m.Payload))
-	if len(sig) != 64 || !ecdsa.Verify(pub, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+	if !validJWS(m, h.Alg, pub) {
 		problem(w, http.StatusUnauthorized, "malformed", "bad signature")
 		return
 	}
@@ -415,6 +424,8 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/new-account":
 		ca.newAccount(w, key, payload)
+	case path == "/key-change":
+		ca.changeKey(w, acct, key, payload)
 	case path == "/new-order":
 		ca.newOrder(w, acct, payload)
 	case strings.HasPrefix(path, "/authz/"):
@@ -477,7 +488,71 @@ func (ca *fakeCA) post(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func validJWS(m jwsMsg, alg string, pub *ecdsa.PublicKey) bool {
+	data := []byte(m.Protected + "." + m.Payload)
+	var digest []byte
+	switch {
+	case alg == "ES256" && pub.Curve == elliptic.P256():
+		h := sha256.Sum256(data)
+		digest = h[:]
+	case alg == "ES384" && pub.Curve == elliptic.P384():
+		h := sha512.Sum384(data)
+		digest = h[:]
+	default:
+		return false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(m.Signature)
+	n := len(digest)
+	return err == nil && len(sig) == 2*n && ecdsa.Verify(pub, digest, new(big.Int).SetBytes(sig[:n]), new(big.Int).SetBytes(sig[n:]))
+}
+
+func (ca *fakeCA) changeKey(w http.ResponseWriter, acct string, old jwk, payload []byte) {
+	var inner jwsMsg
+	var header jwsHeader
+	var req struct {
+		Account string
+		OldKey  jwk
+	}
+	if err := json.Unmarshal(payload, &inner); err != nil {
+		ca.t.Error(err)
+		return
+	}
+	h, _ := base64.RawURLEncoding.DecodeString(inner.Protected)
+	b, _ := base64.RawURLEncoding.DecodeString(inner.Payload)
+	if json.Unmarshal(h, &header) != nil || header.JWK == nil || header.URL != ca.base+"/key-change" ||
+		json.Unmarshal(b, &req) != nil || req.Account != acct || req.OldKey != old {
+		problem(w, 400, "malformed", "invalid rollover")
+		return
+	}
+	next := *header.JWK
+	pub, err := next.public()
+	if err != nil || !validJWS(inner, header.Alg, pub) {
+		problem(w, 400, "malformed", "invalid inner signature")
+		return
+	}
+	ca.set(func() {
+		delete(ca.byThumb, old.thumbprint())
+		ca.byThumb[next.thumbprint()] = acct
+		ca.accounts[acct] = next
+	})
+	w.WriteHeader(http.StatusOK)
+}
+
 func (ca *fakeCA) newAccount(w http.ResponseWriter, key jwk, payload []byte) {
+	var req struct{ OnlyReturnExisting bool }
+	if json.Unmarshal(payload, &req) == nil && req.OnlyReturnExisting {
+		ca.mu.Lock()
+		u := ca.byThumb[key.thumbprint()]
+		ok := u != "" && ca.accounts[u] == key
+		ca.mu.Unlock()
+		if !ok {
+			problem(w, 400, "accountDoesNotExist", "no such account")
+			return
+		}
+		w.Header().Set("Location", u)
+		writeJSON(w, http.StatusOK, map[string]string{"status": "valid"})
+		return
+	}
 	if ca.eabKey != nil {
 		if err := ca.checkEAB(payload, key); err != nil {
 			problem(w, http.StatusUnauthorized, "externalAccountRequired", err.Error())

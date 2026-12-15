@@ -21,6 +21,8 @@ package integration
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -63,6 +65,7 @@ func TestPebbleObtainAndServe(t *testing.T) {
 	p := startPebble(t, pebbleOpts{validity: longValidity})
 	const domain = "obtain.mellomting.test"
 	d := newACMEDaemon(t, p, domain)
+	key := d.clientKey()
 	run := d.start()
 	run.waitRecord(t, "acme certificate obtained", domain, 1, obtainWait)
 
@@ -71,12 +74,15 @@ func TestPebbleObtainAndServe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("served chain does not verify against Pebble's root: %v", err)
 	}
+	if key, ok := leaf.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P384() {
+		t.Fatal("expected an ECDSA P-384 certificate")
+	}
 	if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != domain || leaf.Subject.CommonName != "" {
 		t.Fatalf("certificate names: SAN %v CN %q, want only %s", leaf.DNSNames, leaf.Subject.CommonName, domain)
 	}
 	ka := dialKeepAlive(t, d.addr, domain, roots)
-	if err := ka.ping(); err != nil {
-		t.Fatalf("GET /healthz over the ACME certificate: %v", err)
+	if err := ka.ping(key); err != nil {
+		t.Fatalf("GET /v1/models over the ACME certificate: %v", err)
 	}
 }
 
@@ -87,6 +93,7 @@ func TestPebbleRenewTwice(t *testing.T) {
 	p := startPebble(t, pebbleOpts{validity: shortValidity})
 	const domain = "renew.mellomting.test"
 	d := newACMEDaemon(t, p, domain)
+	key := d.clientKey()
 	run := d.start()
 	rec := run.waitRecord(t, "acme certificate obtained", domain, 1, obtainWait)
 	t.Logf("first certificate: renew_at %v", rec["renew_at"])
@@ -106,7 +113,7 @@ func TestPebbleRenewTwice(t *testing.T) {
 		if run.exited() {
 			t.Fatalf("serve exited: %s", run.stderr())
 		}
-		if err := ka.ping(); err != nil {
+		if err := ka.ping(key); err != nil {
 			t.Fatalf("keep-alive connection dropped after %d renewals: %v", len(serials)-1, err)
 		}
 		leaf, err := servedCert(d.addr, domain, roots, time.Time{})
@@ -582,6 +589,17 @@ func newACMEDaemon(t *testing.T, p *pebble, domains ...string) *acmeDaemon {
 	return d
 }
 
+// Pre-authentication responses close the connection, so testing reuse
+// across renewals requires an authenticated route.
+func (d *acmeDaemon) clientKey() string {
+	d.t.Helper()
+	code, key, stderr := runCmd(d.t, d.bin, d.dir, 30*time.Second, "key", "create", "tlsclient", "--config", d.cfg, "--models", "qwen3.8-27b")
+	if code != 0 {
+		d.t.Fatalf("key create exit %d: %s", code, stderr)
+	}
+	return strings.TrimSpace(key)
+}
+
 func (d *acmeDaemon) start() *acmeProc {
 	d.t.Helper()
 	return startACMEProc(d.t, d.dir, nil, d.bin, "serve", "--config", d.cfg)
@@ -756,9 +774,9 @@ func dialKeepAlive(t *testing.T, addr, domain string, roots *x509.CertPool) *kee
 	return &keepAlive{conn: conn, br: bufio.NewReader(conn), host: domain}
 }
 
-func (k *keepAlive) ping() error {
+func (k *keepAlive) ping(key string) error {
 	_ = k.conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := fmt.Fprintf(k.conn, "GET /healthz HTTP/1.1\r\nHost: %s\r\n\r\n", k.host); err != nil {
+	if _, err := fmt.Fprintf(k.conn, "GET /v1/models HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n\r\n", k.host, key); err != nil {
 		return err
 	}
 	resp, err := http.ReadResponse(k.br, nil)

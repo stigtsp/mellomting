@@ -103,11 +103,20 @@ func namesExactly(leaf *x509.Certificate, domain string) bool {
 		len(leaf.IPAddresses) == 0 && len(leaf.EmailAddresses) == 0 && len(leaf.URIs) == 0
 }
 
-// encodeKey writes a key as PKCS#8 PEM. Every key Mellomting keeps, the
-// account's and each certificate's, is ECDSA P-256.
+// P-256 remains readable during account rollover and for the serving
+// certificate saved as a fallback while a new chain is not yet valid.
+func supportedKey(k *ecdsa.PrivateKey) bool {
+	return k != nil && (k.Curve == elliptic.P384() || k.Curve == elliptic.P256())
+}
+
+func legacyKey(k any) bool {
+	key, ok := k.(*ecdsa.PrivateKey)
+	return ok && key.Curve == elliptic.P256()
+}
+
 func encodeKey(k any) ([]byte, error) {
-	if ek, ok := k.(*ecdsa.PrivateKey); !ok || ek.Curve != elliptic.P256() {
-		return nil, errors.New("key is not ECDSA P-256")
+	if ek, ok := k.(*ecdsa.PrivateKey); !ok || !supportedKey(ek) {
+		return nil, errors.New("key is not ECDSA P-384 or P-256")
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(k)
 	if err != nil {
@@ -163,8 +172,8 @@ func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	ek, ok := k.(*ecdsa.PrivateKey)
-	if !ok || ek.Curve != elliptic.P256() {
-		return nil, errors.New("not an ECDSA P-256 key")
+	if !ok || !supportedKey(ek) {
+		return nil, errors.New("key is not ECDSA P-384 or P-256")
 	}
 	return ek, nil
 }

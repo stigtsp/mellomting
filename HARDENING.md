@@ -44,9 +44,17 @@ Certificates and keys are loaded before sandbox activation. They must be
 regular files no larger than 1 MiB; the final path component cannot be a
 symlink. Private keys must have restricted permissions.
 
-Prefer an ECDSA P-256 certificate: nothing bounds the rate of TLS
-handshakes, and an RSA handshake costs the server several times the CPU.
-ACME already issues P-256 certificates.
+Mellomting generates separate ECDSA P-384 keys for the ACME account and
+each certificate. On upgrade, a P-256 certificate becomes due immediately.
+The daemon keeps serving it until the replacement is valid. Order limits
+and backoff still apply. Static certificates are unchanged.
+
+The first ACME attempt with a P-256 account uses the CA's `keyChange`
+endpoint. A CA without rollover support blocks issuance for that account.
+Keep the entire issuer directory together, including `account.next.key`
+during rollover. After the CA accepts the change, the old account key
+cannot authorize requests. Older P-256-only binaries cannot load the new
+account key.
 
 `server.tls.acme` obtains and renews certificates over HTTP-01 instead. It
 changes the listener, process privileges, and outbound network policy:

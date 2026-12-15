@@ -477,9 +477,9 @@ func TestAccountRoundTrip(t *testing.T) {
 func TestAccountKeyRejections(t *testing.T) {
 	s := openTestStore(t, t.TempDir(), "a.example")
 	var _ crypto.Signer = (*ecdsa.PrivateKey)(nil)
-	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	if err := s.SaveAccountKey(p384); err == nil {
-		t.Error("P-384 key saved")
+	p521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err := s.SaveAccountKey(p521); err == nil {
+		t.Error("P-521 key saved")
 	}
 	// A key that is not ECDSA must not be read back.
 	if err := os.WriteFile(filepath.Join(s.root, "account.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")}), 0o600); err != nil {

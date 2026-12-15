@@ -203,7 +203,10 @@ func NewManager(cfg Config) (*Manager, error) {
 			missing = append(missing, d)
 			continue
 		}
-		if meta.RenewAt.IsZero() {
+		if legacyKey(cert.PrivateKey) {
+			// Bring renewal forward without bypassing persisted limits.
+			meta.RenewAt = now
+		} else if meta.RenewAt.IsZero() {
 			meta.RenewAt = RenewalTime(cert.Leaf.NotBefore, cert.Leaf.NotAfter, meta.ARI, m.rnd)
 		}
 		if recovered != nil {
@@ -552,7 +555,7 @@ func (m *Manager) ensureAccount(ctx context.Context) (acme.Account, error) {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return acme.Account{}, localf("storage: account key: %w", err)
 		}
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return acme.Account{}, err
 		}
@@ -560,6 +563,9 @@ func (m *Manager) ensureAccount(ctx context.Context) (acme.Account, error) {
 			return acme.Account{}, localf("storage: saving the account key: %w", err)
 		}
 		key = k
+	}
+	if legacyKey(key) {
+		return m.rollAccount(ctx, acme.Account{PrivateKey: key, Location: accountURL})
 	}
 	if accountURL != "" {
 		a := acme.Account{PrivateKey: key, Location: accountURL}
@@ -658,7 +664,7 @@ func (m *Manager) order(ctx, parent context.Context, d string, old *tls.Certific
 		}
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -726,6 +732,11 @@ var errNotResumable = localf("stored order cannot be resumed")
 func (m *Manager) resume(ctx, parent context.Context, d string, old *tls.Certificate, acct acme.Account) (res *issued, err error, done bool) {
 	so, ok := m.store.LoadOrder(d)
 	if !ok {
+		return nil, nil, false
+	}
+	// An old CSR cannot be changed once finalized. Leave the stored
+	// key available for crash recovery until a new order replaces it.
+	if k, err := parseKey(so.Key); err == nil && legacyKey(k) {
 		return nil, nil, false
 	}
 	if m.now().Sub(so.Created) > maxOrderAge {
@@ -975,7 +986,7 @@ func (m *Manager) refreshARI(ctx context.Context, d string) {
 	m.mu.Lock()
 	st := m.state[d]
 	cert := st.cert
-	skip := cert == nil || now.Before(st.nextARI)
+	skip := cert == nil || legacyKey(cert.PrivateKey) || now.Before(st.nextARI)
 	m.mu.Unlock()
 	if skip {
 		return
