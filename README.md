@@ -93,8 +93,9 @@ In an OpenAI-compatible client, use
 list. Mellomting discovers models during service, so the backend can be
 offline when you run `init`.
 
-To use [Claude Code](docs/COMPATIBILITY.md#claude-code), choose a backend
-that serves the Anthropic Messages API and supports tool use.
+For coding agents, choose a model with tool support. [Claude Code](contrib/README.md#claude-code)
+requires Anthropic Messages. [Codex](contrib/README.md#codex), including
+`codex --oss`, requires the OpenAI Responses API.
 
 ## Connect inference hosts to a public host
 
@@ -152,7 +153,7 @@ in the same client model list, subject to the key's grants.
   [launchd on macOS](docs/OPERATIONS.md#macos-with-launchd), or the
   [Debian package](docs/OPERATIONS.md#debian-package).
 - Configure [static TLS or Let’s Encrypt](docs/CONFIGURATION.md#listener-and-tls).
-- Use it from opencode, pi, maki or Codex:
+- Use it from Claude Code, Codex, opencode, pi or maki:
   [Coding agent integrations](contrib/README.md).
 
 ## Documentation

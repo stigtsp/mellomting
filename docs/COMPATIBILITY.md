@@ -25,21 +25,8 @@ Anthropic Messages API and supports tool use. Mellomting forwards native
 Messages requests. A backend serving only OpenAI Chat Completions cannot
 handle them. For attached models, upgrade both the edge and connector.
 
-Set `API_KEY` to a Mellomting client key. Replace the host and `lab/coder`
-below. Claude Code appends `/v1/messages` to the base URL.
-
-```sh
-export ANTHROPIC_BASE_URL=https://mellomting.example.org
-export ANTHROPIC_AUTH_TOKEN="$API_KEY"
-export ANTHROPIC_MODEL=lab/coder
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="$ANTHROPIC_MODEL"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"
-export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
-claude
-```
-
-The last three settings direct background tasks and model aliases to
-the same public model. Avoid setting a conflicting `ANTHROPIC_API_KEY`.
+[Configure Claude Code](../contrib/README.md#claude-code) with the proxy root URL.
+Claude Code appends `/v1/messages` itself.
 Mellomting accepts either bearer or `x-api-key` authentication and strips
 both credentials before applying the backend's configured bearer token.
 
@@ -54,6 +41,17 @@ For generation, Mellomting includes cache reads and writes in input tokens
 and counts reads as cache hits. It combines the stream's initial input
 counts with the latest cumulative output count from `message_delta`.
 A stream ending before that count arrives has unknown usage.
+
+## Codex
+
+[Codex profiles and `codex --oss`](../contrib/README.md#codex) use the same
+authenticated provider. The installer reads `GET /v1/models`. Inference
+requires a backend that streams `POST /v1/responses` and supports tools.
+A model appearing in the list does not guarantee Responses support.
+
+The built-in Ollama and LM Studio providers probe `/v1/models` without a
+key. Mellomting returns 401. Use the installed `mellomting-<id>` provider
+to send the client key with requests.
 
 ## Request fields
 
