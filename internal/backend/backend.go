@@ -482,7 +482,7 @@ func dialError(err error) error {
 }
 
 // Request is one sanitized outbound request (PLAN §18). Headers must be
-// pass-through only (User-Agent, Accept, Content-Type); Mellomting-owned
+// allow-listed by the proxy; Mellomting-owned
 // headers (Host, Authorization, X-Api-Key, *Forwarded*) are never part of
 // a Request.
 type Request struct {
@@ -491,9 +491,10 @@ type Request struct {
 	Body   []byte
 	// RetainBody holds the request byte budget for one outgoing body until
 	// the transport closes it. Rewinds receive independent holds.
-	RetainBody func() func()
-	Headers    map[string][]string
-	Stream     bool
+	RetainBody    func() func()
+	Headers       map[string][]string
+	Stream        bool
+	AnthropicBeta bool // only the literal beta=true query, never client credentials
 	// Admitted, when set, is called once this request holds a backend
 	// concurrency slot and is about to be sent upstream. Waiting for a
 	// slot and waiting for the model are both "slow" from outside and
@@ -671,6 +672,9 @@ func (c *Client) send(ctx context.Context, req Request) (*http.Response, error) 
 	}
 	u := &url.URL{Scheme: c.base.Scheme, Host: c.base.Host, Path: path}
 
+	if req.AnthropicBeta {
+		u.RawQuery = "beta=true"
+	}
 	outReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), bytes.NewReader(req.Body))
 	if err != nil {
 		return nil, ErrConnect

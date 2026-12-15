@@ -404,11 +404,13 @@ func routeBody(s *Server, w http.ResponseWriter, r *http.Request, remote string)
 
 // postRoutes is the complete set of fixed POST inference paths (PLAN §11.1).
 var postRoutes = map[string]func(*proxy.Proxy, *proxy.Req){
-	"/v1/chat/completions": (*proxy.Proxy).ChatCompletions,
-	"/v1/completions":      (*proxy.Proxy).Completions,
-	"/v1/embeddings":       (*proxy.Proxy).Embeddings,
-	"/v1/systemone":        (*proxy.Proxy).Decide,
-	"/v1/responses":        (*proxy.Proxy).ResponsesCreate,
+	"/v1/messages":              (*proxy.Proxy).Messages,
+	"/v1/messages/count_tokens": (*proxy.Proxy).CountMessageTokens,
+	"/v1/chat/completions":      (*proxy.Proxy).ChatCompletions,
+	"/v1/completions":           (*proxy.Proxy).Completions,
+	"/v1/embeddings":            (*proxy.Proxy).Embeddings,
+	"/v1/systemone":             (*proxy.Proxy).Decide,
+	"/v1/responses":             (*proxy.Proxy).ResponsesCreate,
 }
 
 func (s *Server) serveInference(q *proxy.Req) {

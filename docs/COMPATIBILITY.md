@@ -4,6 +4,8 @@
 
 ```text
 POST /v1/chat/completions
+POST /v1/messages
+POST /v1/messages/count_tokens
 POST /v1/completions
 POST /v1/embeddings
 POST /v1/responses
@@ -15,6 +17,43 @@ GET  /v1/models
 
 Other routes, including backend admin endpoints, are not forwarded.
 `/v1/models` lists the public models available to the authenticated key.
+
+## Claude Code
+
+Choose a public model from `GET /v1/models` whose backend serves the
+Anthropic Messages API and supports tool use. Mellomting forwards native
+Messages requests. A backend serving only OpenAI Chat Completions cannot
+handle them. For attached models, upgrade both the edge and connector.
+
+Set `API_KEY` to a Mellomting client key. Replace the host and `lab/coder`
+below. Claude Code appends `/v1/messages` to the base URL.
+
+```sh
+export ANTHROPIC_BASE_URL=https://mellomting.example.org
+export ANTHROPIC_AUTH_TOKEN="$API_KEY"
+export ANTHROPIC_MODEL=lab/coder
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$ANTHROPIC_MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
+claude
+```
+
+The last three settings direct background tasks and model aliases to
+the same public model. Avoid setting a conflicting `ANTHROPIC_API_KEY`.
+Mellomting accepts either bearer or `x-api-key` authentication and strips
+both credentials before applying the backend's configured bearer token.
+
+Both Messages routes forward `anthropic-version`, `anthropic-beta` and
+the literal `?beta=true` query. Tool definitions, tool results and SSE
+content blocks pass through. Proxy errors retain the OpenAI error
+envelope. See the [Claude Code gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol).
+
+`POST /v1/messages/count_tokens` requires backend support. It checks model
+access and request limits, rejects streaming and charges no tokens.
+For generation, Mellomting includes cache reads and writes in input tokens
+and counts reads as cache hits. It combines the stream's initial input
+counts with the latest cumulative output count from `message_delta`.
+A stream ending before that count arrives has unknown usage.
 
 ## Request fields
 
@@ -35,7 +74,7 @@ return its own model name.
 | Endpoint | Request field |
 | --- | --- |
 | Chat Completions | `max_completion_tokens` or `max_tokens` |
-| Completions | `max_tokens` |
+| Completions and Anthropic Messages | `max_tokens` |
 | Responses | `max_output_tokens` |
 
 Requests above the cap receive HTTP 400 with code `output_limit_exceeded`.

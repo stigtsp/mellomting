@@ -93,6 +93,9 @@ In an OpenAI-compatible client, use
 list. Mellomting discovers models during service, so the backend can be
 offline when you run `init`.
 
+To use [Claude Code](docs/COMPATIBILITY.md#claude-code), choose a backend
+that serves the Anthropic Messages API and supports tool use.
+
 ## Connect inference hosts to a public host
 
 Clients connect to Mellomting on a public host. Each inference host behind

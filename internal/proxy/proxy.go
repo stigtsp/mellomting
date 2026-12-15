@@ -84,12 +84,11 @@ type operation struct {
 // carries an output cap (PLAN §36).
 func (o operation) generative() bool { return o.capField != "" }
 
-// consumesUsage reports whether the usage block in a response counts
-// tokens this request consumed. Retrieval and cancellation return an
-// existing response's cumulative usage, which was logged and accounted
-// when it was generated, so for them no usage is extracted at all: the
-// request log, the usage record, and quota replay then agree.
-func (o operation) consumesUsage() bool { return o.route == routeByModel }
+func (o operation) anthropic() bool { return o == opMessages || o == opCountTokens }
+
+// Counting a prompt only estimates its size. Retrieval and cancellation
+// return usage already charged when the response was generated.
+func (o operation) consumesUsage() bool { return o.route == routeByModel && o != opCountTokens }
 
 // serves reports whether a model of type mt may be served here. An
 // attached model has no type (""): its server's model list does not say
@@ -116,12 +115,14 @@ func (o operation) typeMismatch() *apiError {
 }
 
 var (
-	opChat       = operation{path: "/v1/chat/completions", method: "POST", route: routeByModel, endpoint: "chat.completions", modelType: "generation", capField: "max_completion_tokens", altCapField: "max_tokens"}
-	opLegacy     = operation{path: "/v1/completions", method: "POST", route: routeByModel, endpoint: "completions", modelType: "generation", capField: "max_tokens"}
-	opEmbed      = operation{path: "/v1/embeddings", method: "POST", route: routeByModel, endpoint: "embeddings", modelType: "embedding"}
-	opResp       = operation{path: "/v1/responses", method: "POST", route: routeByModel, capture: true, endpoint: "responses", modelType: "generation", capField: "max_output_tokens"}
-	opRespGet    = operation{path: "/v1/responses", method: "GET", route: routeByResponseID, endpoint: "responses", modelType: "generation"}
-	opRespCancel = operation{path: "/v1/responses", method: "POST", route: routeByResponseID, endpoint: "responses", modelType: "generation"}
+	opMessages    = operation{path: "/v1/messages", method: "POST", route: routeByModel, endpoint: "messages", modelType: "generation", capField: "max_tokens"}
+	opCountTokens = operation{path: "/v1/messages/count_tokens", method: "POST", route: routeByModel, endpoint: "messages.count_tokens", modelType: "generation"}
+	opChat        = operation{path: "/v1/chat/completions", method: "POST", route: routeByModel, endpoint: "chat.completions", modelType: "generation", capField: "max_completion_tokens", altCapField: "max_tokens"}
+	opLegacy      = operation{path: "/v1/completions", method: "POST", route: routeByModel, endpoint: "completions", modelType: "generation", capField: "max_tokens"}
+	opEmbed       = operation{path: "/v1/embeddings", method: "POST", route: routeByModel, endpoint: "embeddings", modelType: "embedding"}
+	opResp        = operation{path: "/v1/responses", method: "POST", route: routeByModel, capture: true, endpoint: "responses", modelType: "generation", capField: "max_output_tokens"}
+	opRespGet     = operation{path: "/v1/responses", method: "GET", route: routeByResponseID, endpoint: "responses", modelType: "generation"}
+	opRespCancel  = operation{path: "/v1/responses", method: "POST", route: routeByResponseID, endpoint: "responses", modelType: "generation"}
 	// opDecide serves decision models (SYSTEMONE_PLAN §D1). It has no
 	// capField, so it is non-generative: no output cap, no stream-usage
 	// injection, and "stream": true is refused before anything is
@@ -255,6 +256,12 @@ func (p *Proxy) CloseAccounting() {
 
 // Draining reports whether new inferences are rejected.
 func (p *Proxy) Draining() bool { return p.draining.Load() }
+
+// Messages forwards native Anthropic requests to the selected generation backend.
+func (p *Proxy) Messages(q *Req) { p.dispatch(q, opMessages) }
+
+// CountMessageTokens asks the same backend API for a prompt size estimate.
+func (p *Proxy) CountMessageTokens(q *Req) { p.dispatch(q, opCountTokens) }
 
 // ChatCompletions implements POST /v1/chat/completions (PLAN §11.1).
 func (p *Proxy) ChatCompletions(q *Req) { p.dispatch(q, opChat) }
@@ -416,6 +423,13 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 	defer ucancel()
 
 	headers := passthroughHeaders(q.R)
+	if o.anthropic() {
+		for _, name := range []string{"Anthropic-Version", "Anthropic-Beta"} {
+			if values := q.R.Header.Values(name); len(values) != 0 {
+				headers[name] = values
+			}
+		}
+	}
 	if t.fields != nil || len(t.body) > 0 {
 		headers["Content-Type"] = []string{"application/json"}
 	}
@@ -532,12 +546,13 @@ func (p *Proxy) forward(q *Req, o operation, t target, out *result, live *inflig
 		attemptStart := time.Now()
 		var admittedAt time.Time
 		res, err := client.Forward(uctx, backend.Request{
-			Method:     o.method,
-			Path:       t.path,
-			Body:       bd,
-			RetainBody: reservation.retain,
-			Headers:    attemptHeaders,
-			Stream:     t.stream,
+			Method:        o.method,
+			Path:          t.path,
+			AnthropicBeta: o.anthropic() && q.R.URL.RawQuery == "beta=true",
+			Body:          bd,
+			RetainBody:    reservation.retain,
+			Headers:       attemptHeaders,
+			Stream:        t.stream,
 			// The slot is held: what follows is the model thinking,
 			// not this daemon queueing.
 			Admitted: func() {
@@ -635,7 +650,12 @@ func (p *Proxy) deliver(q *Req, o operation, t target, out *result, live *inflig
 	out.class = "ok"
 
 	if o.consumesUsage() {
-		usage := accounting.ParseUsage(res.BodyBytes)
+		var usage accounting.Usage
+		if o == opMessages {
+			usage = accounting.ParseMessageUsage(res.BodyBytes)
+		} else {
+			usage = accounting.ParseUsage(res.BodyBytes)
+		}
 		out.usage, out.usageStatus = usage, accounting.StatusOf(usage)
 		out.reservation = t.reservation
 	}
@@ -753,7 +773,7 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 		case errors.Is(err, errModelNotString):
 			return t, &errModelType
 		}
-		// OpenAI never streams non-generative endpoints (FIX-03/N3):
+		// Non-generative endpoints cannot stream (FIX-03/N3):
 		// accepting "stream": true here would otherwise let a misrouted
 		// SSE response charge zero tokens. Fail closed with a 4xx before
 		// any accounting or forwarding happens.
@@ -832,7 +852,7 @@ func (p *Proxy) resolveTarget(q *Req, o operation, body []byte) (target, *apiErr
 // before the retry budget; the model field is rewritten per attempt
 // later.
 func (p *Proxy) prepare(q *Req, o operation, t *target) *apiError {
-	if o.route != routeByModel {
+	if !o.consumesUsage() {
 		return nil
 	}
 
@@ -981,6 +1001,7 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 	writeDeadlineUsable := true
 
 	parser := newSSEParser(res.Body)
+	var messageUsage accounting.MessageStream
 
 	// Canceling the upstream HTTP request interrupts a blocked response-body
 	// read. An expired timer ends this stream and is never reused.
@@ -1031,7 +1052,12 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 		// Capture token usage (PLAN §37-38) and swallow the synthetic
 		// final usage-only chunk when it was injected on the client's
 		// behalf (PLAN §38) so the client sees no semantic change.
-		if len(data) > 0 {
+		if o == opMessages {
+			if u := messageUsage.Observe(data); u.Present {
+				*usage = u
+				live.Tokens(u.Total)
+			}
+		} else if len(data) > 0 {
 			u, reported := accounting.ParseStreamChunk(data)
 			suppress := injectedUsage && reported && emptyChoices(data)
 			if suppress {

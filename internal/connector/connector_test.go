@@ -67,6 +67,20 @@ func fakeBackend(t *testing.T, ids ...string) *httptest.Server {
 				data = append(data, map[string]string{"id": id, "object": "model"})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		case "/v1/messages", "/v1/messages/count_tokens":
+			var req struct {
+				Model string `json:"model"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "beta=true" {
+				http.Error(w, "invalid relay", 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/messages/count_tokens" {
+				fmt.Fprint(w, `{"input_tokens":5}`)
+				return
+			}
+			fmt.Fprintf(w, `{"type":"message","model":%q,"usage":{"input_tokens":5,"output_tokens":1}}`, req.Model)
 		case "/v1/chat/completions":
 			if r.Header.Get("Authorization") != "" {
 				http.Error(w, "credential leaked to backend", http.StatusBadRequest)
@@ -298,6 +312,25 @@ func TestConnectorAttachServesNamespacedModels(t *testing.T) {
 	// ACL: carol may not use lab/ models; unknown and denied read alike.
 	if code, _ := e.do(t, "POST", "/v1/chat/completions", "carol", chat("lab/m1", false)); code != 404 {
 		t.Fatalf("carol chat: got %d, want 404", code)
+	}
+}
+
+func TestConnectorMessages(t *testing.T) {
+	e := newEdge(t, config.Connectors{}, map[string]auth.Key{
+		"gpu":   {Connector: "lab"},
+		"alice": {Models: []string{"lab/*"}},
+	})
+	be := fakeBackend(t, "coder")
+	e.runConnector(t, "gpu", be.URL)
+	waitFor(t, "model to register", func() bool { return e.router.Has("lab/coder") })
+	for path, want := range map[string]string{
+		"/v1/messages?beta=true":              `"model":"coder"`,
+		"/v1/messages/count_tokens?beta=true": `{"input_tokens":5}`,
+	} {
+		code, body := e.do(t, "POST", path, "alice", chat("lab/coder", false))
+		if code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
 	}
 }
 

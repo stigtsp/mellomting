@@ -12,6 +12,12 @@ func TestRelayableRoutes(t *testing.T) {
 		want           bool
 	}{
 		{"GET", "/v1/models", true},
+		{"POST", "/v1/messages", true},
+		{"POST", "/v1/messages?beta=true", true},
+		{"POST", "/v1/messages/count_tokens", true},
+		{"POST", "/v1/messages?beta=true&key=secret", false},
+		{"GET", "/v1/messages", false},
+		{"POST", "/v1/messages/batches", false},
 		{"POST", "/v1/chat/completions", true},
 		{"POST", "/v1/completions", true},
 		{"POST", "/v1/embeddings", true},

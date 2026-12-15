@@ -250,6 +250,10 @@ func run(t *testing.T, p *Proxy, method, path, body string, key *auth.Key) *http
 	w := httptest.NewRecorder()
 	q := &Req{W: w, R: r, Key: key, RequestID: "req_test", Remote: "127.0.0.1"}
 	switch {
+	case method == http.MethodPost && path == "/v1/messages":
+		p.Messages(q)
+	case method == http.MethodPost && path == "/v1/messages/count_tokens":
+		p.CountMessageTokens(q)
 	case method == http.MethodPost && path == "/v1/chat/completions":
 		p.ChatCompletions(q)
 	case method == http.MethodPost && path == "/v1/completions":
@@ -553,6 +557,8 @@ func TestResolveTargetModelTypeAllowList(t *testing.T) {
 		op   operation
 	}{
 		{"chat", opChat},
+		{"messages", opMessages},
+		{"count_tokens", opCountTokens},
 		{"completions", opLegacy},
 		{"embeddings", opEmbed},
 		{"responses", opResp},

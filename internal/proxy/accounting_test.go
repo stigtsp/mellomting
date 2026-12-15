@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mellomting/internal/testsupport"
 	"net/http"
@@ -1320,5 +1321,59 @@ func TestOutputCapSharedByChoices(t *testing.T) {
 	fields := map[string]json.RawMessage{"n": json.RawMessage(`3`)}
 	if res, _, err := prepareOutbound(fields, opChat, 100, false, false, 0); err != nil || res != 99 {
 		t.Fatalf("reservation = %d, %v; want 99 (3 x 33)", res, err)
+	}
+}
+
+func TestMessagesUsage(t *testing.T) {
+	const counts = `"input_tokens":5,"cache_read_input_tokens":7,"cache_creation_input_tokens":3`
+	const start = "event: message_start\ndata: " + `{"type":"message_start","message":{"usage":{` + counts + `,"output_tokens":1}}}` + "\n\n"
+	const stream = start +
+		"event: content_block_delta\ndata: " + `{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}` + "\n\n" +
+		"event: message_delta\ndata: " + `{"type":"message_delta","usage":{"output_tokens":2}}` + "\n\n" +
+		"event: message_delta\ndata: " + `{"type":"message_delta","usage":{"output_tokens":4}}` + "\n\n" +
+		"event: message_stop\ndata: " + `{"type":"message_stop"}` + "\n\n"
+	for _, tc := range []struct {
+		name, path, reply string
+		stream            bool
+		status            accounting.UsageStatus
+		charged           int64
+	}{
+		{"buffered", "/v1/messages", `{"type":"message","usage":{` + counts + `,"output_tokens":4}}`, false, accounting.UsageExact, 19},
+		{"stream", "/v1/messages", stream, true, accounting.UsageExact, 19},
+		{"interrupted", "/v1/messages", start, true, accounting.UsageUnknown, 42},
+		{"estimate", "/v1/messages/count_tokens", `{"input_tokens":15}`, false, accounting.UsageNone, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeVLLM(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				io.WriteString(w, tc.reply)
+			})
+			writer, path := tmpWriter(t)
+			p := newAccountingProxy(t, f, accounting.NewQuota(), writer)
+			p.cfg.Accounting.UnknownUsageReservation = 42
+			key := testKey()
+			if tc.status == accounting.UsageNone {
+				key.Limits.TokensPerDay = 1
+			}
+			w := run(t, p, "POST", tc.path, fmt.Sprintf(`{"model":"gen-1","stream":%t}`, tc.stream), key)
+			p.CloseAccounting()
+			if w.Code != 200 || w.Body.String() != tc.reply {
+				t.Fatalf("reply %d %s", w.Code, w.Body.String())
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if bytes.Contains(f.lastBody, []byte("stream_options")) {
+				t.Error("injected OpenAI stream options")
+			}
+			recs := readRecords(t, path)
+			if len(recs) != 1 || recs[0].UsageStatus != tc.status || recs[0].ChargedTokens != tc.charged {
+				t.Fatalf("records %+v", recs)
+			}
+			if r := recs[0]; tc.status == accounting.UsageExact && (r.InputTokens != 15 || r.CachedTokens != 7 || r.OutputTokens != 4) {
+				t.Fatalf("usage %+v", r)
+			}
+		})
 	}
 }

@@ -538,6 +538,8 @@ MUST support:
 ```text
 GET  /v1/models
 POST /v1/chat/completions
+POST /v1/messages
+POST /v1/messages/count_tokens
 POST /v1/completions
 POST /v1/responses
 GET  /v1/responses/{response_id}
@@ -548,6 +550,11 @@ POST /v1/systemone
 
 The Responses retrieve/cancel endpoints matter because current vLLM supports stateful Responses API operations.
 
+Anthropic Messages uses native pass-through to generation backends.
+Both routes MUST enforce model access and request limits. Only
+`/v1/messages` generates tokens. The count route MUST reject streaming
+and MUST NOT charge the estimate against the key's quota.
+
 ## 11.2 Later endpoints
 
 Consider after the core is stable:
@@ -557,11 +564,7 @@ POST /v1/chat/completions/batch
 POST /v1/audio/transcriptions
 POST /v1/audio/translations
 POST /v1/rerank
-POST /v1/messages
-POST /v1/messages/count_tokens
 ```
-
-The Anthropic Messages API is attractive for coding-agent compatibility because current vLLM exposes an Anthropic-compatible interface. It should initially be **pass-through**, not protocol translation.
 
 ## 11.3 No catch-all proxy
 
@@ -968,6 +971,8 @@ X-Forwarded-Proto
 Backend authentication is then added by Mellomting.
 
 Normal end-to-end headers and client `User-Agent` MAY pass through where safe.
+On the two Messages routes also forward `anthropic-version`, `anthropic-beta`
+and the literal query `beta=true` used by Claude Code.
 
 Do not forward an arbitrary client `Host`.
 
@@ -1695,7 +1700,7 @@ Endpoint-specific handling:
 Chat Completions:
   max_completion_tokens / supported max_tokens variant
 
-Completions:
+Completions and Anthropic Messages:
   max_tokens
 
 Responses:
@@ -1746,6 +1751,10 @@ Do not embed model tokenizers in v1.
 ---
 
 # 38. Streaming token usage
+
+Anthropic Messages streams report input in `message_start` and cumulative
+output in `message_delta`. Count cache reads and writes as input. The
+initial output count alone MUST NOT be treated as final usage.
 
 For vLLM streaming, token usage is not always emitted unless requested.
 
@@ -4425,7 +4434,6 @@ A stable release should satisfy all of the following:
 
 Possible later work:
 
-- Anthropic Messages pass-through;
 - Prometheus metrics on a separate local/Unix listener;
 - optional mTLS;
 - optional OIDC;

@@ -752,6 +752,9 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 // under /v1/, or dot segments a server might normalize.
 func relayable(r *http.Request) bool {
 	p := r.URL.EscapedPath()
+	if r.Method == http.MethodPost && (p == "/v1/messages" || p == "/v1/messages/count_tokens") {
+		return p == r.URL.Path && (r.URL.RawQuery == "" || r.URL.RawQuery == "beta=true")
+	}
 	if r.URL.RawQuery != "" || p != r.URL.Path || strings.Contains(p, "//") {
 		return false // encoded characters, a query, or empty segments
 	}
