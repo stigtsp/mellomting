@@ -86,6 +86,13 @@ func TestAllowlist(t *testing.T) {
 		}
 		check(true, unix.SYS_READ)
 		check(true, unix.SYS_PREAD64)
+		// Match the flags passed to the kernel, including the amd64
+		// assembly addition to runtime.cloneFlags.
+		const base = unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD
+		check(runtime.GOARCH == "amd64", unix.SYS_CLONE, base|unix.CLONE_SETTLS)
+		check(runtime.GOARCH == "arm64", unix.SYS_CLONE, base)
+		check(false, unix.SYS_CLONE, cloneFlags|unix.CLONE_NEWUSER)
+		check(false, unix.SYS_CLONE, cloneFlags&^unix.CLONE_THREAD)
 		check(false, unix.SYS_CLONE, unix.CLONE_NEWUSER)
 		check(true, unix.SYS_MMAP, 0, 0, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
 		check(false, unix.SYS_MMAP, 0, 0, unix.PROT_EXEC, unix.MAP_ANON|unix.MAP_PRIVATE)

@@ -48,7 +48,7 @@ alternatives. All comparisons within an alternative must match.
 
 | Startup fact | Group | Post-start operations |
 |---|---|---|
-| Every process | `runtime` | Go thread creation with exact clone flags, own-process signaling, GC and non-executable memory, scheduling, clocks, entropy, epoll, descriptor I/O and exit. The amd64 runtime also sets the thread-local storage base. |
+| Every process | `runtime` | Go thread creation with exact clone flags, own-process signaling, GC and non-executable memory, scheduling, clocks, entropy, epoll, descriptor I/O and exit. On amd64 Go passes `CLONE_SETTLS` to set the thread-local storage base during thread creation. |
 | Every process | `stream` | Existing socket addresses, shutdown, TCP keepalive and no-delay options. Includes reverse HTTP/2 over an existing connection. |
 | At least one bound listener | `accept` | `accept4` for ingress, admin and HTTP-01. |
 | A bound Unix listener | `unix-cleanup` | `unlinkat` without directory removal for socket cleanup. An optional admin listener that failed to bind adds no grant. |

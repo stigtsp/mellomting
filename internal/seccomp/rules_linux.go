@@ -28,9 +28,10 @@ func (m rules) common(numbers ...uint32) {
 	}
 }
 
+const threadFlags = unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD
+
 func (p Profile) rules() rules {
 	m := make(rules)
-	nativeRules(m)
 	m.common(
 		// Go rereads the cgroup CPU limit via pread on an existing FD.
 		unix.SYS_READ, unix.SYS_PREAD64, unix.SYS_WRITE, unix.SYS_WRITEV, unix.SYS_CLOSE,
@@ -42,7 +43,7 @@ func (p Profile) rules() rules {
 	)
 	// The pure Go runtime uses clone with these exact flags. No fork,
 	// new namespace or pointer-based clone3 is needed after startup.
-	m.allow(unix.SYS_CLONE, eq(0, unix.CLONE_VM|unix.CLONE_FS|unix.CLONE_FILES|unix.CLONE_SIGHAND|unix.CLONE_SYSVSEM|unix.CLONE_THREAD))
+	m.allow(unix.SYS_CLONE, eq(0, cloneFlags))
 	m.allow(unix.SYS_TGKILL, eq(0, uint32(os.Getpid())))
 	m.allow(unix.SYS_KILL, eq(0, uint32(os.Getpid())))
 	m.allow(unix.SYS_PRCTL, eq(0, unix.PR_SET_VMA), eq(1, unix.PR_SET_VMA_ANON_NAME))
