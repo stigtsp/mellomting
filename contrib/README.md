@@ -212,7 +212,7 @@ ports the card mapping; its tests run it against the same
 ## Test
 
 ```sh
-node --test contrib/
+node --test 'contrib/**/*.test.js'
 ```
 
 The maki tests run with `lua` or `luajit` on `PATH` and are skipped

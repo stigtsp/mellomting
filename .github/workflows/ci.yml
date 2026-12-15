@@ -56,7 +56,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y lua5.4
           fi
-          node --test contrib/
+          node --test 'contrib/**/*.test.js'
 
   sandbox:
     name: Linux sandbox and capabilities

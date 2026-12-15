@@ -89,7 +89,7 @@ contrib/           coding agent integrations: opencode plugin, pi
                    with /mellomting), maki Lua plugin, and the
                    opencode/maki/Codex installer (JavaScript, no dependencies;
                    the root package.json makes the repo installable;
-                   node --test contrib/, Lua tests need lua on PATH)
+                   node --test 'contrib/**/*.test.js', Lua tests need lua on PATH)
 ```
 
 `deploy/mellomting.service` and `deploy/mellomting.logrotate` are copies of

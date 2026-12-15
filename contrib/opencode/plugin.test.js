@@ -1,7 +1,8 @@
-// node --test contrib/opencode/
+// node --test contrib/opencode/plugin.test.js
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { setImmediate } from "node:timers/promises"
 import plugin from "./index.js"
 
 const edgeList = JSON.parse(readFileSync(new URL("../shared/testdata/models.json", import.meta.url), "utf8"))
@@ -12,7 +13,6 @@ function fakeContext(options, credential) {
   const integrations = new Map()
   const providers = new Map()
   const transforms = { integration: [], provider: [] }
-  const reloads = []
   const providerEditor = {
     get: (id) => providers.get(id),
     update: (id, fn) => {
@@ -38,7 +38,6 @@ function fakeContext(options, credential) {
   return {
     providers,
     integrations,
-    reloads,
     ctx: {
       options,
       integration: {
@@ -63,16 +62,14 @@ function fakeContext(options, credential) {
           transforms.provider.push(fn)
           runProviders()
         },
-        reload: async () => {
-          reloads.push(Date.now())
-          runProviders()
-        },
+        reload: async () => runProviders(),
       },
     },
   }
 }
 
 test("the plugin offers /connect, then registers the edge's models with the connected key", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   const seen = []
   t.mock.method(globalThis, "fetch", async (url, init) => {
     seen.push({ url, auth: init.headers.Authorization })
@@ -83,14 +80,14 @@ test("the plugin offers /connect, then registers the edge's models with the conn
   const stop = await plugin.setup(f.ctx)
   try {
     assert.deepEqual(f.integrations.get("mellomting-home").methods, [{ type: "key", label: "Home API key" }])
-    await new Promise((r) => setTimeout(r, 20))
+    // Let the initial credential check schedule the next poll.
+    await setImmediate()
     assert.equal(seen.length, 0, "listed models with no key connected")
     assert.equal(f.providers.size, 0)
 
     credential.value = { type: "key", key: "sk-test" }
-    // The plugin looks again within seconds of /connect.
-    const deadline = Date.now() + 7000
-    while (f.providers.size === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    t.mock.timers.tick(7000)
+    await setImmediate()
     assert.deepEqual(seen[0], { url: "http://localhost:8080/v1/models", auth: "Bearer sk-test" })
     const rec = f.providers.get("mellomting-home")
     assert.equal(rec.provider.package, "@opencode/ai/providers/openai-compatible")
