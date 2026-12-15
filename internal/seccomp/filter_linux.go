@@ -15,8 +15,8 @@ import (
 const Supported = true
 
 // seccomp_data starts with nr, arch, instruction_pointer and six uint64
-// arguments. The integer arguments compared here occupy the low word on
-// both supported little-endian ABIs.
+// arguments. Both ABIs are little-endian. Compare the low word for int
+// arguments and check the high word too for unsigned long mapping flags.
 const (
 	nrOffset   = 0
 	archOffset = 4
@@ -58,10 +58,10 @@ func (m rules) compile() ([]unix.SockFilter, error) {
 			start := len(code)
 			code = append(code, unix.SockFilter{Code: jeq, K: nr})
 			for _, c := range checks {
-				if c.arg >= 6 || c.mask == 0 || c.value&^c.mask != 0 {
+				if c.word >= 12 || c.mask == 0 || c.value&^c.mask != 0 {
 					return nil, fmt.Errorf("seccomp: invalid comparison for %d", nr)
 				}
-				code = append(code, unix.SockFilter{Code: load, K: argsOffset + 8*c.arg})
+				code = append(code, unix.SockFilter{Code: load, K: argsOffset + 4*c.word})
 				if c.mask != ^uint32(0) {
 					code = append(code, unix.SockFilter{Code: andK, K: c.mask})
 				}

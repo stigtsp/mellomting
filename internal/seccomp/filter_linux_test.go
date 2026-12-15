@@ -5,6 +5,7 @@ package seccomp
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -18,6 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"mellomting/internal/acme"
+	"mellomting/internal/landlock"
+	"mellomting/internal/sandbox"
 )
 
 // Evaluate the emitted instructions on synthetic seccomp_data. Foreign
@@ -97,13 +100,43 @@ func TestAllowlist(t *testing.T) {
 		check(true, unix.SYS_MMAP, 0, 0, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
 		check(false, unix.SYS_MMAP, 0, 0, unix.PROT_EXEC, unix.MAP_ANON|unix.MAP_PRIVATE)
 		check(false, unix.SYS_MPROTECT, 0, 0, unix.PROT_EXEC)
+		const anon = unix.MAP_ANON | unix.MAP_PRIVATE
+		check(true, unix.SYS_MMAP, 0, 0, unix.PROT_NONE, anon|unix.MAP_FIXED)
+		check(false, unix.SYS_MMAP, 0, 0, unix.PROT_NONE, anon|unix.MAP_LOCKED)
+		check(false, unix.SYS_MMAP, 0, 0, unix.PROT_NONE, anon|1<<32)
+		check(false, unix.SYS_MPROTECT, 0, 0, unix.PROT_READ|1<<32)
+		check(false, unix.SYS_MPROTECT, 0, 0, unix.PROT_GROWSDOWN)
+		check(true, unix.SYS_MPROTECT, 0, 0, unix.PROT_NONE)
+		check(true, unix.SYS_MADVISE, 0, 0, unix.MADV_DONTNEED)
+		check(false, unix.SYS_MADVISE, 0, 0, unix.MADV_REMOVE)
+		check(true, unix.SYS_FUTEX, 0, 128)
+		check(true, unix.SYS_FUTEX, 0, 129)
+		check(false, unix.SYS_FUTEX, 0, 0)
+		check(false, unix.SYS_FUTEX, 0, 130)
+		check(true, unix.SYS_GETRANDOM, 0, 16, 0)
+		check(false, unix.SYS_GETRANDOM, 0, 16, unix.GRND_RANDOM)
+		check(false, unix.SYS_SCHED_GETAFFINITY, 42)
+		check(true, unix.SYS_EPOLL_CREATE1, unix.EPOLL_CLOEXEC)
+		check(false, unix.SYS_EPOLL_CREATE1, 0)
+		check(false, unix.SYS_EPOLL_CTL, 0, unix.EPOLL_CTL_MOD)
+		check(true, unix.SYS_EVENTFD2, 0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
+		check(false, unix.SYS_EVENTFD2, 0, unix.EFD_SEMAPHORE)
+		check(p.Reload || p.DNS || p.ACME, unix.SYS_FCNTL, 3, unix.F_SETFL, kernelLargeFile|unix.O_NONBLOCK)
+		check(p.ACME, unix.SYS_FCNTL, 3, unix.F_SETFL, kernelLargeFile|unix.O_WRONLY)
+		check(false, unix.SYS_FCNTL, 3, unix.F_SETFL, unix.O_ASYNC)
+		check(false, unix.SYS_FCNTL, 3, unix.F_SETFD, 0)
 		check(false, unix.SYS_PRCTL, unix.PR_SET_SECCOMP)
-		check(p.Accept, unix.SYS_ACCEPT4)
+		check(p.Accept, unix.SYS_ACCEPT4, 0, 0, 0, unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC)
+		check(false, unix.SYS_ACCEPT4, 0, 0, 0, unix.SOCK_CLOEXEC)
 		check(p.DialTCP, unix.SYS_CONNECT)
 		check(p.DialTCP, unix.SYS_SOCKET, unix.AF_INET, stream, 0)
 		check(p.DNS, unix.SYS_SOCKET, unix.AF_INET6, udp, 0)
 		check(false, unix.SYS_SOCKET, unix.AF_INET, stream, unix.IPPROTO_MPTCP)
 		check(false, unix.SYS_SOCKET, unix.AF_UNIX, stream, 0)
+		check(false, unix.SYS_SOCKET, unix.AF_ALG, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+		check(false, unix.SYS_SOCKET, unix.AF_INET, unix.SOCK_STREAM, 0)
+		check(p.DNS, unix.SYS_RECVFROM, 0, 0, 0, 0)
+		check(false, unix.SYS_RECVFROM, 0, 0, 0, unix.MSG_PEEK)
 		check(false, unix.SYS_SOCKET, unix.AF_INET, 1<<32|unix.SOCK_RAW, 0)
 		check(false, unix.SYS_SETSOCKOPT, 0, unix.SOL_SOCKET, unix.SO_ATTACH_FILTER)
 		check(p.Reload || p.DNS || p.ACME, unix.SYS_OPENAT, 0, 0, unix.O_RDONLY|unix.O_CLOEXEC)
@@ -113,8 +146,44 @@ func TestAllowlist(t *testing.T) {
 		check(p.ACME, unix.SYS_RENAMEAT)
 		check(p.ACME || p.UnixListener, unix.SYS_UNLINKAT)
 		check(p.ACME || p.Accounting, unix.SYS_FSYNC)
-		check(p.GPUPID != 0, unix.SYS_WAITID)
-		check(p.GPUPID != 0, unix.SYS_KILL, uint64(helperPID), uint64(unix.SIGKILL))
+		check(p.GPUPID != 0, unix.SYS_WAITID, unix.P_PIDFD, 3, 0, unix.WEXITED)
+		check(p.GPUPID != 0, unix.SYS_WAITID, unix.P_PID, uint64(helperPID), 0, unix.WEXITED|unix.WNOWAIT)
+		check(p.GPUPID != 0, unix.SYS_WAIT4, uint64(helperPID), 0, 0)
+		check(false, unix.SYS_WAIT4, uint64(helperPID+1), 0, 0)
+		check(false, unix.SYS_WAITID, unix.P_ALL, 0, 0, unix.WEXITED)
+		check(false, unix.SYS_KILL, uint64(helperPID), uint64(unix.SIGKILL))
+		check(false, unix.SYS_PIDFD_SEND_SIGNAL, 3, uint64(unix.SIGKILL))
+	}
+}
+
+func TestProfileMatrix(t *testing.T) {
+	const flags = unix.SOCK_NONBLOCK | unix.SOCK_CLOEXEC
+	for bits := range 256 {
+		p := Profile{
+			Accept: bits&1 != 0, UnixListener: bits&2 != 0, DialTCP: bits&4 != 0,
+			DNS: bits&8 != 0, Reload: bits&16 != 0, Accounting: bits&32 != 0,
+			ACME: bits&64 != 0, GPUPID: bits & 128,
+		}
+		m := p.rules()
+		code, err := m.compile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for nr := range uint32(1024) {
+			if _, listed := m[nr]; !listed && decision(t, code, auditArch, nr) != deny {
+				t.Fatalf("%+v allowed unlisted syscall %d", p, nr)
+			}
+		}
+		for family := range uint64(256) {
+			for _, typ := range []uint64{unix.SOCK_STREAM, unix.SOCK_DGRAM, unix.SOCK_RAW, unix.SOCK_SEQPACKET} {
+				want := (family == unix.AF_INET || family == unix.AF_INET6) &&
+					((typ == unix.SOCK_STREAM && p.DialTCP) || (typ == unix.SOCK_DGRAM && p.DNS))
+				got := decision(t, code, auditArch, unix.SYS_SOCKET, family, typ|flags, 0)
+				if (got == unix.SECCOMP_RET_ALLOW) != want {
+					t.Fatalf("%+v family %d type %d got %#x", p, family, typ, got)
+				}
+			}
+		}
 	}
 }
 
@@ -143,8 +212,12 @@ func TestEnforcement(t *testing.T) {
 	case "connector":
 		testConnector(t)
 	case "gpu":
-		time.Sleep(20 * time.Second)
-		return
+		for {
+			if _, err := os.Stdout.Write([]byte("sample\n")); err != nil {
+				os.Exit(1)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	default:
 		for _, role := range []string{"edge", "proxy", "connector", "conflict"} {
 			t.Run(role, func(t *testing.T) {
@@ -221,6 +294,9 @@ func testProxy(t *testing.T) {
 	if err := (Profile{Accept: true, DialTCP: true, DNS: true, Reload: true, ACME: true}).Apply(); err != nil {
 		t.Fatal(err)
 	}
+	if fd, err := unix.Socket(unix.AF_ALG, unix.SOCK_SEQPACKET|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0); err != unix.EPERM {
+		t.Fatalf("AF_ALG: fd=%d err=%v", fd, err)
+	}
 	c, err := net.DialTimeout("tcp4", ln.Addr().String(), 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -254,10 +330,24 @@ func testProxy(t *testing.T) {
 func testConnector(t *testing.T) {
 	child := exec.Command(os.Args[0], "-test.run=^TestEnforcement$")
 	child.Env = append(os.Environ(), "MELLOMTING_SECCOMP_TEST_CHILD=gpu")
+	out, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer child.Process.Kill()
+	if _, err := io.ReadFull(out, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The watcher starts outside the Landlock signal scope. Reaping it
+	// must work even when the parent cannot signal it.
+	if abi := landlock.Check().UsableABI; abi >= landlock.ScopedIPCABI {
+		if err := landlock.Apply(abi, sandbox.Policy{ConnectTCP: []uint16{443}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := (Profile{DialTCP: true, GPUPID: child.Process.Pid}).Apply(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,12 +357,12 @@ func testConnector(t *testing.T) {
 	if _, err := os.Open("/etc/hosts"); !errors.Is(err, unix.EPERM) {
 		t.Fatalf("unexpected open: %v", err)
 	}
-	if err := child.Process.Kill(); err != nil {
+	if err := out.Close(); err != nil {
 		t.Fatal(err)
 	}
 	var exit *exec.ExitError
-	if !errors.As(child.Wait(), &exit) || !exit.ProcessState.Sys().(syscall.WaitStatus).Signaled() {
-		t.Fatal("GPU helper did not exit by signal")
+	if err := child.Wait(); !errors.As(err, &exit) || exit.ProcessState.Sys().(syscall.WaitStatus).Signal() != unix.SIGPIPE {
+		t.Fatalf("GPU helper did not exit on pipe closure: %v", err)
 	}
 }
 

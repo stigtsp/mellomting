@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,10 +53,10 @@ type gpuSeen struct {
 	at time.Time
 }
 
-// Snapshot is every GPU reported in the last gpuStale, by index.
-// PID identifies the only child the connector may need to kill after startup.
+// PID identifies the only child the connector may need to reap after startup.
 func (w *GPUWatch) PID() int { return w.pid }
 
+// Snapshot is every GPU reported in the last gpuStale, by index.
 func (w *GPUWatch) Snapshot() []backendmetrics.GPU {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -123,6 +124,13 @@ func startGPUWatch(ctx context.Context, path string, log *slog.Logger) *GPUWatch
 	cmd := gpuCommand(ctx, path, fields, "-lms", strconv.FormatInt(gpuInterval.Milliseconds(), 10))
 	out, err := cmd.StdoutPipe()
 	if err == nil {
+		if runtime.GOOS == "linux" {
+			// Landlock signal scoping separates us from the pre-sandbox
+			// child. Close the pipe so its next write fails. Pdeathsig
+			// covers a stalled helper when the connector exits.
+			cmd.Cancel = out.Close
+			cmd.WaitDelay = 0
+		}
 		err = cmd.Start()
 	}
 	if err != nil {

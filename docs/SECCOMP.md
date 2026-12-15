@@ -48,16 +48,27 @@ alternatives. All comparisons within an alternative must match.
 
 | Startup fact | Group | Post-start operations |
 |---|---|---|
-| Every process | `runtime` | Go thread creation with exact clone flags, own-process signaling, GC and non-executable memory, scheduling, clocks, entropy, epoll, descriptor I/O and exit. On amd64 Go passes `CLONE_SETTLS` to set the thread-local storage base during thread creation. |
+| Every process | `runtime` | Go thread creation with exact clone flags, own-process signaling, private futex wait/wake, GC, scheduling, clocks, entropy, epoll, descriptor I/O and exit. On amd64 Go passes `CLONE_SETTLS` to set the thread-local storage base during thread creation. |
 | Every process | `stream` | Existing socket addresses, shutdown, TCP keepalive and no-delay options. Includes reverse HTTP/2 over an existing connection. |
-| At least one bound listener | `accept` | `accept4` for ingress, admin and HTTP-01. |
+| At least one bound listener | `accept` | `accept4` with nonblocking and close-on-exec flags for ingress, admin and HTTP-01. |
 | A bound Unix listener | `unix-cleanup` | `unlinkat` without directory removal for socket cleanup. An optional admin listener that failed to bind adds no grant. |
 | A backend, attachment or CA destination | `tcp-dial` | Create nonblocking close-on-exec IPv4/IPv6 TCP sockets, connect and check socket errors. No raw sockets or MPTCP. |
 | A configured hostname | `dns` | Resolver file reads, UDP sockets, broadcast option and datagram reads. Go also uses [UDP for address selection](https://go.dev/src/net/addrselect.go). |
 | Users file | `users-reload` | Read-only opens and metadata for polling and SIGHUP, including files replaced by rename. |
 | Accounting enabled | `accounting` | Sync the already-open descriptor, including the final sync. [Rotation](../deploy/mellomting.logrotate) uses copytruncate. No writable open. |
 | Native ACME storage | `acme` | Read state, create new exclusive 0600 files, sync files and directories, rename and clean up. Static TLS adds no write permissions. |
-| GPU watcher started | `gpu-child` | Wait and cancel via pidfd or signal the helper PID. The daemon cannot restart it. The existing child retains its own launch policy. |
+| GPU watcher started | `gpu-child` | Wait for exit via a pidfd or the helper PID. The daemon cannot signal or restart the helper. The existing child retains its own launch policy. |
+
+The Go allocator can reserve inaccessible memory and map private anonymous
+pages read-write, including fixed replacements. Both words of the mapping
+flags and protections are checked. Only the allocator's advice operations
+are allowed. The poller can add and remove descriptors. Profiles that open
+files can use `F_GETFL` and limited `F_SETFL` flags to toggle nonblocking I/O.
+Those flag values are permitted on any open descriptor.
+
+The GPU watcher starts outside the daemon's Landlock signal scope. On
+Linux cancellation closes its output pipe so the next write fails.
+The kernel parent-death signal covers a stalled child on connector exit.
 
 A connectors-only edge with no ACME or other backend cannot create a
 socket or call `connect`. It still accepts clients and attached connectors.
@@ -116,9 +127,11 @@ Run `CGO_ENABLED=0 go test ./internal/seccomp ./cmd/mellomting` and
 `CGO_ENABLED=0 go test -tags integration ./integration` on native Linux.
 The [tests](../internal/seccomp/filter_linux_test.go) evaluate emitted
 instructions on synthetic inputs and exercise the kernel in child
-processes. They cover existing and new threads, conflicting filter trees,
-socket creation, ACME order persistence and helper cleanup. CI repeats
-kernel checks under the shipped service filter.
+processes. The matrix checks all feature combinations against socket families
+and unlisted syscall numbers. Kernel tests cover existing and new threads,
+conflicting filter trees, socket creation, ACME order persistence and helper
+cleanup. CI repeats kernel checks under the shipped service filter on amd64
+and arm64.
 
 On Go upgrades check [thread flags](https://go.dev/src/runtime/os_linux.go),
 [the poller](https://go.dev/src/internal/runtime/syscall/linux/syscall_linux.go),

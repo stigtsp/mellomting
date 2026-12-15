@@ -59,8 +59,12 @@ jobs:
           node --test 'contrib/**/*.test.js'
 
   sandbox:
-    name: Linux sandbox and capabilities
-    runs-on: ubuntu-latest
+    name: Linux sandbox and capabilities (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     needs: quality
     steps:
       - name: Check out repository

@@ -36,7 +36,7 @@ func TestGPUWatch(t *testing.T) {
 line0="0, NVIDIA GB10, 58, 96, 0, [N/A], [N/A], 22.00, [N/A], [N/A], 2190, 3003, P0, 0x0, [N/A], 580.95.05"
 line1="1, NVIDIA GB10, 60, 10, 0, [N/A], [N/A], 12.00, [N/A], [N/A], 2190, 3003, P8, 0x1, [N/A], 580.95.05"
 echo "$line0"; echo "$line1"
-case "$*" in *-lms*) echo garbage; while true; do sleep 1; done;; esac
+case "$*" in *-lms*) echo garbage; while true; do sleep 1; echo garbage || exit; done;; esac
 `)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
