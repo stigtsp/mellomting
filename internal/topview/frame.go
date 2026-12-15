@@ -431,12 +431,18 @@ func (f *frame) live(x, y, w, h int) {
 		fmt.Fprintf(&b, " · oldest %s (%s)", elapsed(ms(reqs[0].AgeMillis)), f.m.nameT(reqs[0].KeyName))
 	}
 	f.put(x+2, y+1, w-4, b.String(), term.Style{}, false)
-	cols := []col{{title: "KEY", w: 18}, {title: "MODEL", w: 24, flex: true}, {title: "BACKEND", w: 14, flex: true}, {title: "PHASE", w: 11},
-		{title: "AGE", w: 7, right: true}, {title: "TTFB", w: 6, right: true, drop: 2}, {title: "REMOTE", w: 22, drop: 1}}
+	// Keep the Requests page's column order, but let the live byte
+	// counter outlast the timing and client details on a narrow screen.
+	cols := []col{
+		{title: "KEY", w: 16}, {title: "REMOTE", w: 18, drop: 2},
+		{title: "MODEL", w: 15, flex: true}, {title: "BACKEND", w: 12, flex: true},
+		{title: "PHASE", w: 11}, {title: "AGE", w: 7, right: true},
+		{title: "TTFB", w: 6, right: true, drop: 4},
+		{title: "BYTES OUT", w: 9, right: true, drop: 5}, {title: "USER AGENT", w: 13, flex: true, drop: 3},
+	}
 	rows := requestRows(f.m)
 	for i := range rows {
-		c := rows[i].cells
-		rows[i].cells = []cell{c[0], c[2], c[3], c[4], c[5], c[7], c[1]}
+		rows[i].cells = slices.Delete(rows[i].cells, 6, 7) // IN PHASE belongs on Requests.
 	}
 	f.grid(x+1, y+2, w-2, h-3, cols, rows, -1)
 }

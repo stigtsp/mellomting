@@ -25,16 +25,16 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭┤Live · 18 in flight├─────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ reading 1 · routing 0 · queued 1 · waiting 7 · streaming 8 · sending 1 · oldest 55s (coding_agents)                  │
-│  KEY                MODEL                       BACKEND            PHASE           AGE   TTFB REMOTE                 │
-│  coding_agents      chat-large                  gpu1               waiting         55s      – 192.0.2.10:48782       │
-│  coding_agents      chat-fast                   gpu1               streaming «     27s     1s 192.0.2.10:44543       │
-│  coding_agents      chat-large                  gpu1               streaming «     10s  926ms 192.0.2.10:46589       │
-│  coding_agents      chat-fast                   gpu1               waiting         16s      – 192.0.2.10:45218       │
-│  coding_agents      chat-large                  gpu1               streaming «     15s     1s 192.0.2.10:53705       │
-│  coding_agents      chat-fast                   gpu1               streaming «     39s     1s 192.0.2.10:49952       │
-│  coding_agents      chat-large                  gpu1               waiting          9s      – 192.0.2.10:54233       │
-│  coding_agents      chat-fast                   gpu1               streaming «     56s     1s 192.0.2.10:54844       │
-│  doc_indexer        chat-large                  connector-lab-6    streaming «     46s  726ms 198.51.100.7:44738     │
-│  doc_indexer        chat-large                  connector-lab-6    streaming «   2m40s  415ms 198.51.100.7:58249     │
-│  doc_indexer        chat-large                  connector-lab-6    waiting         47s      – 198.51.100.7:57691     │
+│  KEY              REMOTE             MODEL           BACKEND      PHASE           AGE   TTFB BYTES OUT USER AGENT    │
+│  coding_agents    192.0.2.10:48782   chat-large      gpu1         waiting         55s      –       0 B agent-runner… │
+│  coding_agents    192.0.2.10:44543   chat-fast       gpu1         streaming «     27s     1s     21 KB agent-runner… │
+│  coding_agents    192.0.2.10:46589   chat-large      gpu1         streaming «     10s  926ms     19 KB agent-runner… │
+│  coding_agents    192.0.2.10:45218   chat-fast       gpu1         waiting         16s      –       0 B agent-runner… │
+│  coding_agents    192.0.2.10:53705   chat-large      gpu1         streaming «     15s     1s     32 KB agent-runner… │
+│  coding_agents    192.0.2.10:49952   chat-fast       gpu1         streaming «     39s     1s     34 KB agent-runner… │
+│  coding_agents    192.0.2.10:54233   chat-large      gpu1         waiting          9s      –       0 B agent-runner… │
+│  coding_agents    192.0.2.10:54844   chat-fast       gpu1         streaming «     56s     1s      5 KB agent-runner… │
+│  doc_indexer      198.51.100.7:44738 chat-large      connector-l… streaming «     46s  726ms     24 KB python-httpx… │
+│  doc_indexer      198.51.100.7:58249 chat-large      connector-l… streaming «   2m40s  415ms     32 KB python-httpx… │
+│  doc_indexer      198.51.100.7:57691 chat-large      connector-l… waiting         47s      –       0 B python-httpx… │
 ╰┤ ↑↓ select  ⏎ detail  esc close  ←→ 1-7 view  a attention  r redact  p pause  ? help  q quit ├───────────────────────╯

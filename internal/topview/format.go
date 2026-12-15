@@ -66,6 +66,20 @@ func wholeRate(v float64) string {
 
 func trimZero(s string) string { return strings.TrimSuffix(s, ".0") }
 
+// Keep BYTES OUT steady as a stream crosses whole unit boundaries.
+// Promote after rounding so the counter never shows 1000 KB.
+func requestBytes(n int64) string {
+	units := [...]string{"B", "KB", "MB", "GB", "TB", "PB", "EB"}
+	scale, value := int64(1), n
+	i := 0
+	for value >= 1000 {
+		i++
+		scale *= 1000
+		value = n/scale + (n%scale+scale/2)/scale
+	}
+	return fmt.Sprintf("%d %s", value, units[i])
+}
+
 // size prints bytes: 512 B, 12 KB, 3.4 MB.
 func size(v float64) string {
 	switch {

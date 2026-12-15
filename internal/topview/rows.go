@@ -525,7 +525,7 @@ func requestRows(m *Model) []row {
 		}
 		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "request",
 			cells: []cell{txt(m.nameT(r.KeyName)), txt(r.Remote), txt(m.modelT(r.Model)), txt(m.serverT(r.Backend)), styled(phaseLabel(r.Phase), phaseStyle(r.Phase)),
-				txt(elapsed(ms(r.AgeMillis))), txt(elapsed(ms(r.PhaseMillis))), ttfb, txt(size(float64(r.BytesOut))), styled(m.scanT(r.UserAgent), dim)},
+				txt(elapsed(ms(r.AgeMillis))), txt(elapsed(ms(r.PhaseMillis))), ttfb, txt(requestBytes(r.BytesOut)), styled(m.scanT(r.UserAgent), dim)},
 			sortv: []float64{float64(r.AgeMillis), phaseOrder[r.Phase], 0, float64(r.BytesOut)}})
 	}
 	return rows
@@ -662,7 +662,7 @@ func finishedRows(m *Model) []row {
 		st, res := resultStyle(r.Status, r.ErrorClass)
 		rows = append(rows, row{id: r.RequestID, name: r.KeyName, shown: m.nameT(r.KeyName), kind: "done",
 			cells: []cell{txt(m.nameT(r.KeyName)), txt(m.modelT(r.Model)), txt(m.serverT(r.Server)), styled(strconv.Itoa(r.Status), st), styled(res, st),
-				txt(dur(ms(r.DurationMillis))), ttfb, tokens, txt(size(float64(r.BytesOut))),
+				txt(dur(ms(r.DurationMillis))), ttfb, tokens, txt(requestBytes(r.BytesOut)),
 				txt(time.UnixMilli(r.FinishedMillis).In(m.Loc).Format("15:04:05")), styled(m.scanT(r.UserAgent), dim)}})
 	}
 	return rows

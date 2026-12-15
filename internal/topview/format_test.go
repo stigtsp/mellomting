@@ -27,6 +27,17 @@ func TestWholeRate(t *testing.T) {
 	}
 }
 
+func TestRequestBytes(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "0 B", 999: "999 B", 1000: "1 KB", 96800: "97 KB",
+		999499: "999 KB", 999500: "1 MB", 1499999: "1 MB", 1500000: "2 MB",
+	} {
+		if got := requestBytes(n); got != want {
+			t.Errorf("requestBytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
 // A decaying mean holds a steady rate and moves in steps no larger than
 // a second's share, where a sliding one drops by a burst's whole size
 // when the burst leaves the window.

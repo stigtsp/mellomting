@@ -117,6 +117,28 @@ func TestStartsOnOverview(t *testing.T) {
 	}
 }
 
+func TestOverviewLiveRequest(t *testing.T) {
+	m, _ := simModel(t)
+	m.St.Requests = m.St.Requests[:1]
+	r := &m.St.Requests[0]
+	r.Phase = inflight.PhaseStreaming
+	r.BytesOut = 96800
+	r.UserAgent = "claude-cli/2.1.335 (external)"
+	out := Frame(m, NewUI(Options{}), 145, 40).String()
+	_, live, ok := strings.Cut(out, "Live · 1 in flight")
+	if !ok {
+		t.Fatal("missing live request count")
+	}
+	if strings.Contains(live, "IN PHASE") {
+		t.Error("overview includes time in phase")
+	}
+	for _, want := range []string{"BYTES OUT", "97 KB", "USER AGENT", "claude-cli/2.1.335"} {
+		if !strings.Contains(live, want) {
+			t.Errorf("live requests lack %q:\n%s", want, live)
+		}
+	}
+}
+
 // The screenshot's two blind spots read as the first things to look at.
 func TestAttentionRanking(t *testing.T) {
 	m, st := simModel(t)
