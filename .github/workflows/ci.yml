@@ -92,7 +92,7 @@ jobs:
             --property="SystemCallFilter=$filter" \
             --property="SystemCallArchitectures=$arches" \
             --property=NoNewPrivileges=yes \
-            /tmp/landlock.test -test.run 'TestAllThreadsEnforced|TestScopedAbstractSocket|TestStateDirWriteRename' -test.v
+            /tmp/landlock.test -test.run 'TestAllThreadsEnforced|TestScopedAbstractSocket|TestStateDirWriteRename|TestUDPPolicy' -test.v
 
       # serve drops every capability on all threads with
       # AllThreadsSyscall, which only a build without cgo has; the runner

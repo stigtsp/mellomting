@@ -72,7 +72,7 @@ func TestResolverDirs(t *testing.T) {
 // can see that using IP literals removes the grant.
 func TestPolicySummarizeResolve(t *testing.T) {
 	sum := strings.Join(Policy{Resolve: true}.Summarize(), " | ")
-	if !strings.Contains(sum, "resolve dns (a backend is named by hostname)") {
+	if !strings.Contains(sum, "resolve dns (a configured URL uses a hostname)") {
 		t.Fatalf("summary = %s", sum)
 	}
 	if sum := (Policy{}).Summarize(); len(sum) != 0 {

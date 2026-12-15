@@ -209,7 +209,7 @@ func journeyInitLandlock(t *testing.T, bin string) {
 	dir2 := privateDir(t)
 	code2, _, errOut2 := runCmd(t, bin, dir2, 60*time.Second,
 		"init", "--backend", backend.URL, "--listen", filepath.Join(dir2, "m.sock"), "--config", filepath.Join(dir2, "config.yaml"), "--sandbox", "required")
-	if report.Supported && report.KernelABI >= landlock.DefaultMinimumABI {
+	if report.Supported && report.UsableABI >= landlock.DefaultMinimumABI {
 		if code2 != 0 {
 			t.Fatalf("init --sandbox required should pass on this kernel (ABI %d); stderr=%s", report.KernelABI, errOut2)
 		}

@@ -429,9 +429,14 @@ warn and run unconfined. Set `required` to refuse startup without it, or
 `disabled` to skip it. `mellomting sandbox check` reports support and the
 configured startup behavior.
 
-Landlock needs ABI 4 (Linux 6.7) by default. On macOS, a process already
-inside another sandbox may be unable to apply Seatbelt. In both cases
-`best-effort` warns and runs unconfined, and `required` refuses to start.
+On Linux, `mellomting sandbox check` reports the kernel ABI, library
+maximum and usable ABI. The daemon selects the highest usable ABI on
+each start. `security.landlock.minimum_abi` sets the floor (default 4).
+Check `applied_abi` and `udp_restricted` in the `sandbox enforced` log
+entry. UDP restrictions require ABI 10 or later.
+
+On macOS, a process already inside another sandbox may be unable to
+apply Seatbelt.
 [Hardening](../HARDENING.md) lists what the policy grants.
 
 ## Releases

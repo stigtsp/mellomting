@@ -225,10 +225,17 @@ func sandboxCmd(args []string) int {
 		fmt.Printf("  sandbox:           unavailable (%s)\n", report.Reason)
 	case isLandlock:
 		fmt.Printf("  kernel ABI:        %d\n", report.KernelABI)
-		if report.KernelABI < landlock.ScopedIPCABI {
+		fmt.Printf("  usable ABI:        %d\n", report.UsableABI)
+		if report.KernelABI >= landlock.ScopedIPCABI && report.UsableABI < landlock.ScopedIPCABI {
+			fmt.Println("  ABI limit:         kernel signal scoping fix unconfirmed")
+		}
+		if report.UsableABI < landlock.UDPABI {
+			fmt.Printf("  UDP restrictions:  unavailable (needs ABI %d)\n", landlock.UDPABI)
+		}
+		if report.UsableABI < landlock.ScopedIPCABI {
 			fmt.Printf("  IPC scoping:       unavailable (needs ABI %d)\n", landlock.ScopedIPCABI)
 		}
-		ok = report.KernelABI >= minABI
+		ok = report.UsableABI >= minABI
 	default:
 		fmt.Println("  sandbox:           available")
 	}
@@ -241,7 +248,7 @@ func sandboxCmd(args []string) int {
 
 	reason := report.Reason
 	if report.Supported {
-		reason = fmt.Sprintf("kernel ABI %d below minimum %d", report.KernelABI, minABI)
+		reason = fmt.Sprintf("usable ABI %d below minimum %d", report.UsableABI, minABI)
 	}
 	// The result is what `serve` would do on this host, which is the
 	// mode and the capability together: a host that can enforce a
@@ -250,7 +257,7 @@ func sandboxCmd(args []string) int {
 	case mode == sandbox.ModeDisabled:
 		fmt.Println("  result:            not enforced (mode disabled)")
 	case ok && isLandlock:
-		fmt.Printf("  result:            ok (will enforce Landlock ABI %d)\n", min(report.KernelABI, landlock.MaxABI))
+		fmt.Printf("  result:            ok (will enforce Landlock ABI %d)\n", report.UsableABI)
 	case ok:
 		fmt.Println("  result:            ok (will enforce the Seatbelt profile)")
 	case mode == "":

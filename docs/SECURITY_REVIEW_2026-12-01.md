@@ -339,4 +339,5 @@ quotas bound each key's share of the backends; nothing here is billing.
 | S10 | Not fixed: hardening against an agent key holder. |
 | S11 | Not fixed: needs a hostile CA. |
 | S12 | Not fixed. A Unix socket needs write permission to connect, so the window matters only under a umask that grants group or other write (002, 000); the shipped unit sets 0077, and the macOS default is 022. |
-| S13-S15 | Not fixed: hardening. |
+| S13 | Partially addressed after review. The pinned library supports UDP restrictions from ABI 10. Mellomting denies UDP except for DNS when needed (PLAN §63). Directory grants are unchanged. |
+| S14-S15 | Not fixed: hardening. |

@@ -51,6 +51,19 @@ func TestParsePlan76SampleConfig(t *testing.T) {
 	}
 }
 
+func TestLandlockMinimumABI(t *testing.T) {
+	for _, abi := range []int{10, 11, landlock.MaxABI + 1} {
+		cfg, err := Parse([]byte(validYAML + fmt.Sprintf("security:\n  landlock:\n    mode: required\n    minimum_abi: %d\n", abi)))
+		if abi > landlock.MaxABI {
+			if err == nil || !strings.Contains(err.Error(), "minimum_abi") {
+				t.Errorf("ABI %d: expected minimum_abi error, got %v", abi, err)
+			}
+		} else if err != nil || cfg.Security.Landlock.MinimumABI != abi {
+			t.Errorf("ABI %d: failed to preserve configured minimum: %v", abi, err)
+		}
+	}
+}
+
 func TestParseMinimalConfigAppliesDefaults(t *testing.T) {
 	t.Parallel()
 

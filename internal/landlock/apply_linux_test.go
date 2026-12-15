@@ -55,8 +55,8 @@ func requireABIOrFail(t *testing.T, minABI int) {
 		if !report.Supported {
 			t.Fatalf("strict landlock run: sandbox unsupported: %s", report.Reason)
 		}
-		if report.KernelABI < minABI {
-			t.Fatalf("strict landlock run: kernel ABI %d < required %d: acceptance test would have skipped", report.KernelABI, minABI)
+		if report.UsableABI < minABI {
+			t.Fatalf("strict landlock run: usable ABI %d < required %d: acceptance test would have skipped", report.UsableABI, minABI)
 		}
 		return
 	}
@@ -71,7 +71,7 @@ func TestAllThreadsEnforced(t *testing.T) {
 		// go-landlock's all-thread prctl/restrict-self sequence is.
 		requireABIOrFail(t, landlock.ScopedIPCABI)
 		report := landlock.Check()
-		abi := min(report.KernelABI, landlock.MaxABI)
+		abi := report.UsableABI
 
 		dir := lltest.TempDir(t)
 		allowed := filepath.Join(dir, "allowed.jsonl")
@@ -451,7 +451,7 @@ func TestScopedAbstractSocket(t *testing.T) {
 	lltest.RunInSubprocess(t, func() {
 		requireABIOrFail(t, landlock.ScopedIPCABI)
 		report := landlock.Check()
-		abi := min(report.KernelABI, landlock.MaxABI)
+		abi := report.UsableABI
 
 		// Spawn the out-of-domain abstract-socket owner before the
 		// sandbox is applied, then read the socket name it printed.
@@ -543,7 +543,7 @@ func resolverTestName(t *testing.T) string {
 func lookupAfterApply(t *testing.T, pol sandbox.Policy) ([]string, error) {
 	t.Helper()
 	requireABIOrFail(t, landlock.DefaultMinimumABI)
-	abi := min(landlock.Check().KernelABI, landlock.MaxABI)
+	abi := landlock.Check().UsableABI
 	if err := landlock.Apply(abi, pol); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -609,7 +609,7 @@ func TestStateDirWriteRename(t *testing.T) {
 				abi := tc.abi
 				if abi == 0 {
 					requireABIOrFail(t, landlock.DefaultMinimumABI)
-					abi = min(landlock.Check().KernelABI, landlock.MaxABI)
+					abi = landlock.Check().UsableABI
 				} else {
 					requireABIOrFail(t, abi)
 				}
@@ -792,4 +792,65 @@ func syncDir(dir string) error {
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+// TestUDPPolicy uses only loopback. Connecting a UDP socket to port 53
+// exercises the resolver's autobind without sending a real DNS query.
+func TestUDPPolicy(t *testing.T) {
+	lltest.RequireABI(t, landlock.UDPABI)
+	abi := landlock.Check().UsableABI
+	if abi < landlock.UDPABI {
+		t.Fatalf("go-landlock supports UDP but Mellomting selected ABI %d", abi)
+	}
+	for _, resolve := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resolve=%t", resolve), func(t *testing.T) {
+			lltest.RunInSubprocess(t, func() {
+				peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer peer.Close()
+				addr := peer.LocalAddr().(*net.UDPAddr)
+				dns := &net.UDPAddr{IP: addr.IP, Port: 53}
+				dial := func(dst *net.UDPAddr) error {
+					c, err := net.DialUDP("udp4", nil, dst)
+					if err == nil {
+						c.Close()
+					}
+					return err
+				}
+				if err := dial(dns); err != nil {
+					t.Fatalf("DNS control: %v", err)
+				}
+				if err := dial(addr); err != nil {
+					t.Fatalf("connect control: %v", err)
+				}
+				send := func() error { _, err := peer.WriteToUDP([]byte("test"), addr); return err }
+				if err := send(); err != nil {
+					t.Fatalf("send control: %v", err)
+				}
+				if err := landlock.Apply(abi, sandbox.Policy{Resolve: resolve}); err != nil {
+					t.Fatal(err)
+				}
+				// A denied connect alone cannot prove the bind was denied.
+				bound, err := net.ListenUDP("udp4", &net.UDPAddr{IP: addr.IP})
+				if err == nil {
+					bound.Close()
+				}
+				if (resolve && err != nil) || (!resolve && !isLandlockDenial(err)) {
+					t.Fatalf("ephemeral UDP bind with resolve=%t: %v", resolve, err)
+				}
+				if err := dial(dns); (resolve && err != nil) || (!resolve && !isLandlockDenial(err)) {
+					t.Fatalf("DNS connect with resolve=%t: %v", resolve, err)
+				}
+				if err := dial(addr); !isLandlockDenial(err) {
+					t.Fatalf("non-DNS connect: expected denial, got %v", err)
+				}
+				// A pre-bound socket isolates send permission from bind permission.
+				if err := send(); !isLandlockDenial(err) {
+					t.Fatalf("non-DNS send: expected denial, got %v", err)
+				}
+			})
+		})
+	}
 }

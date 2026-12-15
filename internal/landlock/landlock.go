@@ -1,16 +1,45 @@
 package landlock
 
-import "github.com/landlock-lsm/go-landlock/landlock"
+import (
+	ll "github.com/landlock-lsm/go-landlock/landlock"
 
-// Referencing the pinned go-landlock release keeps the dependency in the
-// module graph on every platform (PLAN §54). A release that dropped the
-// top ABI would fail the build here and force the re-review PLAN §55
-// asks for.
-var _ = landlock.V9
+	"mellomting/internal/sandbox"
+)
 
-// MaxABI is the highest Landlock ABI the pinned go-landlock release
-// supports (PLAN §54). Bump it only with a reviewed release upgrade.
-const MaxABI = 9
+// Index by ABI so the configured ceiling and the presets cannot drift.
+// Review the resolver grants and errata check when upgrading go-landlock.
+var abiPresets = [...]ll.Config{
+	1: ll.V1, 2: ll.V2, 3: ll.V3, 4: ll.V4, 5: ll.V5, 6: ll.V6,
+	7: ll.V7, 8: ll.V8, 9: ll.V9, 10: ll.V10, 11: ll.V11,
+}
+
+// MaxABI is the highest reviewed Landlock preset.
+const MaxABI = len(abiPresets) - 1
+
+// UDPABI is the first ABI that restricts UDP bind, connect and send.
+const UDPABI = 10
+
+// go-landlock's internal.DetectedABIVersion caps the usable ABI at 5
+// without the signal scoping fix (erratum 2). Requesting a higher preset
+// there would fail Restrict and leave best-effort deployments unconfined.
+func usableABI(kernel, errata int) int {
+	if kernel >= ScopedIPCABI && errata&0x2 == 0 {
+		return ScopedIPCABI - 1
+	}
+	return min(kernel, MaxABI)
+}
+
+func networkRules(abi int, pol sandbox.Policy) []ll.Rule {
+	var rules []ll.Rule
+	for _, port := range pol.ConnectTCP {
+		rules = append(rules, ll.ConnectTCP(port))
+	}
+	if abi >= UDPABI && pol.Resolve {
+		// The first DNS datagram implicitly binds an ephemeral source port.
+		rules = append(rules, ll.BindUDP(0), ll.ConnectSendUDP(53))
+	}
+	return rules
+}
 
 // DefaultMinimumABI is the default configured minimum (PLAN §55). ABI 4
 // is the floor this program needs: TCP connect for backend dialing.

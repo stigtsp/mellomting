@@ -12,22 +12,6 @@ import (
 	"mellomting/internal/sandbox"
 )
 
-// abiPresets maps an ABI version to the go-landlock configuration that
-// restricts the full set of operations available at that version
-// (PLAN §54, §55). The table is closed: an ABI above the pinned
-// release's maximum is refused rather than silently guessed at.
-var abiPresets = map[int]ll.Config{
-	1: ll.V1,
-	2: ll.V2,
-	3: ll.V3,
-	4: ll.V4,
-	5: ll.V5,
-	6: ll.V6,
-	7: ll.V7,
-	8: ll.V8,
-	9: ll.V9,
-}
-
 // Apply enforces the policy on every thread of this process
 // (PLAN §56). It is strictly fail-closed: when the selected ABI cannot
 // express the policy it returns an error. It never uses the library's
@@ -41,8 +25,7 @@ var abiPresets = map[int]ll.Config{
 // inherit the confined domain at clone time. Below ABI 8 go-landlock
 // falls back to its all-thread prctl/restrict sequence.
 func Apply(abi int, pol sandbox.Policy) error {
-	cfg, ok := abiPresets[abi]
-	if !ok {
+	if abi < 1 || abi > MaxABI {
 		return fmt.Errorf("unsupported Landlock ABI %d (pinned library covers 1..%d)", abi, MaxABI)
 	}
 
@@ -66,7 +49,7 @@ func Apply(abi int, pol sandbox.Policy) error {
 
 	// AccessFSReadDir is otherwise absent: the daemon opens known
 	// pathnames and never enumerates a directory.
-	var rules []ll.Rule
+	rules := networkRules(abi, pol)
 	readPaths := pol.ReadPaths
 	if pol.Resolve {
 		readPaths = slices.Concat(readPaths, sandbox.ResolverPaths())
@@ -80,12 +63,9 @@ func Apply(abi int, pol sandbox.Policy) error {
 	for _, d := range pol.StateDirs {
 		rules = append(rules, ll.PathAccess(stateDir, d))
 	}
-	for _, p := range pol.ConnectTCP {
-		rules = append(rules, ll.ConnectTCP(p))
-	}
 
 	// Restrict applies the filesystem, network, and scoped-IPC
 	// restrictions of the chosen preset to all threads (PLAN §62:
 	// scoped signal/abstract-UDS restrictions take effect on ABI 6+).
-	return cfg.Restrict(rules...)
+	return abiPresets[abi].Restrict(rules...)
 }

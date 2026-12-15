@@ -509,8 +509,8 @@ func TestServeSandboxRequiredFails(t *testing.T) {
 	// The floor below is the highest the configuration accepts. A
 	// kernel that reaches it would satisfy it and the daemon would
 	// start, so say that plainly rather than reporting a pass.
-	if abi := landlock.Check().KernelABI; abi >= landlock.MaxABI {
-		t.Skipf("kernel Landlock ABI %d reaches the pinned maximum %d, so no configurable floor is out of reach", abi, landlock.MaxABI)
+	if abi := landlock.Check().UsableABI; abi >= landlock.MaxABI {
+		t.Skipf("usable Landlock ABI %d reaches the pinned maximum %d, so no configurable floor is out of reach", abi, landlock.MaxABI)
 	}
 	bin := buildCLI(t)
 	dir := shortTempDir(t)
@@ -606,7 +606,7 @@ func platformSandboxSection() (name string, available bool) {
 		return "seatbelt", seatbelt.Check().Supported
 	}
 	r := landlock.Check()
-	return "landlock", r.Supported && r.KernelABI >= landlock.DefaultMinimumABI
+	return "landlock", r.Supported && r.UsableABI >= landlock.DefaultMinimumABI
 }
 
 // skipIfSandboxRefused skips when the daemon exited because the host
@@ -1229,6 +1229,40 @@ func TestEnforceSandboxModes(t *testing.T) {
 	okBackend.apply = func(sandbox.Report, sandbox.Policy) error { return nil }
 	if err := enforceSandbox(okBackend, cfg, testListenAddr, log); err != nil {
 		t.Fatalf("an enforceable sandbox must apply: %v", err)
+	}
+}
+
+func TestLandlockUsesHighestUsableABI(t *testing.T) {
+	cfg := sandboxTestConfig(t)
+	for _, tc := range []struct{ kernel, usable, floor int }{
+		{9, 9, 4}, {10, 10, 4}, {11, 11, 4}, {99, landlock.MaxABI, 4},
+		{6, 5, 4}, {6, 5, 6}, {10, 10, 11}, {11, 11, 11},
+	} {
+		var applied int
+		l := config.Landlock{Mode: sandbox.ModeRequired, MinimumABI: tc.floor}
+		b := landlockSandbox(l, func(abi int, _ sandbox.Policy) error {
+			applied = abi
+			return nil
+		})
+		b.check = func() sandbox.Report {
+			return sandbox.Report{Supported: true, KernelABI: tc.kernel, UsableABI: tc.usable}
+		}
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+		err := enforceSandbox(b, cfg, testListenAddr, log)
+		if tc.usable < tc.floor {
+			if err == nil || applied != 0 {
+				t.Fatalf("%+v: required mode accepted insufficient ABI", tc)
+			}
+			continue
+		}
+		var fields struct {
+			ABI int  `json:"applied_abi"`
+			UDP bool `json:"udp_restricted"`
+		}
+		if err != nil || applied != tc.usable || json.Unmarshal(buf.Bytes(), &fields) != nil || fields.ABI != applied || fields.UDP != (applied >= 10) {
+			t.Errorf("%+v: applied %d, err %v, log %s", tc, applied, err, buf.String())
+		}
 	}
 }
 

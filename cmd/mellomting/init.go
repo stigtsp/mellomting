@@ -602,8 +602,8 @@ func (s initSandbox) preflight(mode string, explicit bool, check func() sandbox.
 	if !report.Supported {
 		return fmt.Errorf("%s required but unavailable: %s; use --sandbox best-effort to allow running without it", s.section, report.Reason)
 	}
-	if s.section == landlockSection && report.KernelABI < landlock.DefaultMinimumABI {
-		return fmt.Errorf("landlock ABI %d is below the required minimum %d; use --sandbox best-effort to allow running without it", report.KernelABI, landlock.DefaultMinimumABI)
+	if s.section == landlockSection && report.UsableABI < landlock.DefaultMinimumABI {
+		return fmt.Errorf("landlock ABI %d is below the required minimum %d; use --sandbox best-effort to allow running without it", report.UsableABI, landlock.DefaultMinimumABI)
 	}
 	return nil
 }

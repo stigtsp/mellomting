@@ -623,30 +623,30 @@ func platformSandbox(cfg *config.Config) sandboxBackend {
 	// Landlock is the backend everywhere else, including platforms with
 	// no sandbox at all: Check reports it unavailable there and the mode
 	// decides whether that is fatal.
-	l := cfg.Security.Landlock
+	return landlockSandbox(cfg.Security.Landlock, landlock.Apply)
+}
+
+func landlockSandbox(l config.Landlock, apply func(int, sandbox.Policy) error) sandboxBackend {
 	return sandboxBackend{
 		name:  "landlock",
 		mode:  l.Mode,
 		check: landlock.Check,
 		ready: func(r sandbox.Report) (string, string) {
-			if r.KernelABI < l.MinimumABI {
-				return "kernel Landlock ABI is below the configured minimum",
-					fmt.Sprintf("kernel ABI %d < minimum_abi %d", r.KernelABI, l.MinimumABI)
+			if r.UsableABI < l.MinimumABI {
+				return "usable Landlock ABI is below the configured minimum",
+					fmt.Sprintf("usable ABI %d < minimum_abi %d (kernel ABI %d)", r.UsableABI, l.MinimumABI, r.KernelABI)
 			}
 			return "", ""
 		},
-		// Enforce at the highest ABI supported by both the kernel and
-		// the pinned library (PLAN §55 step 3).
-		//
-		// Off Linux, Apply always fails (PLAN §7), so enforceSandbox's
-		// nil check is always true there: the SA4023 that AGENTS.md
-		// calls a known non-issue.
 		apply: func(r sandbox.Report, p sandbox.Policy) error {
-			return landlock.Apply(min(r.KernelABI, landlock.MaxABI), p)
+			return apply(r.UsableABI, p)
 		},
 		applied: func(r sandbox.Report, p sandbox.Policy) []any {
-			abi := min(r.KernelABI, landlock.MaxABI)
-			fields := []any{"kernel_abi", r.KernelABI, "applied_abi", abi, "ipc_scoped", abi >= landlock.ScopedIPCABI}
+			abi := r.UsableABI
+			fields := []any{
+				"kernel_abi", r.KernelABI, "applied_abi", abi,
+				"ipc_scoped", abi >= landlock.ScopedIPCABI, "udp_restricted", abi >= landlock.UDPABI,
+			}
 			if p.Resolve {
 				// Usually all of /etc: the widening an operator most
 				// needs to see, so it is listed rather than implied.

@@ -49,10 +49,10 @@ type Policy struct {
 	// it by pathname across the rename every key mutation publishes it
 	// through (PLAN §58).
 	ReadPaths []string
-	// Resolve is set when a backend URL names its host rather than an IP
+	// Resolve is set when a configured URL names its host rather than an IP
 	// literal, so the daemon must still resolve names once confined
 	// (PLAN §16.2, §58). Each platform backend grants what its resolver
-	// needs: Landlock the directories of ResolverPaths, Seatbelt the
+	// needs: Landlock resolver files and UDP DNS (§63), Seatbelt the
 	// mDNSResponder socket. An all-literal configuration leaves it unset
 	// and keeps the narrower policy.
 	Resolve bool
@@ -84,7 +84,7 @@ func (p Policy) Summarize() []string {
 		out = append(out, "read "+f)
 	}
 	if p.Resolve {
-		out = append(out, "resolve dns (a backend is named by hostname)")
+		out = append(out, "resolve dns (a configured URL uses a hostname)")
 	}
 	for _, f := range p.WriteFiles {
 		out = append(out, "write "+f)
@@ -118,6 +118,8 @@ type Report struct {
 	// KernelABI is the highest Landlock ABI the kernel supports; 0 on
 	// platforms whose backend has no ABI to report.
 	KernelABI int
+	// UsableABI is the highest reviewed preset supported after errata checks.
+	UsableABI int
 	// Reason explains why the sandbox is unavailable when !Supported.
 	Reason string
 }

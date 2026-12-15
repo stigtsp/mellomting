@@ -2410,7 +2410,9 @@ github.com/landlock-lsm/go-landlock
 
 unless a future review finds a materially better maintained option.
 
-At this plan's research baseline, go-landlock exposes V9 support, network restriction, IPC scoping, and all-goroutine restriction support.
+Use the reviewed presets in `internal/landlock`. ABI 10 adds UDP controls
+(§63). ABI 11 lets the kernel set `no_new_privs` when it successfully
+applies the ruleset to all threads. The pinned library selects that path.
 
 Pin the dependency to a reviewed release.
 
@@ -2418,7 +2420,7 @@ Pin the dependency to a reviewed release.
 
 # 55. Landlock ABI policy
 
-Default configuration:
+Recommended production configuration (the default mode is `best-effort`):
 
 ```yaml
 security:
@@ -2456,9 +2458,12 @@ Why minimum ABI 4:
 
 Implementation:
 
-1. query kernel Landlock ABI;
-2. compare with configured minimum;
-3. choose the highest ABI supported by both kernel and Mellomting's pinned library;
+1. query the kernel ABI and, from ABI 6, its errata;
+2. select the highest reviewed ABI usable by both kernel and library.
+   The pinned library caps this at 5 unless the kernel confirms the
+   signal scoping fix (erratum 2);
+3. compare the selected ABI with the configured minimum. A lower minimum
+   MUST NOT turn off any available restriction;
 4. in `required` mode, fail if the minimum cannot be enforced;
 5. do not call a broad `BestEffort()` path that can degrade all the way to no protection when the operator asked for `required`.
 
@@ -2530,8 +2535,8 @@ With `tls.acme` (§68) the sequence gains four steps:
 ```
 
 Step 13b exists because `CAP_NET_BIND_SERVICE` is needed only for the two
-binds, and Landlock cannot be relied on to forbid later binds: `best-effort`
-mode and ABIs below 4 have no network rules, and Landlock never covers UDP.
+binds. A best-effort deployment can run without Landlock, and ABIs
+below 4 cannot restrict TCP binds. UDP bind restrictions start at ABI 10.
 It goes through `syscall.AllThreadsSyscall`, which the Go runtime refuses
 when cgo is linked; hence 4a. Without `tls.acme` neither runs; 13c drops
 the capability the unit grants every serve (§68.2), quietly when that is
@@ -2717,18 +2722,16 @@ Do not disable IPC scoping merely because an integration test was written incorr
 
 # 63. UDP and DNS
 
-At the research baseline, go-landlock V9 does not provide the newer UDP restrictions available in later kernel ABIs.
+From ABI 10, Landlock MUST restrict UDP binds, connects and sends.
+Grant no UDP rights unless the daemon resolves a configured hostname
+after startup. This includes backend, connector edge and ACME directory
+URLs. DNS needs `BIND_UDP` on port 0 for the kernel to assign a local
+ephemeral port and `CONNECT_SEND_UDP` on destination port 53. Do not
+grant TCP port 53 for resolver fallback.
 
-The standard Mellomting deployment should therefore avoid requiring UDP at all:
-
-- use literal loopback backend IPs;
-- do not perform runtime DNS for local backends;
-- use external service/network policy to restrict unexpected network access.
-
-If future go-landlock versions expose UDP restrictions, evaluate and add them.
-
-Remote DNS/provider mode necessarily has a wider sandbox and should be documented as such.
-Native ACME (§68.9) is such a mode: the CA is named by host.
+These grants apply to ports on any host. Earlier ABIs leave UDP
+unrestricted. Use external network policy for destination address
+restrictions or to limit UDP on those kernels.
 
 ---
 

@@ -94,9 +94,9 @@ are accepted. It restricts the daemon to the resources it still needs:
 - Read the directory containing the users file, allowing reloads after atomic
   file replacement. Put that file in a separate directory to narrow access.
 - Write the accounting log when enabled.
-- Connect to configured backend TCP ports.
-- Resolve names, only when a backend URL uses a hostname instead of an IP
-  literal. On Linux this grants read access to the directories holding
+- Connect to the TCP ports of configured backends and the connector's edge.
+- Resolve names when a backend or edge URL uses a hostname. On Linux this
+  grants read access to the directories holding
   `/etc/resolv.conf`, `/etc/hosts` and `/etc/nsswitch.conf`, including where
   their symlinks lead, because those files are replaced by rename. That is
   usually all of `/etc`, the configuration directory included. On macOS
@@ -113,11 +113,18 @@ are accepted. It restricts the daemon to the resources it still needs:
 
 No execution rights are granted. From ABI 6 (Linux 6.12) Landlock also
 restricts signals and abstract Unix sockets to processes outside its domain;
-the `sandbox enforced` line reports `ipc_scoped`. TCP rules restrict ports;
-backend address checks are enforced separately by the proxy.
+the `sandbox enforced` line reports `ipc_scoped`.
 
-Landlock requires ABI 4 (Linux 6.7) by default. The highest ABI supported by
-both kernel and library is used. Enforcement covers all runtime threads,
+From ABI 10, `udp_restricted` is true. Without runtime DNS the daemon
+gets no UDP grants. DNS permits an ephemeral local UDP port and sends
+to UDP port 53. TCP and UDP rules apply to **any address** on the allowed
+ports. Earlier ABIs leave UDP unrestricted. To require UDP confinement,
+set `security.landlock.mode: required` and `security.landlock.minimum_abi: 10`.
+
+Landlock requires ABI 4 (Linux 6.7) by default. Mellomting selects the
+highest reviewed ABI the kernel and library can enforce. If the kernel
+cannot confirm the signal scoping fix, the library limits ABI 6 and
+later to ABI 5. Enforcement covers all runtime threads,
 including threads created later. Multipath TCP is disabled on the proxy's
 listeners and dialers.
 

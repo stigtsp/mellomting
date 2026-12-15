@@ -31,7 +31,7 @@ func withInitSandbox(t *testing.T, report sandbox.Report) {
 }
 
 func supportedLandlockReport() sandbox.Report {
-	return sandbox.Report{Platform: "linux", Supported: true, KernelABI: landlock.MaxABI}
+	return sandbox.Report{Platform: "linux", Supported: true, KernelABI: landlock.MaxABI, UsableABI: landlock.MaxABI}
 }
 
 func unsupportedLandlockReport() sandbox.Report {
@@ -39,7 +39,7 @@ func unsupportedLandlockReport() sandbox.Report {
 }
 
 func tooOldLandlockReport() sandbox.Report {
-	return sandbox.Report{Platform: "linux", Supported: true, KernelABI: landlock.DefaultMinimumABI - 1}
+	return sandbox.Report{Platform: "linux", Supported: true, KernelABI: landlock.DefaultMinimumABI - 1, UsableABI: landlock.DefaultMinimumABI - 1}
 }
 
 func TestParseInitServers(t *testing.T) {
