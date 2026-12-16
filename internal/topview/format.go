@@ -158,6 +158,8 @@ func engineName(e string) string {
 		return "llama.cpp"
 	case "ollama":
 		return "Ollama"
+	case "tensorfold":
+		return "TensorFold"
 	}
 	return e
 }

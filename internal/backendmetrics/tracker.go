@@ -139,10 +139,11 @@ func Quantile(h Histogram, q float64) float64 {
 }
 
 // MaxConcurrency is the requests the server says it runs at once:
-// SGLang's max_running_requests or llama.cpp's slots (--parallel). 0
-// when it does not say, as vLLM and Ollama do not: no API reports
-// vLLM's --max-num-seqs or OLLAMA_NUM_PARALLEL, and a guess would
-// either waste the server or queue on it.
+// SGLang's max_running_requests, llama.cpp's slots (--parallel) or
+// TensorFold's max_batch_size. 0 when it does not say, as vLLM and
+// Ollama do not: no API reports vLLM's --max-num-seqs or
+// OLLAMA_NUM_PARALLEL, and a guess would either waste the server or
+// queue on it.
 func MaxConcurrency(ctx context.Context, fetch Fetch) int {
 	engine := "llamacpp" // /props answers without --metrics, which the load report needs
 	if r, ok, err := Read(ctx, fetch); err == nil && ok {
@@ -217,6 +218,21 @@ func readInfo(ctx context.Context, fetch Fetch, engine string) Detail {
 		}
 		if get("/api/version", &v) {
 			d.Version = v.Version
+		}
+	case "tensorfold":
+		// The root status, not the Ollama-compat /api/version the
+		// server also answers: max_batch_size is the concurrency its
+		// lanes run. Only the named fields are decoded; memory and
+		// live rates go nowhere.
+		var v struct {
+			Version      string   `json:"version"`
+			MaxBatchSize *float64 `json:"max_batch_size"`
+		}
+		if get("/", &v) {
+			d.Version = v.Version
+			if v.MaxBatchSize != nil {
+				d.MaxRunning = *v.MaxBatchSize
+			}
 		}
 	}
 	return d

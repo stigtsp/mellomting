@@ -106,6 +106,8 @@ func TestTrackerInfo(t *testing.T) {
 			Detail{Version: "b7311-2ed8d09", MaxRunning: 4}},
 		{"ollama", fakeServer{"/api/ps": {200, "ollama_ps_details.json"}, "/api/version": {200, "ollama_version.json"}},
 			Detail{Version: "0.40.16"}},
+		{"tensorfold", fakeServer{"/metrics": {200, "tensorfold.txt"}, "/": {200, "tensorfold_root.json"}},
+			Detail{Version: "1.4.2", MaxRunning: 6}},
 	} {
 		var tr Tracker
 		r, ok, err := tr.Read(context.Background(), c.server.fetch(t))

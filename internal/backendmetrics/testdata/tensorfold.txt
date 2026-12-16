@@ -1,0 +1,36 @@
+# HELP tensorfold:requests_running Requests in prefill or decode.
+# TYPE tensorfold:requests_running gauge
+tensorfold:requests_running 2
+# HELP tensorfold:requests_waiting Requests queued or held until a lane is free.
+# TYPE tensorfold:requests_waiting gauge
+tensorfold:requests_waiting 5
+tensorfold:requests_waiting_by_reason{reason="lane_busy"} 5
+# HELP tensorfold:generation_tokens_running Generated tokens held by live streams.
+# TYPE tensorfold:generation_tokens_running gauge
+tensorfold:generation_tokens_running 40
+# HELP tensorfold:prompt_tokens_total Prompt tokens of finished requests.
+# TYPE tensorfold:prompt_tokens_total counter
+tensorfold:prompt_tokens_total 41200
+# HELP tensorfold:prompt_tokens_cached_total Prompt tokens of finished requests restored from kept prompt states.
+# TYPE tensorfold:prompt_tokens_cached_total counter
+tensorfold:prompt_tokens_cached_total 8800
+# HELP tensorfold:prompt_cache_lookups_total Finished requests by why their prompt resumed no further.
+# TYPE tensorfold:prompt_cache_lookups_total counter
+tensorfold:prompt_cache_lookups_total{reason="cold"} 7
+tensorfold:prompt_cache_lookups_total{reason="evicted"} 2
+# HELP tensorfold:prompt_cache_lost_tokens_total Prompt tokens shared with a kept prompt but prefilled again, by reason.
+# TYPE tensorfold:prompt_cache_lost_tokens_total counter
+tensorfold:prompt_cache_lost_tokens_total{reason="cold"} 900
+# HELP tensorfold:generation_tokens_total Generated tokens of finished requests.
+# TYPE tensorfold:generation_tokens_total counter
+tensorfold:generation_tokens_total 9100
+# HELP tensorfold:kv_cache_usage_ratio Tokens in a stream cache divided by that stream's context window.
+# TYPE tensorfold:kv_cache_usage_ratio gauge
+tensorfold:kv_cache_usage_ratio{pool="0"} 0.42
+tensorfold:kv_cache_usage_ratio{pool="1"} 0.40
+# HELP tensorfold:time_to_first_token_seconds_bucket Cumulative requests by time to first token.
+# TYPE tensorfold:time_to_first_token_seconds_bucket histogram
+tensorfold:time_to_first_token_seconds_bucket{le="0.5"} 3
+tensorfold:time_to_first_token_seconds_bucket{le="1"} 8
+tensorfold:time_to_first_token_seconds_bucket{le="+Inf"} 10
+tensorfold:server_info{version="1.4.2"} 1

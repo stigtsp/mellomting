@@ -41,6 +41,21 @@ func TestPollVLLM(t *testing.T) {
 	}
 }
 
+// TensorFold answers the Ollama probe endpoints too; its own /metrics
+// series must win over the /api/ps shim.
+func TestPollerPrefersTensorFoldMetrics(t *testing.T) {
+	p := NewPoller(map[string]Fetch{"tf1": fakeServer{
+		"/metrics": {200, "tensorfold.txt"},
+		"/api/ps":  {200, "ollama_ps.json"},
+	}.fetch(t)}, nil)
+	if next := p.pollOne(context.Background(), "tf1"); next != Interval {
+		t.Fatalf("next %v", next)
+	}
+	if r := p.Latest()["tf1"]; r.Engine != "tensorfold" || !r.HasQueue || r.Running != 2 || r.Waiting != 5 {
+		t.Fatalf("latest %+v", p.Latest())
+	}
+}
+
 func TestPollerFallsBackToOllama(t *testing.T) {
 	p := NewPoller(map[string]Fetch{"ol": fakeServer{"/api/ps": {200, "ollama_ps.json"}}.fetch(t)}, nil)
 	if next := p.pollOne(context.Background(), "ol"); next != Interval {
@@ -108,8 +123,9 @@ func TestReadClampsServerValues(t *testing.T) {
 }
 
 // A server's concurrency is taken only from what it reports: SGLang's
-// max_running_requests, llama.cpp's slots even without --metrics, and
-// nothing from vLLM or Ollama, which do not report one.
+// max_running_requests, llama.cpp's slots even without --metrics,
+// TensorFold's max_batch_size, and nothing from vLLM or Ollama, which do
+// not report one.
 func TestMaxConcurrency(t *testing.T) {
 	for name, c := range map[string]struct {
 		srv  fakeServer
@@ -120,6 +136,7 @@ func TestMaxConcurrency(t *testing.T) {
 		"llamacpp, metrics off": {fakeServer{"/props": {200, "llamacpp_props.json"}}, 4},
 		"vllm":                  {fakeServer{"/metrics": {200, "vllm.txt"}, "/version": {200, "vllm_version.json"}}, 0},
 		"ollama":                {fakeServer{"/api/ps": {200, "ollama_ps.json"}, "/api/version": {200, "ollama_version.json"}}, 0},
+		"tensorfold":            {fakeServer{"/metrics": {200, "tensorfold.txt"}, "/": {200, "tensorfold_root.json"}}, 6},
 		"down":                  {fakeServer{"/metrics": {0, ""}}, 0},
 	} {
 		if got := MaxConcurrency(context.Background(), c.srv.fetch(t)); got != c.want {

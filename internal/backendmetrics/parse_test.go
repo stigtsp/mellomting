@@ -3,6 +3,7 @@ package backendmetrics
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -72,6 +73,34 @@ func TestParseLlamaCpp(t *testing.T) {
 	}
 	if !r.HasCache || r.CacheHits != 8800 || r.CacheQueries != 41200+8800 {
 		t.Fatalf("cache %+v", r)
+	}
+	if err := Sanitize(&r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TensorFold's page, trimmed from a live server. The by-reason and
+// lookups series are not allow-listed: waiting is 5, not 5+5, and
+// cache queries are the prompt tokens, not the lookups.
+func TestParseTensorFold(t *testing.T) {
+	r, ok, err := Parse(open(t, "tensorfold.txt"))
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if r.Engine != "tensorfold" || !r.HasQueue || r.Running != 2 || r.Waiting != 5 {
+		t.Fatalf("reading %+v", r)
+	}
+	if r.KVPercent != 42 || !r.HasKV {
+		t.Fatalf("kv %+v: the fullest pool must win", r)
+	}
+	if r.PromptTokens != 41200 || r.GenerationTokens != 9100 {
+		t.Fatalf("counters %+v", r)
+	}
+	if !r.HasCache || r.CacheHits != 8800 || r.CacheQueries != 41200 {
+		t.Fatalf("cache %+v", r)
+	}
+	if r.ttft[1] != 8 || r.ttft[math.Inf(1)] != 10 || len(r.ttft) != 3 {
+		t.Fatalf("ttft %v", r.ttft)
 	}
 	if err := Sanitize(&r); err != nil {
 		t.Fatal(err)

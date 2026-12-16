@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestEngineName(t *testing.T) {
+	for e, want := range map[string]string{
+		"vllm": "vLLM", "sglang": "SGLang", "llamacpp": "llama.cpp",
+		"ollama": "Ollama", "tensorfold": "TensorFold", "other": "other",
+	} {
+		if got := engineName(e); got != want {
+			t.Errorf("engineName(%q) = %q, want %q", e, got, want)
+		}
+	}
+}
+
 // A rate keeps its width as it moves between whole and fractional
 // values; a count stays whole.
 func TestRateNum(t *testing.T) {

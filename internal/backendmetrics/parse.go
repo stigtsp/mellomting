@@ -46,10 +46,13 @@ const (
 	ttftBucket // one bucket of the time-to-first-token histogram
 	// Prefix cache: tokens looked up and found (vLLM), prompt tokens
 	// served from the cache, counted apart from the uncached ones
-	// (llama.cpp), and a recent ratio (SGLang).
+	// (llama.cpp), a recent ratio (SGLang), and tokens restored from
+	// the cache while the prompt counter already includes them
+	// (TensorFold).
 	cacheQueries
 	cacheHits
 	cachedPrompt
+	cacheHitTokens
 	cacheRate
 )
 
@@ -86,6 +89,19 @@ var allow = map[string]metric{
 	"llamacpp:prompt_tokens_cached_total": {"llamacpp", cachedPrompt},
 	"llamacpp:tokens_predicted_total":     {"llamacpp", generation},
 
+	// TensorFold. Its prompt counter includes tokens restored from
+	// the cache, as vLLM's does, so cached is a hit count only. Its
+	// prompt_cache_lookups_total and prompt_cache_lost_tokens_total
+	// count requests by reason and tokens lost, not tokens looked up
+	// and found, so the hit rate comes from cached over prompt instead.
+	"tensorfold:requests_running":                   {"tensorfold", running},
+	"tensorfold:requests_waiting":                   {"tensorfold", waiting},
+	"tensorfold:kv_cache_usage_ratio":               {"tensorfold", cachePrimary},
+	"tensorfold:prompt_tokens_total":                {"tensorfold", prompt},
+	"tensorfold:prompt_tokens_cached_total":         {"tensorfold", cacheHitTokens},
+	"tensorfold:generation_tokens_total":            {"tensorfold", generation},
+	"tensorfold:time_to_first_token_seconds_bucket": {"tensorfold", ttftBucket},
+
 	"vllm:cache_config_info":                    {"vllm", kvInfo},
 	"vllm:time_to_first_token_seconds_bucket":   {"vllm", ttftBucket},
 	"sglang:time_to_first_token_seconds_bucket": {"sglang", ttftBucket},
@@ -94,10 +110,10 @@ var allow = map[string]metric{
 // maxBuckets bounds the distinct bucket bounds kept of one histogram.
 const maxBuckets = 64
 
-// Parse reads a Prometheus text page from vLLM, SGLang or llama.cpp. ok is false
-// when the page has no running or waiting series: another Mellomting,
-// a non-inference server, or an engine started without metrics.
-// Values that are not finite and non-negative are dropped.
+// Parse reads a Prometheus text page from vLLM, SGLang, llama.cpp or
+// TensorFold. ok is false when the page has no running or waiting series:
+// another Mellomting, a non-inference server, or an engine started
+// without metrics. Values that are not finite and non-negative are dropped.
 func Parse(r io.Reader) (Reading, bool, error) {
 	var out Reading
 	br := bufio.NewReaderSize(r, maxLine)
@@ -159,6 +175,9 @@ func Parse(r io.Reader) (Reading, bool, error) {
 					out.PromptTokens += v
 					out.CacheHits += v
 					out.HasCache = true
+				case cacheHitTokens:
+					out.CacheHits += v
+					out.HasCache = true
 				case cacheRate:
 					// One per tensor-parallel rank, of the one cache.
 					out.CacheHitRate = max(out.CacheHitRate, v)
@@ -205,7 +224,7 @@ func Parse(r io.Reader) (Reading, bool, error) {
 	case haveFallback:
 		out.KVPercent, out.HasKV = min(fallback*100, 100), true
 	}
-	if out.Engine == "llamacpp" && out.HasCache {
+	if (out.Engine == "llamacpp" || out.Engine == "tensorfold") && out.HasCache {
 		// Every prompt token was looked up: PromptTokens holds both kinds.
 		out.CacheQueries = out.PromptTokens
 	}

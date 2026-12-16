@@ -1,0 +1,1 @@
+{"status": "ok", "model": "deepseek-v4.1-flash-1214", "model_ids": ["deepseek-v4.1-flash-1214"], "max_batch_size": 6, "warming": false, "memory": {"active": 112713386700, "cache": 0, "peak": 112714142144}, "live": {"connections": 0, "waiting": 0, "decode_tokens_per_second": 0.0, "prefill_tokens_per_second": 0.0}, "version": "1.4.2", "backend": "cuda"}
