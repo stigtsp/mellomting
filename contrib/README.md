@@ -58,6 +58,33 @@ kept in `~/.pi/agent/mellomting.json` (`PI_CODING_AGENT_DIR` moves it).
 
 Update with `pi update git:github.com/stigtsp/mellomting`.
 
+## Environment credentials (pi and opencode)
+
+If a launcher or sandbox provides the key in an environment variable, name
+that variable when adding the edge. For pi, run:
+
+```text
+/mellomting https://edge.example --api-key-env MELLOMTING_API_KEY
+```
+
+For opencode:
+
+```sh
+npx github:stigtsp/mellomting --agent opencode https://edge.example --api-key-env MELLOMTING_API_KEY
+```
+
+Start the agent with the variable set in its environment (for opencode, in
+its server process). The model list and inference use the environment key.
+The saved edge settings contain only the variable name, `apiKeyEnv`.
+Existing saved accounts take precedence. Remove a saved account with the
+agent's logout command to use the environment credential. Without the
+variable, use the usual login flow. Configure a variable per edge to keep
+their credentials separate.
+
+For sandbox credential injection, use the variable supplied by the sandbox's
+provider. For example, OpenShell supplies an opaque placeholder that its
+supervisor exchanges for the real key on authorized requests.
+
 ## maki
 
 ```sh

@@ -46,6 +46,7 @@ async function serve(ctx, edge) {
       integration.name = name
     })
     editor.method.update({ integrationID: providerID, method: { type: "key", label: `${name} API key` } })
+    if (edge.apiKeyEnv) editor.method.update({ integrationID: providerID, method: { type: "env", names: [edge.apiKeyEnv] } })
   })
 
   await ctx.provider.transform((providers) => {

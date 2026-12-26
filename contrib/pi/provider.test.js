@@ -55,3 +55,29 @@ test("the provider logs in with a secret prompt and lists the chat models with t
 test("the edge list sits in pi's agent directory", () => {
   assert.equal(configPath({ PI_CODING_AGENT_DIR: "/x" }), "/x/mellomting.json")
 })
+
+test("configured environment key works for discovery and inference without login", async (t) => {
+  const envName = "MELLOMTING_TEST_API_KEY"
+  const previous = process.env[envName]
+  t.after(() => previous === undefined ? delete process.env[envName] : process.env[envName] = previous)
+  delete process.env[envName]
+  const [configured] = edges({ baseURL: "https://edge.example", apiKeyEnv: envName })
+  const provider = edgeProvider(configured, piAI)
+  const ctx = { env: async (name) => process.env[name] }
+  const seen = []
+  t.mock.method(globalThis, "fetch", async (url, init) => (seen.push([url, init.headers.Authorization]), new Response(models)))
+  assert.equal(await provider.auth.apiKey.resolve({ ctx }), undefined)
+  await assert.rejects(provider.fetchModels({ allowNetwork: true }), new RegExp(envName))
+  assert.equal(seen.length, 0)
+
+  process.env[envName] = "injected-placeholder"
+  assert.deepEqual(await provider.auth.apiKey.resolve({ ctx }), { auth: { apiKey: "injected-placeholder" }, source: envName })
+  assert.ok((await provider.fetchModels({ allowNetwork: true })).length)
+  assert.deepEqual(seen, [["https://edge.example/v1/models", "Bearer injected-placeholder"]])
+  const credential = { type: "api_key", key: "stored-key" }
+  assert.equal((await provider.auth.apiKey.resolve({ ctx, credential })).auth.apiKey, "stored-key")
+  await provider.fetchModels({ credential, allowNetwork: true })
+  assert.equal(seen.at(-1)[1], "Bearer stored-key")
+  assert.equal(await edgeProvider(edge, piAI).auth.apiKey.resolve({ ctx }), undefined)
+  await assert.rejects(provider.fetchModels({ allowNetwork: false }), /offline/)
+})

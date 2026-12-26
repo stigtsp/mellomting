@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { edgeFromArgs, edgeList, edgeOptions, edges, withEdge } from "../shared/edges.js"
 
-export const usage = "/mellomting https://edge.example [--name Name] [--id id] [--insecure], /mellomting remove <id or host>, or /mellomting to list"
+export const usage = "/mellomting https://edge.example [--name Name] [--id id] [--api-key-env VAR] [--insecure], /mellomting remove <id or host>, or /mellomting to list"
 
 // words splits a command line on spaces, keeping "double quoted" words
 // whole, so --name "Home lab" is one name.
@@ -58,5 +58,7 @@ export function runCommand(line, { file, register, unregister }) {
   writeEdges(file, list)
   for (const e of before) if (e.providerID === added.providerID || !after.some((a) => a.providerID === e.providerID)) unregister(e.providerID)
   register(added)
-  return `added ${added.name}; run /login, choose ${added.name} and paste your API key`
+  return added.apiKeyEnv
+    ? `added ${added.name}; set ${added.apiKeyEnv} or run /login`
+    : `added ${added.name}; run /login, choose ${added.name} and paste your API key`
 }

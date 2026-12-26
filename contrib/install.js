@@ -208,7 +208,9 @@ const agents = {
       return [p.opencode]
     },
     manual: (list, source) => withPlugin({}, list, source).plugins[0],
-    next: (edge) => `next, start opencode, run /connect, choose ${edge.name} and paste your API key`,
+    next: (edge) => edge.apiKeyEnv
+      ? `next, set ${edge.apiKeyEnv} and start opencode, or use /connect`
+      : `next, start opencode, run /connect, choose ${edge.name} and paste your API key`,
   },
   maki: {
     read(p) {
@@ -235,7 +237,7 @@ function flag(args, name) {
 }
 
 const usage =
-  "usage: npx github:stigtsp/mellomting --agent opencode|maki|codex https://edge.example [--id edge] [--name Edge] [--insecure] [--source <package>]"
+  "usage: npx github:stigtsp/mellomting --agent opencode|maki|codex https://edge.example [--id edge] [--name Edge] [--api-key-env VAR] [--insecure] [--source <package>]"
 
 // readKey reads the API key from standard input: typed at a terminal
 // without echo, or piped.
@@ -310,6 +312,8 @@ export function main(argv, env = process.env, log = console.log, getKey = readKe
     throw new Error(`${err.message}\n${usage}`)
   }
   const { edge, explicit } = parsed
+  if (edge.apiKeyEnv !== undefined && agentName !== "opencode")
+    throw new Error("--api-key-env is for opencode and pi")
   if (agentName === "codex") {
     if (source !== undefined) throw new Error("--source is for opencode")
     return codexMain(edge, env, log, getKey, fetchModels)
