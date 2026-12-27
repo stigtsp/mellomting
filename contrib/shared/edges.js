@@ -63,7 +63,7 @@ function defaultName(baseURL, id) {
 }
 
 // edgeList reads edge settings in either spelling: one edge as { baseURL,
-// id, name, insecure }, or several as { edges: [...] }.
+// id, name, insecure, apiKeyEnv }, or several as { edges: [...] }.
 export function edgeList(options) {
   if (Array.isArray(options?.edges)) return options.edges
   return options?.baseURL ? [options] : []
@@ -74,8 +74,7 @@ export function edgeOptions(list) {
   return list.length === 1 ? { ...list[0] } : { edges: list }
 }
 
-// edgeFromArgs reads an edge from command words: one URL, and --id,
-// --name and --insecure, as the installer and pi's /mellomting take them.
+// edgeFromArgs parses the edge flags shared by the installer and /mellomting.
 // explicit says whether --id was given, for withEdge.
 export function edgeFromArgs(words) {
   const args = [...words]
@@ -89,6 +88,7 @@ export function edgeFromArgs(words) {
   }
   const id = take("--id")
   const name = take("--name")
+  const apiKeyEnv = take("--api-key-env")
   const at = args.indexOf("--insecure")
   const insecure = at >= 0
   if (insecure) args.splice(at, 1)
@@ -101,6 +101,7 @@ export function edgeFromArgs(words) {
       ...(id && id !== defaultID(baseURL) ? { id } : {}),
       ...(name ? { name } : {}),
       ...(insecure ? { insecure: true } : {}),
+      ...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
     },
     explicit: id !== undefined,
   }
@@ -127,7 +128,10 @@ export function edges(options) {
     if (seen.has(id)) throw new Error(`edge ${i + 1}: id "${id}" is used twice; give one edge another id`)
     seen.add(id)
     const name = typeof edge.name === "string" && edge.name !== "" ? edge.name : defaultName(edge.baseURL, id)
-    return { id, providerID: `mellomting-${id}`, name, insecure: edge.insecure === true, ...url }
+    const apiKeyEnv = edge.apiKeyEnv
+    if (apiKeyEnv !== undefined && (typeof apiKeyEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)))
+      throw new Error("apiKeyEnv must be an environment variable name")
+    return { id, providerID: `mellomting-${id}`, name, insecure: edge.insecure === true, apiKeyEnv, ...url }
   })
 }
 

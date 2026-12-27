@@ -110,3 +110,22 @@ test("the plugin offers /connect, then registers the edge's models with the conn
     stop()
   }
 })
+
+test("environment auth is registered only for the configured edge", async () => {
+  const f = fakeContext({ edges: [
+    { baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" },
+    { baseURL: "https://other.example" },
+  ] }, { value: undefined })
+  const stop = await plugin.setup(f.ctx)
+  try {
+    assert.deepEqual(f.integrations.get("mellomting-edge_example").methods, [
+      { type: "key", label: "edge.example API key" },
+      { type: "env", names: ["MELLOMTING_API_KEY"] },
+    ])
+    assert.deepEqual(f.integrations.get("mellomting-other_example").methods, [
+      { type: "key", label: "other.example API key" },
+    ])
+  } finally {
+    stop()
+  }
+})

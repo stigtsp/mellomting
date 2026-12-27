@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { defaultID, edgeList, edgeOptions, edgeURL, edges, listModels, readBounded, toModels, withEdge } from "./edges.js"
+import { defaultID, edgeFromArgs, edgeList, edgeOptions, edgeURL, edges, listModels, readBounded, toModels, withEdge } from "./edges.js"
 
 // An edge's answer, with an embedding and a decision model added. The
 // maki plugin's Lua port is tested against the same file.
@@ -108,4 +108,16 @@ test("listModels sends the key to the edge and refuses a redirect", async (t) =>
   assert.deepEqual(seen, [{ url: "https://edge.example/v1/models", auth: "Bearer sk-test", redirect: "error" }])
   t.mock.method(globalThis, "fetch", async () => new Response("no", { status: 401 }))
   await assert.rejects(listModels(edge, "sk-test"), /answered 401/)
+})
+
+test("environment credentials are explicitly configured per edge", () => {
+  const { edge } = edgeFromArgs(["https://edge.example", "--api-key-env", "MELLOMTING_API_KEY"])
+  assert.deepEqual(edge, { baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" })
+  const checked = edges({ edges: [edge, { baseURL: "https://other.example" }] })
+  assert.equal(checked[0].apiKeyEnv, "MELLOMTING_API_KEY")
+  assert.equal(checked[1].apiKeyEnv, undefined)
+  for (const apiKeyEnv of ["", "secret-value", "KEY=value", "${KEY}", null, 12]) {
+    assert.throws(() => edges({ baseURL: "https://edge.example", apiKeyEnv }), /environment variable name/)
+  }
+  assert.throws(() => edgeFromArgs(["https://edge.example", "--api-key-env"]), /needs a value/)
 })

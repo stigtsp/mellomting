@@ -77,3 +77,10 @@ test("a list that is not JSON is refused, not overwritten", (t) => {
   assert.throws(() => run("https://lab.example"), SyntaxError)
   assert.equal(readFileSync(file, "utf8"), "{ nope")
 })
+
+test("adding an environment-authenticated edge saves only the variable name", (t) => {
+  const { providers, run, read } = setup(t)
+  assert.match(run("https://edge.example --api-key-env MELLOMTING_API_KEY"), /set MELLOMTING_API_KEY/)
+  assert.deepEqual(read(), { baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" })
+  assert.equal(providers.get("mellomting-edge_example").apiKeyEnv, "MELLOMTING_API_KEY")
+})

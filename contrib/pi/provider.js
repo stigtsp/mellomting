@@ -52,7 +52,7 @@ export function piModel(edge, model) {
 }
 
 // edgeProvider builds the provider for edge. /login asks for the key as a
-// secret and pi stores it; the model list is fetched with it.
+// secret and pi stores it. An edge can also name an environment variable.
 export function edgeProvider(edge, { createProvider, openAICompletionsApi }) {
   return createProvider({
     id: edge.providerID,
@@ -65,8 +65,10 @@ export function edgeProvider(edge, { createProvider, openAICompletionsApi }) {
           const key = await interaction.prompt({ type: "secret", message: `${edge.name} API key` })
           return { type: "api_key", key: key.trim() }
         },
-        async resolve({ credential }) {
-          return credential?.key ? { auth: { apiKey: credential.key }, source: "stored API key" } : undefined
+        async resolve({ credential, ctx }) {
+          if (credential?.key) return { auth: { apiKey: credential.key }, source: "stored API key" }
+          const key = edge.apiKeyEnv && await ctx.env(edge.apiKeyEnv)
+          return key ? { auth: { apiKey: key }, source: edge.apiKeyEnv } : undefined
         },
       },
     },
@@ -74,9 +76,12 @@ export function edgeProvider(edge, { createProvider, openAICompletionsApi }) {
     // Decision models are left out: pi has no use for /v1/systemone.
     async fetchModels({ credential, allowNetwork, signal }) {
       if (!allowNetwork) throw new Error("offline")
-      if (!credential?.key) throw new Error(`not logged in to ${edge.name}; run /login`)
+      const key = credential?.key || (edge.apiKeyEnv && process.env[edge.apiKeyEnv])
+      if (!key?.trim()) throw new Error(edge.apiKeyEnv
+        ? `no API key for ${edge.name}; set ${edge.apiKeyEnv} or run /login`
+        : `not logged in to ${edge.name}; run /login`)
       const signals = [AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]
-      const models = await listModels(edge, credential.key, AbortSignal.any(signals))
+      const models = await listModels(edge, key, AbortSignal.any(signals))
       return models.filter((m) => m.type === "chat").map((m) => piModel(edge, m))
     },
     api: openAICompletionsApi(),
