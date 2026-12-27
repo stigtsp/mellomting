@@ -74,8 +74,7 @@ export function edgeOptions(list) {
   return list.length === 1 ? { ...list[0] } : { edges: list }
 }
 
-// edgeFromArgs reads an edge from command words: one URL, and --id,
-// --name, --insecure and --api-key-env, as the installer and pi's /mellomting take them.
+// edgeFromArgs parses the edge flags shared by the installer and /mellomting.
 // explicit says whether --id was given, for withEdge.
 export function edgeFromArgs(words) {
   const args = [...words]
@@ -132,7 +131,7 @@ export function edges(options) {
     const apiKeyEnv = edge.apiKeyEnv
     if (apiKeyEnv !== undefined && (typeof apiKeyEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)))
       throw new Error("apiKeyEnv must be an environment variable name")
-    return { id, providerID: `mellomting-${id}`, name, insecure: edge.insecure === true, ...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}), ...url }
+    return { id, providerID: `mellomting-${id}`, name, insecure: edge.insecure === true, apiKeyEnv, ...url }
   })
 }
 

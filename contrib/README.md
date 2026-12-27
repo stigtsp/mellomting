@@ -73,17 +73,10 @@ For opencode:
 npx github:stigtsp/mellomting --agent opencode https://edge.example --api-key-env MELLOMTING_API_KEY
 ```
 
-Start the agent with the variable set in its environment (for opencode, in
-its server process). The model list and inference use the environment key.
-The saved edge settings contain only the variable name, `apiKeyEnv`.
-Existing saved accounts take precedence. Remove a saved account with the
-agent's logout command to use the environment credential. Without the
-variable, use the usual login flow. Configure a variable per edge to keep
-their credentials separate.
-
-For sandbox credential injection, use the variable supplied by the sandbox's
-provider. For example, OpenShell supplies an opaque placeholder that its
-supervisor exchanges for the real key on authorized requests.
+Set the variable in the agent's environment (in the server process for
+opencode). The configuration stores the variable name as `apiKeyEnv`.
+Saved logins take precedence. Log out of a saved account to switch an edge
+to environment authentication.
 
 ## maki
 

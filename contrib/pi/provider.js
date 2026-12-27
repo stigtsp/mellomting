@@ -77,7 +77,7 @@ export function edgeProvider(edge, { createProvider, openAICompletionsApi }) {
     async fetchModels({ credential, allowNetwork, signal }) {
       if (!allowNetwork) throw new Error("offline")
       const key = credential?.key || (edge.apiKeyEnv && process.env[edge.apiKeyEnv])
-      if (!key) throw new Error(edge.apiKeyEnv
+      if (!key?.trim()) throw new Error(edge.apiKeyEnv
         ? `no API key for ${edge.name}; set ${edge.apiKeyEnv} or run /login`
         : `not logged in to ${edge.name}; run /login`)
       const signals = [AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]

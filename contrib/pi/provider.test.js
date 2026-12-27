@@ -59,7 +59,10 @@ test("the edge list sits in pi's agent directory", () => {
 test("configured environment key works for discovery and inference without login", async (t) => {
   const envName = "MELLOMTING_TEST_API_KEY"
   const previous = process.env[envName]
-  t.after(() => previous === undefined ? delete process.env[envName] : process.env[envName] = previous)
+  t.after(() => {
+    if (previous === undefined) delete process.env[envName]
+    else process.env[envName] = previous
+  })
   delete process.env[envName]
   const [configured] = edges({ baseURL: "https://edge.example", apiKeyEnv: envName })
   const provider = edgeProvider(configured, piAI)
@@ -67,6 +70,8 @@ test("configured environment key works for discovery and inference without login
   const seen = []
   t.mock.method(globalThis, "fetch", async (url, init) => (seen.push([url, init.headers.Authorization]), new Response(models)))
   assert.equal(await provider.auth.apiKey.resolve({ ctx }), undefined)
+  await assert.rejects(provider.fetchModels({ allowNetwork: true }), new RegExp(envName))
+  process.env[envName] = "   "
   await assert.rejects(provider.fetchModels({ allowNetwork: true }), new RegExp(envName))
   assert.equal(seen.length, 0)
 

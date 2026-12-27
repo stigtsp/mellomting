@@ -313,7 +313,7 @@ export function main(argv, env = process.env, log = console.log, getKey = readKe
   }
   const { edge, explicit } = parsed
   if (edge.apiKeyEnv !== undefined && agentName !== "opencode")
-    throw new Error("--api-key-env is for opencode and pi")
+    throw new Error("--api-key-env requires --agent opencode")
   if (agentName === "codex") {
     if (source !== undefined) throw new Error("--source is for opencode")
     return codexMain(edge, env, log, getKey, fetchModels)

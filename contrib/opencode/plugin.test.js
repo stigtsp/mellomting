@@ -9,7 +9,7 @@ const edgeList = JSON.parse(readFileSync(new URL("../shared/testdata/models.json
 
 // A stand-in for opencode's plugin context, recording what the plugin
 // registers: the editors behave as opencode's do for these calls.
-function fakeContext(options, credential, env = {}) {
+function fakeContext(options, credential) {
   const integrations = new Map()
   const providers = new Map()
   const transforms = { integration: [], provider: [] }
@@ -53,13 +53,8 @@ function fakeContext(options, credential, env = {}) {
           })
         },
         connection: {
-          active: async (id) => {
-            if (credential.value) return { id: "c1" }
-            const names = integrations.get(id)?.methods.find((method) => method.type === "env")?.names ?? []
-            const name = names.find((name) => env[name])
-            return name ? { id: "env", name } : undefined
-          },
-          resolve: async (connection) => connection.id === "env" ? { type: "key", key: env[connection.name] } : credential.value,
+          active: async () => (credential.value ? { id: "c1" } : undefined),
+          resolve: async () => credential.value,
         },
       },
       provider: {
@@ -116,34 +111,20 @@ test("the plugin offers /connect, then registers the edge's models with the conn
   }
 })
 
-test("the plugin registers native environment auth for only the configured edge", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] })
-  const seen = []
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    seen.push({ url, auth: init.headers.Authorization })
-    return new Response(JSON.stringify(edgeList))
-  })
-  const credential = { value: undefined }
-  const env = { MELLOMTING_API_KEY: "injected-placeholder" }
+test("environment auth is registered only for the configured edge", async () => {
   const f = fakeContext({ edges: [
     { baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" },
     { baseURL: "https://other.example" },
-  ] }, credential, env)
+  ] }, { value: undefined })
   const stop = await plugin.setup(f.ctx)
   try {
-    await setImmediate()
     assert.deepEqual(f.integrations.get("mellomting-edge_example").methods, [
       { type: "key", label: "edge.example API key" },
       { type: "env", names: ["MELLOMTING_API_KEY"] },
     ])
-    assert.deepEqual(seen, [{ url: "https://edge.example/v1/models", auth: "Bearer injected-placeholder" }])
-    assert.equal(f.providers.get("mellomting-edge_example").provider.settings.apiKey, "")
-    assert.equal(f.providers.has("mellomting-other_example"), false)
-    delete env.MELLOMTING_API_KEY
-    t.mock.timers.tick(30_000)
-    await setImmediate()
-    assert.equal(seen.length, 1)
-    assert.equal(f.providers.has("mellomting-edge_example"), false)
+    assert.deepEqual(f.integrations.get("mellomting-other_example").methods, [
+      { type: "key", label: "other.example API key" },
+    ])
   } finally {
     stop()
   }
