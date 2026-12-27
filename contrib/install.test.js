@@ -141,6 +141,7 @@ test("opencode persists the environment variable name and other installers refus
   const { code, lines } = install("--agent", "opencode", "https://edge.example", "--api-key-env", "MELLOMTING_API_KEY")
   assert.equal(code, 0)
   assert.match(lines.at(-1), /set MELLOMTING_API_KEY/)
+  assert.match(lines.at(-1), /opencode plugin update/)
   assert.deepEqual(read(p.opencode).plugins[0].options, { baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" })
   for (const agent of ["maki", "codex"]) {
     assert.throws(() => install("--agent", agent, "https://edge.example", "--api-key-env", "MELLOMTING_API_KEY"), /--api-key-env requires --agent opencode/)

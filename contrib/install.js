@@ -209,7 +209,7 @@ const agents = {
     },
     manual: (list, source) => withPlugin({}, list, source).plugins[0],
     next: (edge) => edge.apiKeyEnv
-      ? `next, set ${edge.apiKeyEnv} and start opencode, or use /connect`
+      ? `next, set ${edge.apiKeyEnv} and start opencode, or use /connect; if the plugin was installed before, first run: opencode plugin update`
       : `next, start opencode, run /connect, choose ${edge.name} and paste your API key`,
   },
   maki: {

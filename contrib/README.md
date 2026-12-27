@@ -78,6 +78,11 @@ opencode). The configuration stores the variable name as `apiKeyEnv`.
 Saved logins take precedence. Log out of a saved account to switch an edge
 to environment authentication.
 
+opencode keeps the plugin version it first installed, and a version without
+`apiKeyEnv` ignores it without an error. If you already use the plugin, run
+`opencode plugin update`. An entry pinned to a commit or tag needs a newer
+ref instead.
+
 ## maki
 
 ```sh
