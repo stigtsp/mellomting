@@ -73,6 +73,10 @@ export function edgeProvider(edge, { createProvider, openAICompletionsApi }) {
       },
     },
     models: [],
+    // Without /login nothing has cached the model list, and pi -p fetches
+    // one at startup only for a provider that has this hook. The edge
+    // recommends no model, so pi takes the saved default or the first.
+    ...(edge.apiKeyEnv ? { getDefaultModelId: () => undefined } : {}),
     // Decision models are left out: pi has no use for /v1/systemone.
     async fetchModels({ credential, allowNetwork, signal }) {
       if (!allowNetwork) throw new Error("offline")

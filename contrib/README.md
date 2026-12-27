@@ -78,6 +78,20 @@ opencode). The configuration stores the variable name as `apiKeyEnv`.
 Saved logins take precedence. Log out of a saved account to switch an edge
 to environment authentication.
 
+For unattended pi, write the edge to `mellomting.json` and choose the model
+in `settings.json`, both in pi's agent directory:
+
+```json
+{ "baseURL": "https://edge.example", "apiKeyEnv": "MELLOMTING_API_KEY" }
+```
+
+```json
+{ "defaultProvider": "mellomting-edge_example", "defaultModel": "lab/coder" }
+```
+
+`pi -p` then lists the edge's models on its first run. `--model` is not
+enough on that run: pi looks the name up before it fetches the list.
+
 opencode keeps the plugin version it first installed, and a version without
 `apiKeyEnv` ignores it without an error. If you already use the plugin, run
 `opencode plugin update`. An entry pinned to a commit or tag needs a newer

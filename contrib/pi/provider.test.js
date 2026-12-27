@@ -56,6 +56,12 @@ test("the edge list sits in pi's agent directory", () => {
   assert.equal(configPath({ PI_CODING_AGENT_DIR: "/x" }), "/x/mellomting.json")
 })
 
+test("only an environment-authenticated edge asks pi to list models at startup", () => {
+  const [configured] = edges({ baseURL: "https://edge.example", apiKeyEnv: "MELLOMTING_API_KEY" })
+  assert.equal(edgeProvider(configured, piAI).getDefaultModelId(), undefined)
+  assert.equal("getDefaultModelId" in edgeProvider(edge, piAI), false)
+})
+
 test("configured environment key works for discovery and inference without login", async (t) => {
   const envName = "MELLOMTING_TEST_API_KEY"
   const previous = process.env[envName]
