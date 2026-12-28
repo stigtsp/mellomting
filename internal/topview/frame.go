@@ -365,6 +365,11 @@ func (f *frame) overview(top int) {
 	y := top
 	rows := overviewRows(m, f.ui)
 	sel := selIndex(rows, f.ui.Sel[Overview])
+	id := f.ui.Sel[Overview]
+	gone := f.ui.Detail && id != "" && !slices.ContainsFunc(rows, func(r row) bool { return r.id == id })
+	if gone {
+		sel = -1
+	}
 	total := len(attention(m))
 	n := attnLimit(f.ui, total)
 	title := "Attention"
@@ -403,12 +408,38 @@ func (f *frame) overview(top int) {
 	f.grid(1, y+1, f.w-2, th-2, servingColumns(m.anyGPUs()), srows, ssel)
 	y += th
 
-	if f.ui.Detail && len(rows) > 0 {
+	if gone {
+		f.goneDetail(id, y)
+	} else if f.ui.Detail && len(rows) > 0 {
 		f.detail(f.target(rows[sel]), 0, y, f.w, f.h-y)
 	} else {
 		f.live(0, y, f.w, f.h-y)
 	}
 	f.hints()
+}
+
+// goneDetail keeps an open detail on its item once Overview has no row
+// for it: a trouble that passed, or a backend folded into its model's
+// line. What the row was about is still there to show, unless it was an
+// Attention line that names no key or backend.
+func (f *frame) goneDetail(id string, y int) {
+	kind, rest, _ := strings.Cut(id, ":")
+	r := row{id: id, kind: kind, name: rest}
+	if kind == "attn" {
+		if i := strings.LastIndexByte(rest, '#'); i >= 0 {
+			rest = rest[:i]
+		}
+		r.ref = rest
+		if r = f.target(r); r.kind == "attn" {
+			f.box(0, y, f.w, f.h-y, "attention")
+			f.put(2, y+1, f.w-4, "no longer listed; esc closes, ↑↓ picks another", dim, false)
+			return
+		}
+	}
+	if kind == "model" {
+		r.shown = f.m.modelT(rest)
+	}
+	f.detail(r, 0, y, f.w, f.h-y)
 }
 
 // live is the dashboard's bottom box: requests by phase, then the

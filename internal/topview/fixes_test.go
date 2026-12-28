@@ -2,11 +2,13 @@ package topview
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"mellomting/internal/adminapi"
 	"mellomting/internal/stats"
+	"mellomting/internal/topview/term"
 )
 
 // Equal counts keep one order, or the line changes with every frame.
@@ -48,5 +50,45 @@ func TestAttentionNamesTheQuotaRunningOut(t *testing.T) {
 		if a := attention(m); len(a) != 1 || a[0].text != want {
 			t.Errorf("attention %+v, want %q", a, want)
 		}
+	}
+}
+
+// A detail opened from Overview stays on its item when the row goes,
+// rather than turning into the first row's.
+func TestOverviewDetailStaysOnItsItem(t *testing.T) {
+	m, _ := simModel(t)
+	ui := NewUI(Options{})
+	ui.Height = 40
+	open := func(prefix string) {
+		t.Helper()
+		for _, r := range viewRows(m, &ui) {
+			if strings.HasPrefix(r.id, prefix) {
+				ui.Sel[Overview], ui.Detail = r.id, false
+				ui.handle(term.Key{Code: term.Enter}, m)
+				return
+			}
+		}
+		t.Fatalf("no row %s", prefix)
+	}
+	open("attn:backend:gpu2")
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "┤backend gpu2├") {
+		t.Fatalf("the detail is not gpu2's:\n%s", out)
+	}
+	for i := range m.St.Servers {
+		m.St.Servers[i].Health = nil
+	}
+	delete(m.series, sid{"server", "gpu2"})
+	if slices.ContainsFunc(viewRows(m, &ui), func(r row) bool { return r.id == ui.Sel[Overview] }) {
+		t.Fatal("the Attention line is still there")
+	}
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "┤backend gpu2├") {
+		t.Fatalf("the detail left gpu2:\n%s", out)
+	}
+	ui.Sel[Overview] = "attn:auth#1"
+	if slices.ContainsFunc(viewRows(m, &ui), func(r row) bool { return r.id == "attn:auth#1" }) {
+		t.Skip("the simulator now refuses bad keys")
+	}
+	if out := Frame(m, ui, 120, 40).String(); !strings.Contains(out, "no longer listed") {
+		t.Fatalf("no word on a passed Attention line:\n%s", out)
 	}
 }
