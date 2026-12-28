@@ -519,9 +519,10 @@ func (g *Registry) serve(a *attachment) {
 	}
 	if a.draining.Load() {
 		// GOAWAY arrived during discovery: stopRouting ran before the
-		// routes existed. It sets draining before removing routes, so
-		// one of the two removes them.
+		// routes, and perhaps the client, existed. It sets draining
+		// first, so one of the two removes and drains them.
 		g.router.RemoveDynamic(a.name)
+		client.Drain()
 	}
 	g.mu.Lock()
 	a.models = registered
@@ -551,8 +552,41 @@ func (g *Registry) stopRouting(a *attachment) {
 		return
 	}
 	g.router.RemoveDynamic(a.name)
+	go g.releaseQueued(a)
 	g.log.Info("connector draining; no new requests routed to it", "connector", a.name, "key", a.keyName,
 		"open_streams", a.counters.active.Load())
+}
+
+// replaceGrace is how long a draining attachment's queued requests wait
+// for a replacement: at an attachment cap the connector attaches it only
+// after this one's GOAWAY.
+const replaceGrace = 5 * time.Second
+
+// releaseQueued lets go of the requests queued for a draining attachment,
+// which could only fail once admitted, when they have somewhere to go.
+func (g *Registry) releaseQueued(a *attachment) {
+	g.mu.Lock()
+	client, models := a.client, a.models
+	g.mu.Unlock()
+	if client == nil {
+		return
+	}
+	elsewhere := func() bool {
+		return !slices.ContainsFunc(models, func(m Model) bool { return !g.router.Has(m.Name) })
+	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for grace := time.After(replaceGrace); !elsewhere(); {
+		select {
+		case <-tick.C:
+			continue
+		case <-a.conn.Done(): // detach drains it
+			return
+		case <-grace:
+		}
+		break
+	}
+	client.Drain()
 }
 
 func (g *Registry) detach(a *attachment) {
