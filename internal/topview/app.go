@@ -37,6 +37,10 @@ const (
 	escWait = 50 * time.Millisecond
 	// usageEvery is how often the accounting log is tailed.
 	usageEvery = 10 * time.Second
+	// paintEvery is the least time between the frames that daemon updates
+	// and resizes ask for, so a slow terminal is not sent frames faster
+	// than it can show them.
+	paintEvery = 60 * time.Millisecond
 )
 
 type result struct {
@@ -123,6 +127,11 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 		}(streaming)
 	}
 	var paint <-chan time.Time
+	drawSoon := func() {
+		if paint == nil {
+			paint = time.After(paintEvery)
+		}
+	}
 	draw := func() {
 		paint = nil
 		w, h := sess.Size()
@@ -208,16 +217,14 @@ func Run(ctx context.Context, src Source, sess *term.Session, opt Options) (err 
 				}
 				// Merge arriving history and log deltas even when the terminal
 				// falls behind; only the newest assembled view needs painting.
-				if paint == nil {
-					paint = time.After(60 * time.Millisecond)
-				}
+				drawSoon()
 			case <-paint:
 				draw()
 			case <-next.C:
 				startRead()
 			case <-resize:
 				sess.Redraw()
-				draw()
+				drawSoon()
 			case <-usageTick.C:
 				if m.usage != nil && !ui.Paused {
 					// A failed read is tried again next tick: a rotation
