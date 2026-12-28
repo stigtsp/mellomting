@@ -1,12 +1,14 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mellomting/internal/accounting"
@@ -46,6 +48,39 @@ func TestRequestRecordedInStats(t *testing.T) {
 			t.Errorf("no %s series %q", want[0], want[1])
 		}
 	}
+}
+
+// A stream cancelled before its usage arrived is charged its reservation.
+// That is no measure of how fast the server generates.
+func TestCancelledStreamHasNoSpeed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		p := newProxy(t, newFakeVLLM(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for range 20 {
+				_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"x"}}]}`+"\n\n")
+				w.(http.Flusher).Flush()
+				time.Sleep(50 * time.Millisecond)
+			}
+			cancel()
+			<-r.Context().Done()
+		}))
+		p.cfg.Accounting.UnknownUsageReservation = 32768
+		p.inflight = inflight.New()
+		st, later := steppedStore()
+		p.SetStats(st)
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gen-1","stream":true}`)).WithContext(ctx)
+		p.ChatCompletions(&Req{W: httptest.NewRecorder(), R: r, Key: testKey("gen-1")})
+		later()
+		b := st.Since(0, 1<<20).Global.Buckets[0]
+		if b.TokensOut != 32768 {
+			t.Fatalf("charged %d tokens, want the reservation", b.TokensOut)
+		}
+		if b.Speed != nil {
+			t.Fatalf("the reservation counted as a decode speed: %v", *b.Speed)
+		}
+	})
 }
 
 // An attached connector's usage claim is scaled to what accounting charged,

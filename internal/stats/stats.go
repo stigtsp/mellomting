@@ -100,7 +100,10 @@ type Sample struct {
 	ErrorClass                    string
 	BytesIn, BytesOut             int64
 	TokensIn, TokensOut           int64
-	TTFB, Duration                time.Duration
+	// Estimated tokens are a charge for usage nobody reported, not a
+	// count: no speed is read off them.
+	Estimated      bool
+	TTFB, Duration time.Duration
 	// Stream is a streamed response, whose tokens after the first byte
 	// measure the server's decode speed for one request.
 	Stream bool
@@ -173,7 +176,7 @@ func speedIndex(v float64) int {
 // says little: too few tokens, or too short a stream to time.
 func streamSpeed(smp Sample) (float64, bool) {
 	gen := smp.Duration - smp.TTFB
-	if !smp.Stream || smp.TTFB <= 0 || smp.TokensOut < 8 || gen < 250*time.Millisecond {
+	if !smp.Stream || smp.Estimated || smp.TTFB <= 0 || smp.TokensOut < 8 || gen < 250*time.Millisecond {
 		return 0, false
 	}
 	return float64(smp.TokensOut-1) / gen.Seconds(), true
@@ -204,7 +207,7 @@ type bucket struct {
 	// (and its key and model), which is where the request is counted.
 	retries, fallbacks, rescued uint32
 	bytesIn, bytesOut           int64
-	tokIn, tokOut               int64
+	tokIn, tokOut, tokEst       int64 // tokEst is the part of tokOut nobody counted
 	ttfbSum                     int64 // ms
 	ttfbN                       uint32
 	durSum                      int64 // ms
@@ -461,7 +464,7 @@ func (s *Store) Record(smp Sample) {
 		smp.ErrorClass != "client_canceled"
 	ttfb, dur := smp.TTFB.Milliseconds(), smp.Duration.Milliseconds()
 	speed, timed := streamSpeed(smp)
-	if se := targets[3]; se != nil && smp.TokensOut > 0 {
+	if se := targets[3]; se != nil && smp.TokensOut > 0 && !smp.Estimated {
 		se.minuteAt(sec).out += smp.TokensOut
 	}
 	for _, se := range targets {
@@ -487,6 +490,9 @@ func (s *Store) Record(smp Sample) {
 		b.bytesOut += smp.BytesOut
 		b.tokIn += smp.TokensIn
 		b.tokOut += smp.TokensOut
+		if smp.Estimated {
+			b.tokEst += smp.TokensOut
+		}
 		if smp.TTFB > 0 {
 			b.ttfbSum += ttfb
 			b.ttfbN++

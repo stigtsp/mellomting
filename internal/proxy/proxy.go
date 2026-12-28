@@ -1706,7 +1706,8 @@ func (p *Proxy) record(q *Req, out result, dur time.Duration, live *inflight.Req
 		KeyID: q.Key.ID, KeyName: q.Key.Name, Model: model, Server: server, Affinity: out.affinity,
 		Status: out.status, ErrorClass: out.class,
 		BytesIn: int64(max(out.bytesIn, 0)), BytesOut: bytesOut,
-		TokensIn: in, TokensOut: outTok, TTFB: ttfb, Duration: dur, Stream: out.stream,
+		TokensIn: in, TokensOut: outTok, Estimated: out.usageStatus == accounting.UsageUnknown,
+		TTFB: ttfb, Duration: dur, Stream: out.stream,
 		Retries: max(out.attempts-1, 0), Fallbacks: out.fallbacks,
 		Rescued: out.attempts > 1 && out.status < 300 && out.class == "ok",
 	})

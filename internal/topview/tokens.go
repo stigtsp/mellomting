@@ -30,7 +30,7 @@ func (m *Model) tokSeries(h *hist, decode bool) []float64 {
 	}
 	if !m.engineTokens(h) {
 		if decode {
-			return m.spark(h, tokOut)
+			return m.spark(h, tokGen)
 		}
 		return v
 	}
@@ -248,7 +248,7 @@ func (m *Model) tokenShare(model, srv string, decode bool) float64 {
 	if s != nil && len(s.models) == 1 && s.models[0] == model {
 		return 1
 	}
-	f := tokOut
+	f := tokGen
 	if !decode {
 		f = tokIn
 	}

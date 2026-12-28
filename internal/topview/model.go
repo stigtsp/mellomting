@@ -359,6 +359,10 @@ func fallbacks(b *stats.BucketExport) float64 { return float64(b.Fallbacks) }
 func rescued(b *stats.BucketExport) float64   { return float64(b.Rescued) }
 func tokOut(b *stats.BucketExport) float64    { return float64(b.TokensOut) }
 func tokIn(b *stats.BucketExport) float64     { return float64(b.TokensIn) }
+
+// tokGen is the output known to have been generated: tokOut without the
+// reservations charged for requests whose usage never came.
+func tokGen(b *stats.BucketExport) float64    { return float64(b.TokensOut - b.TokensEst) }
 func tokAll(b *stats.BucketExport) float64    { return float64(b.TokensIn + b.TokensOut) }
 func bytesIn(b *stats.BucketExport) float64   { return float64(b.BytesIn) }
 func bytesOut(b *stats.BucketExport) float64  { return float64(b.BytesOut) }

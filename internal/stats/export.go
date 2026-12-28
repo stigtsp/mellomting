@@ -35,6 +35,7 @@ type BucketExport struct {
 	BytesOut  int64                  `json:"bout,omitempty"`
 	TokensIn  int64                  `json:"tin,omitempty"`
 	TokensOut int64                  `json:"tout,omitempty"`
+	TokensEst int64                  `json:"tout_est,omitempty"` // of TokensOut, charged but not counted by anyone
 	TTFBSumMs int64                  `json:"ttfb_ms_sum,omitempty"`
 	TTFBN     uint32                 `json:"ttfb_n,omitempty"`
 	DurSumMs  int64                  `json:"dur_ms_sum,omitempty"`
@@ -206,7 +207,7 @@ func (se *series) export(dim string, seq, now int64, global bool) SeriesExport {
 		be := BucketExport{
 			Seq: b.sec, OK: b.ok, Broken: b.broken, C4xx: b.c4xx, C5xx: b.c5xx, Refused: b.refused,
 			Retries: b.retries, Fallbacks: b.fallbacks, Rescued: b.rescued,
-			BytesIn: b.bytesIn, BytesOut: b.bytesOut, TokensIn: b.tokIn, TokensOut: b.tokOut,
+			BytesIn: b.bytesIn, BytesOut: b.bytesOut, TokensIn: b.tokIn, TokensOut: b.tokOut, TokensEst: b.tokEst,
 			TTFBSumMs: b.ttfbSum, TTFBN: b.ttfbN, DurSumMs: b.durSum,
 			Gauged: b.gauged, Inflight: b.inflight, AtLimit: b.atLimit,
 			Admitted: b.admitted, Queued: b.queued, Metrics: b.metrics,
