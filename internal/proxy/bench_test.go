@@ -89,7 +89,7 @@ func BenchmarkAffinityPutFull(b *testing.B) {
 }
 
 func BenchmarkSSELargeEvent(b *testing.B) {
-	for _, size := range []int{4096, maxSSELine} {
+	for _, size := range []int{4096, 256 * 1024} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			src := []byte("data: " + strings.Repeat("x", size-len("data: ")) + "\n\n")
 			b.SetBytes(int64(len(src)))

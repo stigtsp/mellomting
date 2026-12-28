@@ -130,32 +130,20 @@ func TestSSEParserEventsTerminatedExceptFinal(t *testing.T) {
 	}
 }
 
-// T-T7: the aggregated event bound (ErrSSEEventTooLarge) and the
-// per-line bound (ErrSSELineTooLarge) are distinct and each must be
-// exercised. Many short data lines whose aggregate exceeds maxSSEEvent
-// must trip the event bound (not the line bound); a single line beyond
-// maxSSELine must trip the line bound.
+// An event may be one long line or many short ones; both are bounded at
+// maxSSEEvent, and an event just inside the bound passes whole.
 func TestSSEParserEventBound(t *testing.T) {
 	t.Parallel()
-
-	var buf bytes.Buffer
-	for range 20 {
-		buf.WriteString("data: ")
-		buf.WriteString(strings.Repeat("a", 64*1024))
-		buf.WriteString("\n")
+	lines := strings.Repeat("data: "+strings.Repeat("a", 64*1024)+"\n", 20)
+	unended := strings.Repeat("a", maxSSEEvent+1)
+	for name, in := range map[string]string{"many lines": lines, "one line": unended + "\n\n", "unended line": unended} {
+		if _, err := newSSEParser(strings.NewReader(in)).nextEvent(); !errors.Is(err, ErrSSEEventTooLarge) {
+			t.Errorf("%s: err = %v, want ErrSSEEventTooLarge", name, err)
+		}
 	}
-	p := newSSEParser(bytes.NewReader(buf.Bytes()))
-	_, err := p.nextEvent()
-	if !errors.Is(err, ErrSSEEventTooLarge) {
-		t.Fatalf("aggregated event: err = %v, want ErrSSEEventTooLarge", err)
-	}
-	if errors.Is(err, ErrSSELineTooLarge) {
-		t.Fatal("aggregated event tripped the line bound, not the event bound")
-	}
-
-	p2 := newSSEParser(strings.NewReader(strings.Repeat("a", maxSSELine+1) + "\n\n"))
-	if _, err := p2.nextEvent(); !errors.Is(err, ErrSSELineTooLarge) {
-		t.Fatalf("single oversized line: err = %v, want ErrSSELineTooLarge", err)
+	fits := "data: " + strings.Repeat("a", maxSSEEvent-len("data: \n\n")) + "\n\n"
+	if ev, err := newSSEParser(strings.NewReader(fits)).nextEvent(); err != nil || string(ev) != fits {
+		t.Errorf("event of maxSSEEvent bytes: %d bytes, %v", len(ev), err)
 	}
 }
 
@@ -177,7 +165,7 @@ func FuzzSSEParser(f *testing.F) {
 				break
 			}
 			if err != nil {
-				if !errors.Is(err, ErrSSEEventTooLarge) && !errors.Is(err, ErrSSELineTooLarge) {
+				if !errors.Is(err, ErrSSEEventTooLarge) {
 					t.Fatalf("unexpected error: %v", err)
 				}
 				return

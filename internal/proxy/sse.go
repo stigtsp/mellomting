@@ -15,16 +15,14 @@ import (
 // pass through unchanged (PLAN §24). The parser buffers one event at a time.
 
 const (
-	// maxSSELine bounds a single SSE line (PLAN §24).
-	maxSSELine = 256 * 1024
-	// maxSSEEvent bounds the aggregated size of one event.
+	// maxSSEEvent bounds one event (PLAN §24). There is no smaller bound on
+	// a line: the Responses API's response.completed carries the whole
+	// response, instructions and tools included, on one.
 	maxSSEEvent = 1024 * 1024
 )
 
 var (
 	errStreamPanic = errors.New("stream reader panicked")
-	// ErrSSELineTooLarge: a single line exceeded maxSSELine.
-	ErrSSELineTooLarge = errors.New("sse line too large")
 	// ErrSSEEventTooLarge: an event exceeded maxSSEEvent.
 	ErrSSEEventTooLarge = errors.New("sse event too large")
 )
@@ -84,8 +82,8 @@ func (p *sseParser) nextEvent() (event []byte, err error) {
 		if n < 0 {
 			n = len(block)
 		}
-		if len(event)-lineStart+n > maxSSELine {
-			return nil, ErrSSELineTooLarge
+		if len(event)+n > maxSSEEvent {
+			return nil, ErrSSEEventTooLarge
 		}
 		event = append(event, block[:n]...)
 		if n == len(block) {

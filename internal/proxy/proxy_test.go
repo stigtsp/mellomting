@@ -105,10 +105,7 @@ func upstream429(w http.ResponseWriter, _ *http.Request) {
 }
 
 // bigSSEEvent writes many short data lines whose aggregate exceeds
-// maxSSEEvent (each line stays well under maxSSELine). Only the
-// aggregated event bound (ErrSSEEventTooLarge) can trip, not the
-// per-line bound — so TestHugeSSEEventBounded exercises the event-size
-// cap, not the line cap (T-T7).
+// maxSSEEvent.
 func bigSSEEvent(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	const line = 64 * 1024
@@ -428,12 +425,6 @@ func TestSSEParserEventsAndBounds(t *testing.T) {
 	data3 := dataField([]byte(got[2]))
 	if string(data3) != "[DONE]" {
 		t.Fatalf("done field = %q", data3)
-	}
-
-	// Line bound.
-	p2 := newSSEParser(strings.NewReader(strings.Repeat("a", maxSSELine+1) + "\n"))
-	if _, err := p2.nextEvent(); err != ErrSSELineTooLarge {
-		t.Fatalf("line bound: err = %v", err)
 	}
 
 	// Unknown fields must be re-emitted verbatim.
@@ -1448,7 +1439,7 @@ func TestStreamSuppressedUsageBudget(t *testing.T) {
 	const visible = "data: answer\n\n"
 	const usage = `data: {"choices":[],"usage":{"prompt_tokens":5,"total_tokens":5}}` + "\n\n"
 	// An SSE comment pads each event without changing its usage data.
-	padded := ":" + strings.Repeat(" ", maxSSELine/2) + "\n" + usage
+	padded := ":" + strings.Repeat(" ", 128*1024) + "\n" + usage
 	for _, test := range []struct {
 		name, stream, class string
 	}{
