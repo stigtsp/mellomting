@@ -355,6 +355,27 @@ func TestBrokenStreamCountsAsFailure(t *testing.T) {
 	}
 }
 
+// A client's own errors are not the reason anything failed.
+func TestClientErrorsAreNotFailureClasses(t *testing.T) {
+	s, c := newTestStore()
+	for _, x := range []struct {
+		status int
+		class  string
+	}{{499, "client_canceled"}, {400, "backend_4xx"}, {404, "authz"}, {502, "backend_connect"}} {
+		smp := ok("k1", "m", "srv")
+		smp.Status, smp.ErrorClass = x.status, x.class
+		s.Record(smp)
+	}
+	c.add(time.Second)
+	e := s.Since(0, 1<<20)
+	if got := e.Global.Errors; len(got) != 1 || got["backend_connect"] != 1 {
+		t.Fatalf("failure classes %v, want backend_connect alone", got)
+	}
+	if b := e.Global.Buckets[0]; b.C4xx != 3 || b.C5xx != 1 {
+		t.Fatalf("bucket %+v", b)
+	}
+}
+
 func TestFoldedServerGauges(t *testing.T) {
 	s, c := newTestStore()
 	for i := range MaxSeries {

@@ -483,7 +483,7 @@ func (s *Store) Record(smp Sample) {
 				b.broken++
 			}
 		}
-		if smp.Status >= 400 || broken {
+		if smp.Status >= 500 || broken {
 			se.addError(smp.ErrorClass, sec)
 		}
 		b.bytesIn += smp.BytesIn
