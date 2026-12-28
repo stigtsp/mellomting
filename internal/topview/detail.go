@@ -454,7 +454,9 @@ func problemLines(h *hist) []line {
 		if len(p.m) == 0 {
 			continue
 		}
-		keys := slices.SortedFunc(maps.Keys(p.m), func(a, b string) int { return cmp.Compare(p.m[b], p.m[a]) })
+		keys := slices.SortedFunc(maps.Keys(p.m), func(a, b string) int {
+			return cmp.Or(cmp.Compare(p.m[b], p.m[a]), cmp.Compare(a, b))
+		})
 		var parts []string
 		for _, k := range keys {
 			n := k
