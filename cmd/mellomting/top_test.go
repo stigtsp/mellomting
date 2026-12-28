@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mellomting/internal/adminapi"
@@ -336,4 +338,40 @@ func TestTopRejectsOversizedStreamFrame(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected frame size error")
 	}
+}
+
+// top says what is wrong with a daemon that hangs or has no room for
+// another viewer, rather than that it cannot read it.
+func TestTopStreamSaysWhyItFailed(t *testing.T) {
+	banner := func(err error) string {
+		m := topview.NewModel(time.UTC)
+		m.Fail(err)
+		return topview.Frame(m, topview.NewUI(topview.Options{}), 120, 24).String()
+	}
+	ignore := func(adminapi.Stats) {}
+	full := handlerClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "too many live viewers", http.StatusServiceUnavailable)
+	}))
+	if got := banner(newAdminSource(full).Stream(t.Context(), 0, 0, ignore)); !strings.Contains(got, "too many tops") {
+		t.Errorf("no room: %s", got)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		hung := &http.Client{Transport: hungTransport{}}
+		err := newAdminSource(hung).Stream(t.Context(), 0, 0, ignore)
+		if got := banner(err); !strings.Contains(got, "did not answer in time") {
+			t.Errorf("hung (%v): %s", err, got)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := newAdminSource(hung).Stream(ctx, 0, 0, ignore); errors.Is(err, context.DeadlineExceeded) {
+			t.Error("closing top read as a timeout")
+		}
+	})
+}
+
+type hungTransport struct{}
+
+func (hungTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
 }

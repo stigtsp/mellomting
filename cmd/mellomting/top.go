@@ -221,6 +221,14 @@ func (oldDaemon) Banner() string {
 	return "the daemon no longer serves /stats (downgraded?)"
 }
 
+// tooManyViewers is the daemon refusing one more live view.
+type tooManyViewers struct{}
+
+func (tooManyViewers) Error() string { return "too many live viewers" }
+func (tooManyViewers) Banner() string {
+	return "too many tops are watching this daemon; close one"
+}
+
 // adminSource reads GET /stats over the admin socket.
 type adminSource struct{ client *http.Client }
 
@@ -246,9 +254,15 @@ func statsQuery(since, logsAfter int64) string {
 
 // Stream keeps a single local HTTP response open. Bound each frame and
 // each read separately: a healthy session may run for days.
-func (a *adminSource) Stream(ctx context.Context, since, logsAfter int64, emit func(adminapi.Stats)) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+func (a *adminSource) Stream(ctx context.Context, since, logsAfter int64, emit func(adminapi.Stats)) (err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// The watchdog's own cancellation is a timeout to the reader.
+	defer func() {
+		if context.Cause(ctx) == context.DeadlineExceeded {
+			err = context.DeadlineExceeded
+		}
+	}()
 	path := "http://admin/stats/stream" + statsQuery(since, logsAfter)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -256,7 +270,7 @@ func (a *adminSource) Stream(ctx context.Context, since, logsAfter int64, emit f
 	}
 	client := *a.client
 	client.Timeout = 0
-	timer := time.AfterFunc(5*time.Second, cancel)
+	timer := time.AfterFunc(5*time.Second, func() { cancel(context.DeadlineExceeded) })
 	defer timer.Stop()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -265,6 +279,9 @@ func (a *adminSource) Stream(ctx context.Context, since, logsAfter int64, emit f
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return topview.ErrStreamUnavailable
+	}
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return tooManyViewers{}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("admin socket returned %s", resp.Status)
