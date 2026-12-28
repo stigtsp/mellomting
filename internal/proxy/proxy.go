@@ -1485,10 +1485,11 @@ func choiceCount(fields map[string]json.RawMessage, endpoint string) (int, error
 	return count, nil
 }
 
-// tokenLimit reports whether a limit was supplied, rejecting malformed or excessive values.
+// tokenLimit reports whether a limit was supplied, rejecting malformed or
+// excessive values. null is no limit, as in the OpenAI API.
 func tokenLimit(fields map[string]json.RawMessage, name string, cap int) (bool, error) {
 	raw, ok := fields[name]
-	if !ok {
+	if !ok || string(raw) == "null" {
 		return false, nil
 	}
 	var num json.Number
