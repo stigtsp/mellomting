@@ -41,6 +41,9 @@ type Writer struct {
 	lastAlert atomic.Int64
 	// lastSyncAlert is the consumer's own: only it syncs.
 	lastSyncAlert time.Time
+	// torn, the consumer's own too, is whether the last write left a
+	// partial line.
+	torn bool
 }
 
 // WriterConfig carries the accounting settings (PLAN §42).
@@ -231,13 +234,22 @@ func (w *Writer) sync() {
 	}
 }
 
-// writeRecord appends one JSONL line.
+// writeRecord appends one JSONL line. After a write cut short, by a full
+// disk say, it ends that line first: the fragment would otherwise take
+// this record with it.
 func (w *Writer) writeRecord(r Record) error {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	_, err = w.fh.Write(append(b, '\n'))
+	b = append(b, '\n')
+	if w.torn {
+		b = append([]byte{'\n'}, b...)
+	}
+	n, err := w.fh.Write(b)
+	if n > 0 {
+		w.torn = n < len(b)
+	}
 	return err
 }
 
