@@ -104,6 +104,13 @@ func serveCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: unexpected arguments %q\n", fs.Args())
 		return 2
 	}
+	// systemctl reload can come before the daemon is ready, and SIGHUP's
+	// default action would end it. Nothing reads this: startup loads the
+	// users file, and a later change to it is noticed by polling. SIGINT
+	// and SIGTERM keep their default until then, so startup can be stopped.
+	early := make(chan os.Signal, 1)
+	signal.Notify(early, syscall.SIGHUP)
+	defer signal.Stop(early)
 	resolved, origin, err := ResolveConfigPath(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mellomting: serve: %v\n", err)

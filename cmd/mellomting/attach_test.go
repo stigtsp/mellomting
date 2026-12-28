@@ -151,6 +151,54 @@ attach:
 	}
 }
 
+// systemctl reload may come while the daemon still starts. The signal must
+// not end it, and SIGTERM after it still must.
+func TestServeSurvivesEarlySIGHUP(t *testing.T) {
+	bin := buildCLI(t)
+	dir := shortTempDir(t)
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	// The GPU probe holds startup open until the signal is sent.
+	smi := filepath.Join(dir, "nvidia-smi")
+	writeFile(t, smi, fmt.Sprintf("#!/bin/sh\n: > %s\nwhile [ ! -e %s ]; do /bin/sleep 0.05; done\nexit 1\n", started, release))
+	if err := os.Chmod(smi, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeFile(t, filepath.Join(dir, "connector.key"), "sk-unused\n")
+	cfg := filepath.Join(dir, "attach.yaml")
+	writeFile(t, cfg, fmt.Sprintf(`version: 1
+security:
+  landlock: {mode: disabled}
+  seatbelt: {mode: disabled}
+attach:
+  edge: http://127.0.0.1:9
+  key_file: %s/connector.key
+  servers: ["http://127.0.0.1:9"]
+`, dir))
+	cmd, logB := startServeWithLog(t, bin, cfg)
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: never happened", what)
+			}
+		}
+	}
+	until("GPU probe", func() bool { return present(started) })
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // let the default action, if any, land
+	writeFile(t, release, "")
+	until("ready after SIGHUP", func() bool { return strings.Contains(logB.String(), "mellomting ready") })
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("exit after SIGTERM: %v", err)
+	}
+}
+
 func writeFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
