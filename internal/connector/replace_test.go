@@ -9,6 +9,7 @@ import (
 
 	"mellomting/internal/auth"
 	"mellomting/internal/config"
+	"mellomting/internal/connector"
 )
 
 // A request queued on an attachment that begins draining moves to its
@@ -111,4 +112,21 @@ func TestModelChangeWaitsForDrains(t *testing.T) {
 		t.Fatal("stream cut")
 	}
 	waitFor(t, "m3 once the first attachment is gone", func() bool { return e.router.Has("lab/m3") })
+}
+
+// Stopping the connector while a replacement attachment is settling
+// drains that one too: the edge routes to it already.
+func TestStopDrainsSettlingAttachment(t *testing.T) {
+	t.Cleanup(connector.SetTimingsForTest(500 * time.Millisecond)) // acceptSettle among them
+	e := newEdge(t, config.Connectors{}, map[string]auth.Key{"gpu": {Connector: "lab"}, "alice": {Models: []string{"lab/*"}}})
+	be := newSlowStreamer(t, 10, 100*time.Millisecond, "m1")
+	stop := e.runConnector(t, "gpu", be.URL)
+	waitFor(t, "m1", func() bool { return e.router.Has("lab/m1") })
+	be.setModels("m1", "m2")
+	waitFor(t, "m2", func() bool { return e.router.Has("lab/m2") })
+	stream := startStream(t, e, "alice", "lab/m2")
+	stop()
+	if !streamResult(t, stream) {
+		t.Fatal("a graceful stop cut a stream on the new attachment")
+	}
 }

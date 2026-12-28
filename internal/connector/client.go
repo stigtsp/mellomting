@@ -164,9 +164,17 @@ func Run(ctx context.Context, o Options) {
 				// The edge reads the list after the upgrade and closes
 				// the connection if it refuses it; draining the old
 				// attachment before that would leave nothing serving.
-				if err = a.accepted(ctx); err != nil {
+				if err = a.accepted(ctx); err != nil && ctx.Err() == nil {
 					a.close()
 				}
+			}
+			if ctx.Err() != nil {
+				// Stopping: the edge may route to the new attachment
+				// already, so it drains beside the old one.
+				if a != nil {
+					drains.Go(func() { a.drain(drainTimeout) })
+				}
+				continue
 			}
 			switch {
 			case err == nil:
