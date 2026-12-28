@@ -127,6 +127,16 @@ const HostHeader = "Mellomting-Host"
 // can lower its share, never raise it.
 const ConcurrencyHeader = "Mellomting-Concurrency"
 
+// RefusalHeader is RefusalSupported on a 101, which tells the connector
+// that this edge marks its refusals. On a 503 it is RefusalReplaceable when the
+// connector would get a slot by draining an attachment it has; a 503
+// without it, also from a limit that ran before the attach, means wait.
+const (
+	RefusalHeader      = "Mellomting-Attach-Refusal"
+	RefusalSupported   = "supported"
+	RefusalReplaceable = "replaceable"
+)
+
 // connectorConcurrency is the slots an attachment gets from the header's
 // value: the lower of a valid value and the edge's own limit.
 func connectorConcurrency(header string, limit int) int {
@@ -206,16 +216,17 @@ func NewRegistry(cfg config.Connectors, router *routing.Router, maxResponseBytes
 func (g *Registry) SetActive(f func(*auth.Key) bool) { g.active.Store(&f) }
 
 // fullLocked names the limit that refuses an attachment for keyID, or
-// returns "" when one more fits. g.mu must be held.
+// returns "" when one more fits. replaceable reports that draining one of
+// the key's attachments would make it fit. g.mu must be held.
 //
 // Draining attachments do not count against the caps, so a connector can
 // replace its attachment (a model change) while the old one's streams
 // finish. They are still bounded: draining and live together may reach
 // twice each cap, so a connector that never closes drained connections
 // cannot pile them up.
-func (g *Registry) fullLocked(keyID string) string {
+func (g *Registry) fullLocked(keyID string) (limit string, replaceable bool) {
 	if g.closed {
-		return "edge shutting down"
+		return "edge shutting down", false
 	}
 	live, all, keyLive, keyAll := 0, 0, 0, 0
 	for _, a := range g.atts {
@@ -231,13 +242,14 @@ func (g *Registry) fullLocked(keyID string) string {
 			}
 		}
 	}
+	replaceable = keyLive > 0 && all < 2*g.cfg.MaxAttachments && keyAll < 2*g.cfg.MaxAttachmentsPerKey
 	switch {
 	case live >= g.cfg.MaxAttachments || all >= 2*g.cfg.MaxAttachments:
-		return "connectors.max_attachments"
+		return "connectors.max_attachments", replaceable
 	case keyLive >= g.cfg.MaxAttachmentsPerKey || keyAll >= 2*g.cfg.MaxAttachmentsPerKey:
-		return "connectors.max_attachments_per_key"
+		return "connectors.max_attachments_per_key", replaceable
 	}
-	return ""
+	return "", false
 }
 
 // Client returns an attached connector's backend client.
@@ -379,11 +391,12 @@ type Reservation struct {
 }
 
 // Reserve claims an attachment slot for key, or names the limit that
-// refuses it. The caps are checked and the slot taken under one lock, so
+// refuses it and whether draining one of the key's attachments would lift
+// it. The caps are checked and the slot taken under one lock, so
 // two connectors racing for the last slot cannot both be upgraded. hdr is
 // the attach request's: InstanceHeader and HostHeader are kept only when
 // ValidInstance, and ConcurrencyHeader only lowers the edge's limit.
-func (g *Registry) Reserve(key *auth.Key, remote string, hdr http.Header) (*Reservation, string) {
+func (g *Registry) Reserve(key *auth.Key, remote string, hdr http.Header) (res *Reservation, limit string, replaceable bool) {
 	instance, host := hdr.Get(InstanceHeader), hdr.Get(HostHeader)
 	if !ValidInstance(instance) {
 		instance = ""
@@ -393,8 +406,8 @@ func (g *Registry) Reserve(key *auth.Key, remote string, hdr http.Header) (*Rese
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if limit := g.fullLocked(key.ID); limit != "" {
-		return nil, limit // logged, rate-limited, by the caller
+	if limit, replaceable := g.fullLocked(key.ID); limit != "" {
+		return nil, limit, replaceable // logged, rate-limited, by the caller
 	}
 	g.seq++
 	a := &attachment{
@@ -412,7 +425,7 @@ func (g *Registry) Reserve(key *auth.Key, remote string, hdr http.Header) (*Rese
 		ready:    make(chan struct{}),
 	}
 	g.atts[a.name] = a
-	return &Reservation{g: g, a: a}, ""
+	return &Reservation{g: g, a: a}, "", false
 }
 
 // Cancel releases a reservation whose upgrade did not happen.

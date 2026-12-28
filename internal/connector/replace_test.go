@@ -65,3 +65,50 @@ func testQueuedRequestMoves(t *testing.T, limits config.Connectors) {
 		t.Fatal("the stream on the draining attachment was cut")
 	}
 }
+
+// watchRouted fails if model stops being routed within d.
+func watchRouted(t *testing.T, e *edge, model string, d time.Duration) {
+	t.Helper()
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if !e.router.Has(model) {
+			t.Fatalf("%s lost its route while the replacement was refused", model)
+		}
+	}
+}
+
+// Draining the working attachment frees no slot at the edge's request
+// limit, so a model change refused there waits.
+func TestModelChangeWaitsForBusyEdge(t *testing.T) {
+	shortTimings(t)
+	e := newEdgeWith(t, config.Connectors{},
+		map[string]auth.Key{"gpu": {Connector: "lab"}, "alice": {Models: []string{"lab/*"}}}, edgeOptions{maxInflight: 1})
+	be := newSlowStreamer(t, 20, 100*time.Millisecond, "m1") // 2 s
+	e.runConnector(t, "gpu", be.URL)
+	waitFor(t, "m1", func() bool { return e.router.Has("lab/m1") })
+	stream := startStream(t, e, "alice", "lab/m1")
+	be.setModels("m1", "m2")
+	watchRouted(t, e, "lab/m1", 1500*time.Millisecond)
+	if !streamResult(t, stream) {
+		t.Fatal("stream cut")
+	}
+	waitFor(t, "m2 once the edge has room", func() bool { return e.router.Has("lab/m2") })
+}
+
+// Nor where the refusal is for attachments that are draining already.
+func TestModelChangeWaitsForDrains(t *testing.T) {
+	shortTimings(t)
+	e := newEdge(t, config.Connectors{MaxAttachments: 4, MaxAttachmentsPerKey: 1},
+		map[string]auth.Key{"gpu": {Connector: "lab"}, "alice": {Models: []string{"lab/*"}}})
+	be := newSlowStreamer(t, 35, 100*time.Millisecond, "m1") // 3.5 s
+	e.runConnector(t, "gpu", be.URL)
+	waitFor(t, "m1", func() bool { return e.router.Has("lab/m1") })
+	first := startStream(t, e, "alice", "lab/m1")
+	be.setModels("m1", "m2")
+	waitFor(t, "m2", func() bool { return e.router.Has("lab/m1") && e.router.Has("lab/m2") })
+	be.setModels("m1", "m2", "m3")
+	watchRouted(t, e, "lab/m1", 1500*time.Millisecond)
+	if !streamResult(t, first) {
+		t.Fatal("stream cut")
+	}
+	waitFor(t, "m3 once the first attachment is gone", func() bool { return e.router.Has("lab/m3") })
+}

@@ -19,16 +19,18 @@ func TestAttachmentCapsCountDrainingSeparately(t *testing.T) {
 		a.draining.Store(draining)
 		g.atts[a.name] = a
 	}
-	full := func(key string) string {
+	replaceable := false // of the last full
+	full := func(key string) (limit string) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		return g.fullLocked(key)
+		limit, replaceable = g.fullLocked(key)
+		return limit
 	}
 
 	add("k1", false)
 	add("k1", false)
-	if full("k1") == "" {
-		t.Fatal("two live attachments of k1 must reach max_attachments_per_key=2")
+	if full("k1") == "" || !replaceable {
+		t.Fatal("two live attachments of k1 must reach max_attachments_per_key=2, and draining one must be offered")
 	}
 	// k1 replaces one: the old one drains and no longer holds the slot.
 	g.atts["a0"].draining.Store(true)
@@ -38,15 +40,15 @@ func TestAttachmentCapsCountDrainingSeparately(t *testing.T) {
 	// Draining connections are still bounded: twice the per-key cap.
 	add("k1", true)
 	add("k1", true)
-	if got := full("k1"); got != "connectors.max_attachments_per_key" {
-		t.Fatalf("k1 with 1 live + 3 draining: got %q, want the per-key limit", got)
+	if got := full("k1"); got != "connectors.max_attachments_per_key" || replaceable {
+		t.Fatalf("k1 with 1 live + 3 draining: got %q, want the per-key limit, which draining cannot lift", got)
 	}
 	// The global cap counts live attachments, bounded at twice for all.
 	add("k2", false)
 	add("k2", false)
 	add("k3", false)
-	if got := full("k4"); got != "connectors.max_attachments" {
-		t.Fatalf("4 live attachments: got %q, want the global limit", got)
+	if got := full("k4"); got != "connectors.max_attachments" || replaceable {
+		t.Fatalf("4 live attachments: got %q, want the global limit, and k4 has nothing to drain", got)
 	}
 }
 
@@ -59,7 +61,7 @@ func TestReserveIsAtomicAtTheCap(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
-			if _, limit := g.Reserve(key, "127.0.0.1", nil); limit == "" {
+			if _, limit, _ := g.Reserve(key, "127.0.0.1", nil); limit == "" {
 				ok.Add(1)
 			}
 		})
@@ -80,7 +82,7 @@ func TestConnectorConcurrency(t *testing.T) {
 	}
 	g := NewRegistry(config.Connectors{MaxAttachments: 4, MaxAttachmentsPerKey: 4, MaxConcurrency: 6}, nil, 0, nil)
 	key := &auth.Key{ID: "0000000000000001", Name: "gpu", Connector: "lab"}
-	if _, limit := g.Reserve(key, "127.0.0.1", http.Header{ConcurrencyHeader: {"1"}}); limit != "" {
+	if _, limit, _ := g.Reserve(key, "127.0.0.1", http.Header{ConcurrencyHeader: {"1"}}); limit != "" {
 		t.Fatal(limit)
 	}
 	if s := g.Snapshot(); len(s) != 1 || s[0].MaxConcurrency != 1 {

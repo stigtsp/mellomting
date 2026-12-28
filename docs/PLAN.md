@@ -4643,9 +4643,12 @@ The connector recovers without operator action:
   edge refuses a list by closing the connection after reading it. At
   an attachment cap it replaces the old one in place instead: the old
   one's GOAWAY frees its slot (draining attachments do not count against
-  the caps), and the new one attaches at once. If the new attachment
-  fails for any other reason, the old one keeps serving and the connector
-  tries again.
+  the caps), and the new one attaches at once. The edge marks a 503 that
+  this would lift with `Mellomting-Attach-Refusal: replaceable`, and sends
+  the header on its 101 so a connector knows to expect it; from an edge
+  that does not, any 503 counts. If the new attachment fails for any other
+  reason, an overloaded edge or too many attachments still draining among
+  them, the old one keeps serving and the connector tries again.
 - The connector never cuts streams it can let finish. Detaching for a model
   change, a dead server or the connector stopping (SIGTERM) is a drain: HTTP/2
   GOAWAY, then up to 5 minutes for in-flight streams; on shutdown the

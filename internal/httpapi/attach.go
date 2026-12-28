@@ -28,9 +28,12 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 	}
 	// The slot is claimed before the upgrade: a full cap is a 503 the
 	// connector understands, never a 101 followed by a dropped connection.
-	res, limit := s.connectors.Reserve(key, remote, r.Header)
+	res, limit, replaceable := s.connectors.Reserve(key, remote, r.Header)
 	if limit != "" {
 		s.attachRefused("limit "+limit, key, remote)
+		if replaceable {
+			w.Header().Set(connector.RefusalHeader, connector.RefusalReplaceable)
+		}
 		writeErr(w, http.StatusServiceUnavailable, "overload_error", "server_overloaded", msgOverload)
 		return
 	}
@@ -44,7 +47,8 @@ func (s *Server) handleAttach(w http.ResponseWriter, r *http.Request, key *auth.
 	// The connection now outlives this request: drop the server's read
 	// deadline, which would otherwise sever it.
 	_ = conn.SetDeadline(time.Time{})
-	if _, err := fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", connector.UpgradeProtocol); err != nil {
+	if _, err := fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n%s: %s\r\n\r\n",
+		connector.UpgradeProtocol, connector.RefusalHeader, connector.RefusalSupported); err != nil {
 		res.Cancel()
 		_ = conn.Close()
 		return

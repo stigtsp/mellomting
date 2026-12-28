@@ -176,7 +176,7 @@ func Run(ctx context.Context, o Options) {
 				cur = a
 				drains.Go(func() { old.drain(drainTimeout) })
 				backoff = minBackoff
-			case atCapacity(err):
+			case old.replaceable(err):
 				// The key is at its attachment cap, and the old
 				// attachment holds the slot. Its GOAWAY frees it (the
 				// edge does not count draining attachments), so drain it
@@ -412,6 +412,8 @@ type attached struct {
 	discovered chan struct{}
 	// served is that list, with what was looked up for it.
 	served []discovery.Model
+	// marksRefusals is whether the edge sends RefusalHeader.
+	marksRefusals bool
 	// refused is why the edge dropped this attachment, if it said.
 	refused atomic.Pointer[refusal]
 
@@ -496,7 +498,7 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 		return nil, err
 	}
 	conc := concurrency(ctx, o)
-	conn, br, err := handshake(ctx, o, conc)
+	conn, br, marksRefusals, err := handshake(ctx, o, conc)
 	if err != nil {
 		return nil, err
 	}
@@ -510,6 +512,8 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 
 		discovered: make(chan struct{}),
 		served:     withCtx,
+
+		marksRefusals: marksRefusals,
 	}
 	markDiscovered := sync.OnceFunc(func() { close(a.discovered) })
 	a.srv = &http.Server{
@@ -624,8 +628,9 @@ func (a *attached) close() {
 
 // refusedError is an attach the edge answered without upgrading.
 type refusedError struct {
-	status int
-	text   string
+	status      int
+	text        string
+	replaceable bool // RefusalReplaceable
 }
 
 func (e *refusedError) Error() string { return "edge refused attach: " + e.text }
@@ -635,6 +640,18 @@ func (e *refusedError) Error() string { return "edge refused attach: " + e.text 
 func atCapacity(err error) bool {
 	re, ok := errors.AsType[*refusedError](err)
 	return ok && re.status == http.StatusServiceUnavailable
+}
+
+// replaceable reports whether a replacement refused with err would get in
+// once a drains. The edge that took a says so (RefusalHeader); from an
+// older one any 503 has to pass for it, or a connector at its cap could
+// never change its models.
+func (a *attached) replaceable(err error) bool {
+	if !a.marksRefusals {
+		return atCapacity(err)
+	}
+	re, ok := errors.AsType[*refusedError](err)
+	return ok && re.replaceable
 }
 
 // backendTransport reaches the local server: no proxy, and no keep-alive
@@ -661,7 +678,8 @@ const maxHandshakeResponseBytes = 64 << 10
 
 // handshake dials the edge and upgrades the connection. On success the
 // connection is ready for HTTP/2 with the connector as server.
-func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reader, error) {
+// marksRefusals reports an edge that sends RefusalHeader.
+func handshake(ctx context.Context, o Options, conc int) (conn net.Conn, br *bufio.Reader, marksRefusals bool, err error) {
 	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 
@@ -673,9 +691,9 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 		}
 		host = net.JoinHostPort(o.Edge.Hostname(), port)
 	}
-	conn, err := newDialer(handshakeTimeout).DialContext(hctx, "tcp", host)
+	conn, err = newDialer(handshakeTimeout).DialContext(hctx, "tcp", host)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if o.Edge.Scheme == "https" {
 		// HTTP/1.1 only: an Upgrade cannot happen over HTTP/2, and TLS
@@ -689,7 +707,7 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 		})
 		if err := tconn.HandshakeContext(hctx); err != nil {
 			_ = conn.Close()
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		conn = tconn
 	}
@@ -702,7 +720,7 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+o.Key)
 	req.Header.Set("Connection", "Upgrade")
@@ -721,27 +739,28 @@ func handshake(ctx context.Context, o Options, conc int) (net.Conn, *bufio.Reade
 	}
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	// Bound the response head as http.Transport's MaxResponseHeaderBytes
 	// does. The limit is lifted after the head: the same reader then
 	// carries the HTTP/2 session.
 	lr := &io.LimitedReader{R: conn, N: maxHandshakeResponseBytes}
-	br := bufio.NewReader(lr)
+	br = bufio.NewReader(lr)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	lr.N = math.MaxInt64
 	if resp.StatusCode != http.StatusSwitchingProtocols ||
 		!strings.EqualFold(resp.Header.Get("Upgrade"), UpgradeProtocol) {
 		_ = resp.Body.Close()
 		_ = conn.Close()
-		return nil, nil, &refusedError{status: resp.StatusCode, text: resp.Status}
+		return nil, nil, false, &refusedError{status: resp.StatusCode, text: resp.Status,
+			replaceable: resp.Header.Get(RefusalHeader) == RefusalReplaceable}
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return conn, br, nil
+	return conn, br, resp.Header.Get(RefusalHeader) != "", nil
 }
 
 // relayable reports whether a request is one the edge forwards (its

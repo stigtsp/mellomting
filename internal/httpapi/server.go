@@ -72,7 +72,7 @@ type Server struct {
 type Attacher interface {
 	// Reserve claims an attachment slot before the upgrade, or names the
 	// limit that refuses it.
-	Reserve(key *auth.Key, remote string, hdr http.Header) (*connector.Reservation, string)
+	Reserve(key *auth.Key, remote string, hdr http.Header) (res *connector.Reservation, limit string, replaceable bool)
 }
 
 // SetConnectors enables the connector attach path. It is called once at
