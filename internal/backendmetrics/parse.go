@@ -120,6 +120,7 @@ func Parse(r io.Reader) (Reading, bool, error) {
 	var total int
 	var primary, fallback float64
 	var havePrimary, haveFallback bool
+	ranks := map[queueSeries]float64{}
 	for {
 		line, err := br.ReadSlice('\n')
 		total += len(line)
@@ -149,12 +150,20 @@ func Parse(r io.Reader) (Reading, bool, error) {
 					out.Engine = m.engine
 				}
 				switch m.kind {
-				case running:
-					out.Running += v
+				case running, waiting:
 					out.HasQueue = true
-				case waiting:
-					out.Waiting += v
-					out.HasQueue = true
+					if group, ok := rankGroup(labels); ok {
+						k := queueSeries{m.kind, group}
+						if v <= ranks[k] {
+							break
+						}
+						v, ranks[k] = v-ranks[k], v
+					}
+					if m.kind == running {
+						out.Running += v
+					} else {
+						out.Waiting += v
+					}
 				case cachePrimary:
 					primary, havePrimary = max(primary, v), true
 				case cacheFallback:
@@ -267,6 +276,26 @@ func sample(line []byte) (metric, []byte, float64, bool) {
 		return metric{}, nil, 0, false
 	}
 	return m, labels, v, true
+}
+
+// queueSeries is one queue gauge of one group of SGLang ranks.
+type queueSeries struct {
+	kind  kind
+	group string
+}
+
+// rankGroup is what an SGLang series' labels say apart from its rank
+// within a tensor-parallel group. SGLang can export every rank, each
+// reporting its group's requests, so a group counts once, at its highest.
+// tp_rank alone does not tell groups apart: under DP attention it is
+// numbered across them, and dp_rank names the group.
+func rankGroup(labels []byte) (string, bool) {
+	tp := label(labels, "tp_rank")
+	if tp == "" {
+		return "", false
+	}
+	group := strings.Replace(string(labels), `moe_ep_rank="`+label(labels, "moe_ep_rank")+`"`, "", 1)
+	return strings.Replace(group, `tp_rank="`+tp+`"`, "", 1), true
 }
 
 // label is the value of one label in a series' label list, "" when

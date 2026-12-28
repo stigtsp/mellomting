@@ -3,6 +3,7 @@ package backendmetrics
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -162,5 +163,30 @@ func TestSanitizeDetail(t *testing.T) {
 	_ = Sanitize(&r)
 	if r.Detail != nil {
 		t.Fatalf("empty detail kept: %+v", r.Detail)
+	}
+}
+
+// Tensor-parallel ranks run the same requests; data-parallel groups do not.
+func TestQueueCountedOncePerTensorParallelGroup(t *testing.T) {
+	for name, c := range map[string]struct {
+		tpRank func(dp, tp int) int
+		ranks  int // exporting in each group
+	}{
+		"each group from 0":           {func(_, tp int) int { return tp }, 4},
+		"across groups":               {func(dp, tp int) int { return 4*dp + tp }, 4},
+		"across groups, one exporter": {func(dp, _ int) int { return 4 * dp }, 1},
+	} {
+		var page strings.Builder
+		for dp := range 2 {
+			for tp := range c.ranks {
+				rank := c.tpRank(dp, tp)
+				l := fmt.Sprintf(`{dp_rank="%d",moe_ep_rank="%d",pp_rank="0",tp_rank="%d"}`, dp, rank, rank)
+				fmt.Fprintf(&page, "sglang:num_running_reqs%s %d\nsglang:num_queue_reqs%s %d\n", l, 2+dp, l, 3+dp)
+			}
+		}
+		r, ok, err := Parse(strings.NewReader(page.String()))
+		if err != nil || !ok || r.Running != 5 || r.Waiting != 7 {
+			t.Errorf("%s: running %v waiting %v (%v, %v), want 5 and 7", name, r.Running, r.Waiting, ok, err)
+		}
 	}
 }
