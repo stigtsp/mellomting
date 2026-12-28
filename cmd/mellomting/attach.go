@@ -92,7 +92,7 @@ const instanceFile = "agent-instance"
 // the edge ranks them by attachment, which a reattach changes.
 func setInstances(opts []connector.Options, system bool, getenv func(string) string, log *slog.Logger) {
 	seed := setInstanceIDs(opts, system, getenv, log)
-	if host := hostID(machineIDPaths, seed); host != "" {
+	if host := hostID(machineIDPaths, bootIDPath, seed); host != "" {
 		for i := range opts {
 			opts[i].Host = host
 		}
@@ -103,16 +103,25 @@ func setInstances(opts []connector.Options, system bool, getenv func(string) str
 // D-Bus's on systems without it.
 var machineIDPaths = []string{"/etc/machine-id", "/var/lib/dbus/machine-id"}
 
+// bootIDPath is the running kernel's random ID, new at each boot.
+const bootIDPath = "/proc/sys/kernel/random/boot_id"
+
 // hostID is this machine's identity for the edge: a hash of its machine
 // ID, so the raw ID (which other programs use) never leaves it, as
-// sd_id128_get_machine_app_specific does. Without one (macOS) the seed
-// stands in: one machine, unless a system and a user connector both run.
-func hostID(paths []string, seed string) string {
+// sd_id128_get_machine_app_specific does. The boot ID goes in too:
+// machines cloned from one image can share a machine ID, and top would
+// show them as one host with one machine's GPUs. Without a machine ID
+// (macOS) the seed stands in: one machine, unless a system and a user
+// connector both run.
+func hostID(paths []string, bootPath, seed string) string {
 	src := ""
 	for _, p := range paths {
 		if b, err := os.ReadFile(p); err == nil {
 			if id := strings.TrimSpace(string(b)); len(id) >= 16 && len(id) <= 64 {
 				src = "machine-id\x00" + id
+				if boot, err := os.ReadFile(bootPath); err == nil {
+					src += "\x00" + strings.TrimSpace(string(boot))
+				}
 				break
 			}
 		}

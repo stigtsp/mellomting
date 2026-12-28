@@ -4746,9 +4746,9 @@ only.
   environment, so the sandbox grants no exec, device or driver access;
   the edge bounds the GPUs a report carries and clamps each figure.
 - A connector may send `Mellomting-Host` when it attaches: its machine, a
-  hash of `/etc/machine-id` (the raw ID never leaves the machine), or of
-  its instance seed where there is none, the same for each of its
-  servers. The edge keeps it in InstanceHeader's format or not at all,
+  hash of `/etc/machine-id` and the kernel's boot ID (neither leaves the
+  machine; cloned machines can share the first), or of its instance seed
+  where there is no machine ID, the same for each of its servers. The edge keeps it in InstanceHeader's format or not at all,
   and top groups servers by key and host, so a key claiming another's
   host joins only its own attachments. It is shown, never routed on.
 - A connector may send `Mellomting-Concurrency` when it attaches: the
