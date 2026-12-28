@@ -106,10 +106,16 @@ func attention(m *Model) []attn {
 	}
 	for i := range m.St.Keys {
 		k := &m.St.Keys[i]
-		if k.TokensPerHour > 0 && float64(k.HourUsed) >= 0.9*float64(k.TokensPerHour) {
-			l := fmt.Sprintf("%s at %.0f%% of tokens_per_hour", m.nameT(k.Name), 100*float64(k.HourUsed)/float64(k.TokensPerHour))
-			if k.HourResetsMillis > 0 {
-				l += ", resets " + time.UnixMilli(k.HourResetsMillis).In(m.Loc).Format("15:04")
+		for _, q := range []struct {
+			name                string
+			used, limit, resets int64
+		}{{"tokens_per_hour", k.HourUsed, k.TokensPerHour, k.HourResetsMillis}, {"tokens_per_day", k.DayUsed, k.TokensPerDay, k.DayResetsMillis}} {
+			if q.limit <= 0 || float64(q.used) < 0.9*float64(q.limit) {
+				continue
+			}
+			l := fmt.Sprintf("%s at %.0f%% of %s", m.nameT(k.Name), 100*float64(q.used)/float64(q.limit), q.name)
+			if q.resets > 0 {
+				l += ", resets " + time.UnixMilli(q.resets).In(m.Loc).Format("15:04")
 			}
 			add(50, warn, "key:"+k.ID, "%s", l)
 		}
