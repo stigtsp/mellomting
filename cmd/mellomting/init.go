@@ -122,7 +122,7 @@ func initCmd(args []string) int {
 	fs := commandFlags("init", "Create configuration and key files for inference backends.\n"+
 		"With --edge, attach local backends to an existing proxy. Paste the connector\n"+
 		"key at the prompt, or use --key-stdin to read it from a pipe or file.\n\n"+
-		"  sudo mellemting init --edge https://proxy.example.org\n\n"+
+		"  sudo mellomting init --edge https://proxy.example.org\n\n"+
 		"With --connectors, accept backends from attaching connectors. --backend is\n"+
 		"optional for a proxy served entirely by connectors.\n\n"+
 		"Run as root, init writes /etc/mellomting. Run as anyone else, it writes\n"+
