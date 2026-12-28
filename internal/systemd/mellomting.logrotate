@@ -21,6 +21,10 @@
 # the `su` directive in sync with that account (create is not used with
 # copytruncate, which truncates the existing file in place).
 #
+# nodateext overrides the dateext many distributions set globally: the
+# daemon replays token quotas, and top reads its history, from
+# usage.jsonl.1, .2.gz and so on.
+#
 # Install as:  /etc/logrotate.d/mellomting
 /var/log/mellomting/usage.jsonl {
     daily
@@ -30,5 +34,6 @@
     missingok
     notifempty
     copytruncate
+    nodateext
     su mellomting mellomting
 }

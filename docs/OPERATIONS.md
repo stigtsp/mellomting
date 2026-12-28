@@ -338,7 +338,10 @@ With accounting enabled, `mellomting usage report` reports per-key token and
 request totals. Rotate the JSONL file with the supplied logrotate policy
 (`deploy/mellomting.logrotate`), which uses `copytruncate`: the daemon
 keeps the file open, so renaming it does not redirect the writer. A line
-can be duplicated or lost between copying and truncating.
+can be duplicated or lost between copying and truncating. Rotations must
+be numbered (`nodateext`): the daemon and `top` read `usage.jsonl.1` and on,
+and logrotate does not prune files an earlier `dateext` policy named by
+date.
 
 ## Watching the daemon
 
