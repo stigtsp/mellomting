@@ -1365,7 +1365,7 @@ func TestStreamReadDeadline(t *testing.T) {
 		q := &Req{W: w, R: httptest.NewRequest(http.MethodPost, "/", nil)}
 		start := time.Now()
 		_, _, class := p.pump(q, &backend.Result{Body: pr}, opChat, cancel, "", "", &accounting.Usage{}, false, nil)
-		if class != "backend_stream_error" || w.Body.String() != event || time.Since(start) != time.Minute+idle {
+		if class != "backend_stream_error" || w.Body.String() != event+string(streamErrorEvent(opChat, 1)) || time.Since(start) != 2*time.Minute+idle {
 			t.Fatalf("stream ended after %v with class %q and body %q", time.Since(start), class, w.Body)
 		}
 	})
@@ -1435,6 +1435,88 @@ func TestStreamCumulativeBound(t *testing.T) {
 	}
 }
 
+// A stream that breaks after its headers ends in an error its endpoint's
+// clients recognise, never in what reads as a complete answer; one that
+// ends, or whose client left, gets nothing added.
+func TestBrokenStreamTellsClient(t *testing.T) {
+	const first = "data: {\"a\":1}\n\n"
+	const msg = `"the response was cut off before it was complete"`
+	died := errors.New("connection reset")
+	for _, tc := range []struct {
+		name  string
+		op    operation
+		err   error
+		gone  bool
+		want  string
+		class string
+	}{
+		{"chat", opChat, died, false, `data: {"error":{"code":"upstream_stream_error","message":` + msg + `,"param":null,"type":"api_error"}}`, "backend_stream_error"},
+		{"legacy", opLegacy, died, false, `data: {"error":{"code":"upstream_stream_error","message":` + msg + `,"param":null,"type":"api_error"}}`, "backend_stream_error"},
+		{"messages", opMessages, died, false, "event: error\n" + `data: {"error":{"message":` + msg + `,"type":"api_error"},"type":"error"}`, "backend_stream_error"},
+		{"responses", opResp, died, false, "event: error\n" + `data: {"code":"upstream_stream_error","error":{"code":"upstream_stream_error","message":` + msg + `,"param":null,"type":"api_error"},"message":` + msg + `,"param":null,"sequence_number":1,"type":"error"}`, "backend_stream_error"},
+		{"complete", opChat, io.EOF, false, "", "ok"},
+		{"client gone", opChat, context.Canceled, true, "", "client_canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProxy(t, newFakeVLLM(t, okJSON))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			end := readerFunc(func([]byte) (int, error) {
+				if tc.gone {
+					cancel()
+				}
+				return 0, tc.err
+			})
+			w := httptest.NewRecorder()
+			q := &Req{W: w, R: httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx), Key: testKey()}
+			res := &backend.Result{Body: io.NopCloser(io.MultiReader(strings.NewReader(first), end))}
+			_, n, class := p.pump(q, res, tc.op, func() {}, "b1", "gen-1", &accounting.Usage{}, false, nil)
+			want := first
+			if tc.want != "" {
+				want += tc.want + "\n\n"
+			}
+			if class != tc.class || n != len(first) || w.Body.String() != want {
+				t.Fatalf("class %q, %d bytes, body:\n%s\nwant:\n%s", class, n, w.Body, want)
+			}
+		})
+	}
+}
+
+// A connection lost after the event that ends the stream took nothing from
+// the answer, so the client is told of no failure.
+func TestFinishedStreamThatBreaksIsWhole(t *testing.T) {
+	for name, tc := range map[string]struct {
+		op   operation
+		last string
+	}{
+		"chat":       {opChat, "data: [DONE]\n\n"},
+		"messages":   {opMessages, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		"responses":  {opResp, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"},
+		"incomplete": {opResp, "data: {\"type\":\"response.incomplete\"}\n\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProxy(t, newFakeVLLM(t, okJSON))
+			w := httptest.NewRecorder()
+			q := &Req{W: w, R: httptest.NewRequest(http.MethodPost, "/", nil), Key: testKey()}
+			end := readerFunc(func([]byte) (int, error) { return 0, errors.New("connection reset") })
+			res := &backend.Result{Body: io.NopCloser(io.MultiReader(strings.NewReader(tc.last), end))}
+			_, _, class := p.pump(q, res, tc.op, func() {}, "b1", "gen-1", &accounting.Usage{}, false, nil)
+			if w.Body.String() != tc.last || class != "backend_stream_error" {
+				t.Fatalf("class %q, body:\n%s", class, w.Body)
+			}
+		})
+	}
+	// Text that names the event does not end the stream.
+	if lastEvent([]byte(`{"type":"response.output_text.delta","delta":"\"response.completed\""}`)) ||
+		lastEvent([]byte(`{"type":"content_block_delta","x":"message_stop"}`)) {
+		t.Fatal("a delta read as the last event")
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
 func TestStreamSuppressedUsageBudget(t *testing.T) {
 	const visible = "data: answer\n\n"
 	const usage = `data: {"choices":[],"usage":{"prompt_tokens":5,"total_tokens":5}}` + "\n\n"
@@ -1456,7 +1538,11 @@ func TestStreamSuppressedUsageBudget(t *testing.T) {
 			defer cancel()
 			var got accounting.Usage
 			_, n, class := p.pump(q, res, opChat, cancel, "b1", "gen-1", &got, true, nil)
-			if class != test.class || n != len(visible) || w.Body.String() != visible || got.Total != 5 {
+			want := visible
+			if test.class != "ok" {
+				want += string(streamErrorEvent(opChat, 1))
+			}
+			if class != test.class || n != len(visible) || w.Body.String() != want || got.Total != 5 {
 				t.Fatalf("class=%s bytes=%d body=%q usage=%+v", class, n, w.Body, got)
 			}
 		})

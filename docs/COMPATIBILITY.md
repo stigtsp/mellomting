@@ -119,8 +119,9 @@ in memory and quota windows reset on restart.
 
 `server.max_response_bytes` (64 MiB by default) limits both buffered
 responses and bytes emitted by SSE streams. A stream exceeding it is
-terminated; headers already sent to the client cannot be changed. The request
-log records `backend_stream_error`.
+terminated; headers already sent to the client cannot be changed, so an error
+event ends the stream. The request log records `backend_stream_error`. A stream
+the backend breaks off ends the same way.
 
 ## Connections before authentication
 

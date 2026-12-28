@@ -131,7 +131,8 @@ func TestConnectorStreamIdleCancellation(t *testing.T) {
 	t.Cleanup(be.Close)
 	e.runConnector(t, "gpu", be.URL)
 	waitFor(t, "m1", func() bool { return e.router.Has("lab/m1") })
-	if code, body := e.do(t, "POST", "/v1/chat/completions", "alice", chat("lab/m1", true)); code != 200 || body != event {
+	if code, body := e.do(t, "POST", "/v1/chat/completions", "alice", chat("lab/m1", true)); code != 200 ||
+		!strings.HasPrefix(body, event+"data: {\"error\":") {
 		t.Fatalf("stalled stream: %d %q", code, body)
 	}
 	select {

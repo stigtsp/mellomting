@@ -1250,6 +1250,11 @@ Implement an SSE parser with an explicit event-size limit.
 
 Unknown SSE fields/events should pass through unchanged.
 
+When a stream fails after its headers, end it with a sanitized error event
+in the endpoint's own form, without `[DONE]`: a clean end would pass a
+truncated answer off as a complete one. After the stream's own last event
+there is nothing to report, and nothing is added.
+
 ---
 
 # 25. Authentication

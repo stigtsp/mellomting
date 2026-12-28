@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -69,6 +70,31 @@ var (
 	errUpstreamHeaderTimeout = withClass(errUpstreamTimeout, "backend_header_timeout")
 	errQueueTimeout          = withClass(errQueueFull, "queue_timeout")
 )
+
+// streamErrorEvent is the SSE event that tells a client its stream was
+// cut off, in the form its endpoint's clients read as a failure. relayed
+// is the events already sent, which number from 0 in the Responses API.
+func streamErrorEvent(o operation, relayed int) []byte {
+	const typ, code, msg = "api_error", "upstream_stream_error", "the response was cut off before it was complete"
+	detail := map[string]any{"message": msg, "type": typ, "param": nil, "code": code}
+	var name string
+	var body map[string]any
+	switch o {
+	case opMessages:
+		name = "event: error\n"
+		body = map[string]any{"type": "error", "error": map[string]any{"type": typ, "message": msg}}
+	case opResp:
+		// The documented event has these fields at the top; OpenAI's own
+		// service nests them, and clients exist for either.
+		name = "event: error\n"
+		body = map[string]any{"type": "error", "code": code, "message": msg, "param": nil,
+			"sequence_number": relayed, "error": detail}
+	default:
+		body = map[string]any{"error": detail}
+	}
+	data, _ := json.Marshal(body) // strings, numbers and nil only
+	return []byte(name + "data: " + string(data) + "\n\n")
+}
 
 func withClass(e apiError, class string) apiError {
 	e.class = class

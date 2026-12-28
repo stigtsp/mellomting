@@ -1008,6 +1008,29 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 	var readTimer *time.Timer
 	var bytesOut, suppressedBytes int
 	captured := false
+	relayed := 0 // events
+	finished := false
+	arm := func() {
+		if writeDeadlineUsable {
+			if err := ctrl.SetWriteDeadline(time.Now().Add(clientIdle)); err != nil {
+				writeDeadlineUsable = false
+			}
+		}
+	}
+	// broken ends a stream that failed after its headers. The connection
+	// closes cleanly either way, so without the event a client would take
+	// what it has for the whole answer. After the stream's own last event
+	// it is the whole answer.
+	broken := func() (int, int, string) {
+		if finished {
+			return 200, bytesOut, "backend_stream_error"
+		}
+		arm()
+		if _, err := w.Write(streamErrorEvent(o, relayed)); err == nil && flusher != nil {
+			flusher.Flush()
+		}
+		return 200, bytesOut, "backend_stream_error"
+	}
 	for {
 		if err := q.R.Context().Err(); err != nil {
 			return 200, bytesOut, "client_canceled"
@@ -1020,7 +1043,7 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 		}
 		ev, rerr := parser.nextEvent()
 		if !readTimer.Stop() {
-			return 200, bytesOut, "backend_stream_error"
+			return broken()
 		}
 		if rerr == io.EOF {
 			return 200, bytesOut, "ok"
@@ -1030,7 +1053,7 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 			if errors.Is(rerr, context.Canceled) && q.R.Context().Err() != nil {
 				return 200, bytesOut, "client_canceled"
 			}
-			return 200, bytesOut, "backend_stream_error"
+			return broken()
 		}
 		if len(ev) == 0 {
 			continue
@@ -1065,7 +1088,7 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 				// discarded events together without consuming the client's budget.
 				suppressedBytes += len(ev)
 				if suppressedBytes > maxSSEEvent {
-					return 200, bytesOut, "backend_stream_error"
+					return broken()
 				}
 			}
 			if u.Present {
@@ -1079,19 +1102,15 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 
 		// Relay the event verbatim (PLAN §24), bounding client
 		// write-idle via the conn write deadline where usable.
-		if writeDeadlineUsable {
-			if err := ctrl.SetWriteDeadline(time.Now().Add(clientIdle)); err != nil {
-				writeDeadlineUsable = false
-			}
-		}
+		arm()
 		// Cumulative emitted-byte bound (PLAN §4, FIX-12): the buffered
 		// path is bounded by server.max_response_bytes, and a live SSE
 		// stream is bounded by the same cap, so a backend emitting small
 		// events forever cannot stream unbounded data. On breach the
 		// stream is terminated with backend_stream_error (headers are
-		// already committed; the class carries the cause).
+		// already committed; an error event tells the client).
 		if budget := p.cfg.Server.MaxResponseBytes; budget > 0 && bytesOut+len(ev) > budget {
-			return 200, bytesOut, "backend_stream_error"
+			return broken()
 		}
 		n, werr := w.Write(ev)
 		bytesOut += n
@@ -1099,10 +1118,37 @@ func (p *Proxy) pump(q *Req, res *backend.Result, o operation, ucancel context.C
 		if werr != nil || n != len(ev) {
 			return 200, bytesOut, deliveryError(q.R.Context())
 		}
+		relayed++
+		finished = finished || lastEvent(data)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	}
+}
+
+// lastEvent reports whether data is the event that ends a stream, in any
+// of the APIs relayed.
+func lastEvent(data []byte) bool {
+	data = bytes.TrimSpace(data)
+	if bytes.Equal(data, []byte("[DONE]")) {
+		return true
+	}
+	// Decoded only when one of the names is there: this runs on every event.
+	if !bytes.Contains(data, []byte(`"message_stop"`)) && !bytes.Contains(data, []byte(`"response.completed"`)) &&
+		!bytes.Contains(data, []byte(`"response.incomplete"`)) && !bytes.Contains(data, []byte(`"response.failed"`)) {
+		return false
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return false
+	}
+	switch ev.Type {
+	case "message_stop", "response.completed", "response.incomplete", "response.failed":
+		return true
+	}
+	return false
 }
 
 func deliveryError(ctx context.Context) string {
