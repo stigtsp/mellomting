@@ -33,12 +33,12 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
 
-# Bound accepted connections (T-L15, PLAN §9.1): the in-process
-# max_connections gate closes excess sockets, and this limits the fd
-# ceiling (each connection costs at least one fd) so the daemon cannot
-# be driven into fd exhaustion. 1024 matches the in-process default;
-# raise both together if capacity is needed.
-LimitNOFILE=1024
+# The fd ceiling, above what the daemon's own bounds can use: accepted
+# connections (max_connections, 1024 by default, PLAN §9.1), 128 more on
+# the ACME listener, and backend connections, logs and listeners. At the
+# ceiling accept fails before max_connections can displace an idle
+# connection, so raise this when raising max_connections.
+LimitNOFILE=4096
 
 # Directories: runtime socket, state (future), and the accounting log.
 RuntimeDirectory=mellomting
