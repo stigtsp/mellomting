@@ -68,6 +68,12 @@ PrivateTmp=yes
 # /dev/nvidia*, which it hides. The daemon itself opens no device after
 # startup: Landlock and the seccomp filter below still confine it.
 PrivateDevices=no
+# ProtectClock below implies a DeviceAllow for the clock, and any
+# DeviceAllow denies every device it does not name. 195 is the fixed major
+# of nvidiactl and nvidiaN, allowed by number too because a name resolves
+# only once the driver is loaded.
+DeviceAllow=char-nvidia* rw
+DeviceAllow=char-195 rw
 ReadOnlyPaths=/etc/mellomting
 ReadWritePaths=/var/log/mellomting /var/lib/mellomting
 

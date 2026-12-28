@@ -2763,6 +2763,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=no
+DeviceAllow=char-nvidia* rw
+DeviceAllow=char-195 rw
 
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
