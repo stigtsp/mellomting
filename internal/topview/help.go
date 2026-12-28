@@ -70,7 +70,8 @@ var helpText = []struct{ key, text string }{
 }
 
 // helpPages splits the help into pages that fit h rows: one on a tall
-// terminal, else at the section breaks, as many sections a page as fit.
+// terminal, else at the section breaks, as many sections a page as fit,
+// and within a section taller than the page.
 func helpPages(h int) [][]int {
 	var sections [][]int
 	cur := []int{}
@@ -83,7 +84,7 @@ func helpPages(h int) [][]int {
 		cur = append(cur, i)
 	}
 	sections = append(sections, cur)
-	rows := h - 2
+	rows := max(h-2, 1)
 	var pages [][]int
 	var page []int
 	for _, sec := range sections {
@@ -93,6 +94,10 @@ func helpPages(h int) [][]int {
 		}
 		if len(page) > 0 {
 			page = append(page, -1) // a blank line between sections
+		}
+		for len(sec) > rows { // the page is empty, or sec would have fitted
+			pages = append(pages, sec[:rows])
+			sec = sec[rows:]
 		}
 		page = append(page, sec...)
 	}

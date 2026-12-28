@@ -649,10 +649,10 @@ func TestHelp(t *testing.T) {
 			t.Errorf("help lacks %q", want)
 		}
 	}
-	// 24 rows take two pages: Enter turns to the second, with the words.
+	// 24 rows take several pages: Enter turns to the second, with the words.
 	ui.Height = 24
 	ui.handle(term.Key{Code: term.Enter}, m)
-	if out := Frame(m, ui, 80, 24).String(); ui.Help != 2 || !strings.Contains(out, "Help 2/2") || !strings.Contains(out, "refused") {
+	if out := Frame(m, ui, 80, 24).String(); ui.Help != 2 || !strings.Contains(out, fmt.Sprintf("Help 2/%d", len(helpPages(24)))) || !strings.Contains(out, "refused") {
 		t.Fatalf("second page %d:\n%s", ui.Help, out)
 	}
 	ui.handle(term.Key{Code: term.Rune, Rune: 'q'}, m)
