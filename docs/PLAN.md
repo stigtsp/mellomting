@@ -4748,7 +4748,7 @@ only.
   relays. The poll bypasses admission and the attachment's counters; the
   reply is size-bounded, strictly decoded and clamped. `attach.metrics:
   false` lets the connector's operator refuse (404), and an older connector's 404
-  means no metrics. An edge that also sends `Mellomting-GPUs: 1` gets the
+  means no metrics; 503 is a failed read, asked again soon. An edge that also sends `Mellomting-GPUs: 1` gets the
   host's GPUs from `nvidia-smi` (`attach.gpus`, on with metrics): a
   header rather than another query, since an older connector matches the
   query exactly. The connector starts `nvidia-smi` once in loop mode before

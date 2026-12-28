@@ -41,6 +41,7 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch, gpus func() []back
 	var mu sync.Mutex
 	var at time.Time
 	var reading *backendmetrics.Reading
+	var failed bool // the last read, rather than there being no report
 	var tracker backendmetrics.Tracker
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !enabled {
@@ -53,11 +54,16 @@ func metricsHandler(enabled bool, fetch backendmetrics.Fetch, gpus func() []back
 			ctx, cancel := context.WithTimeout(r.Context(), metricsTimeout)
 			got, ok, err := tracker.Read(ctx, fetch)
 			cancel()
-			reading = nil
+			reading, failed = nil, err != nil
 			if err == nil && ok {
 				reading = &got
 			}
 			at = time.Now()
+		}
+		if failed {
+			// Not a 404: the edge would not ask again for minutes.
+			http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		if reading == nil {
 			http.NotFound(w, r)
@@ -178,6 +184,10 @@ func pollConnectorMetrics(ctx context.Context, rt http.RoundTripper, a *attachme
 		return backendmetrics.Retry
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		a.metrics.Store(nil) // the connector could not read its server just now
+		return backendmetrics.Retry
+	}
 	if resp.StatusCode != http.StatusOK {
 		// An older connector, one whose operator refused, or a server that
 		// publishes nothing.

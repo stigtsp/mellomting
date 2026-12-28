@@ -2,12 +2,14 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"mellomting/internal/backendmetrics"
 	"mellomting/internal/testsupport"
@@ -116,5 +118,37 @@ func TestMetricsPollNotCounted(t *testing.T) {
 	old := &countRT{code: 404}
 	if next := pollConnectorMetrics(context.Background(), old, a); next != backendmetrics.Absent || a.metrics.Load() != nil {
 		t.Fatalf("old connector: next %v metrics %+v", next, a.metrics.Load())
+	}
+}
+
+// handlerRT answers the edge's poll from a connector's handler.
+type handlerRT struct{ h http.Handler }
+
+func (t handlerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	t.h.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
+// A local server that could not be read is asked about again soon; one
+// that publishes nothing is not.
+func TestMetricsPollRetriesFailedRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    error
+		want   time.Duration
+	}{
+		{"unreachable", 0, errors.New("connection refused"), backendmetrics.Retry},
+		{"no metrics", http.StatusNotFound, nil, backendmetrics.Absent},
+	} {
+		h := metricsHandler(true, func(context.Context, string, int64) (int, []byte, error) {
+			return tc.status, nil, tc.err
+		}, nil)
+		for range 2 { // the second answer comes from the cache
+			if got := pollConnectorMetrics(context.Background(), handlerRT{h}, &attachment{}); got != tc.want {
+				t.Errorf("%s: next poll after %s, want %s", tc.name, got, tc.want)
+			}
+		}
 	}
 }
