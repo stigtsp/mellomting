@@ -422,12 +422,11 @@ func DialContext(p Policy, connectTimeout time.Duration, resolver Resolver) func
 		// The deadline covers name resolution and the TCP connect (T-M14).
 		dialCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		var target string
+		var targets []net.IP
 		if ip := net.ParseIP(host); ip != nil {
-			if !p.allow(ip) {
-				return nil, ErrPolicy
+			if p.allow(ip) {
+				targets = append(targets, ip)
 			}
-			target = net.JoinHostPort(ip.String(), port)
 		} else {
 			ips, err := resolver.LookupIPAddr(dialCtx, host)
 			if err != nil {
@@ -438,23 +437,50 @@ func DialContext(p Policy, connectTimeout time.Duration, resolver Resolver) func
 			}
 			for _, ip := range ips {
 				if p.allow(ip.IP) {
-					target = net.JoinHostPort(ip.IP.String(), port)
-					break
+					targets = append(targets, ip.IP)
 				}
 			}
-			if target == "" {
-				return nil, ErrPolicy
+		}
+		if len(targets) == 0 {
+			return nil, ErrPolicy
+		}
+		// A name can resolve to an address its server does not listen on,
+		// as localhost does with ::1 for an IPv4-only server. Try each
+		// address, and report the first failure: it is the preferred one.
+		var first error
+		for i, ip := range targets {
+			conn, err := dialShare(dialCtx, net.JoinHostPort(ip.String(), port), len(targets)-i)
+			if err == nil {
+				return conn, nil
+			}
+			if first == nil {
+				first = dialError(err)
+			}
+			if dialCtx.Err() != nil {
+				break
 			}
 		}
-		var d net.Dialer
-		d.Timeout = timeout
-		d.SetMultipathTCP(false) // PLAN §61, §83
-		conn, err := d.DialContext(dialCtx, "tcp", target)
-		if err != nil {
-			return nil, dialError(err)
-		}
-		return conn, nil
+		return nil, first
 	}
+}
+
+// minDialShare is the least time one of several addresses gets, as in
+// net.Dialer.
+const minDialShare = 2 * time.Second
+
+// dialShare dials one address with an equal share of the time ctx has
+// left for it and the addresses after it, so one that never answers
+// leaves time for the next.
+func dialShare(ctx context.Context, target string, left int) (net.Conn, error) {
+	if deadline, ok := ctx.Deadline(); ok && left > 1 {
+		share := max(time.Until(deadline)/time.Duration(left), minDialShare)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, share)
+		defer cancel()
+	}
+	var d net.Dialer
+	d.SetMultipathTCP(false) // PLAN §61, §83
+	return d.DialContext(ctx, "tcp", target)
 }
 
 // isTimeout reports whether an error is a resolution/dial timeout or

@@ -330,6 +330,32 @@ func TestPolicyDialDNSResolvesToAllowed(t *testing.T) {
 	}
 }
 
+// A name whose first address refuses is reached at its next allowed one,
+// and no disallowed address is dialled on the way.
+func TestPolicyDialTriesEachAllowedAddress(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	dial := func(ips ...net.IP) (net.Conn, error) {
+		return DialContext(Policy{Mode: "loopback-only"}, 5*time.Second, &staticResolver{ips: ips})(context.Background(), "tcp", "name.test:"+port)
+	}
+	conn, err := dial(net.IPv6loopback, net.ParseIP("192.168.1.99"), net.ParseIP("127.0.0.1"))
+	if err != nil {
+		t.Fatalf("dial = %v, want the second loopback address", err)
+	}
+	if got := conn.RemoteAddr().String(); got != ln.Addr().String() {
+		t.Fatalf("connected to %s, want %s", got, ln.Addr())
+	}
+	_ = conn.Close()
+	if _, err := dial(net.IPv6loopback, net.IPv6loopback); !errors.Is(err, ErrConnect) {
+		t.Fatalf("every address refusing = %v, want ErrConnect", err)
+	}
+}
+
 // staticResolver resolves every host to a fixed IP list (T-M14-style
 // stub, no process-global resolver mutation).
 type staticResolver struct{ ips []net.IP }
