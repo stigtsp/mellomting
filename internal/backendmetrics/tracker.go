@@ -184,7 +184,9 @@ func readInfo(ctx context.Context, fetch Fetch, engine string) Detail {
 			Quantization *string  `json:"quantization"`
 			KVDtype      *string  `json:"kv_cache_dtype"`
 		}
-		if get("/get_server_info", &v) {
+		// Releases before /server_info have only the second, and later ones
+		// remove it.
+		if get("/server_info", &v) || get("/get_server_info", &v) {
 			d.Version = v.Version
 			if v.MaxRunning != nil {
 				d.MaxRunning = *v.MaxRunning
