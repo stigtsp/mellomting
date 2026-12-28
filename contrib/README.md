@@ -216,7 +216,9 @@ prefix keeps an edge from ever taking the id, and so the stored key, of a
 provider the agent already has. The agent shows the host as written, or
 `--name`. Changing an edge's id later means logging in to it again.
 
-Adding a host already listed, with or without `/v1`, updates that edge.
+Adding an address already listed, with or without `/v1`, updates that edge;
+another path on its host is another edge, which needs an `--id` when the
+host's own is taken.
 `--id` names an edge yourself; naming one already listed replaces it. An id
 is lower-case letters, digits, `-` and `_`.
 

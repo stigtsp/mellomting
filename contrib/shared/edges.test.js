@@ -97,6 +97,25 @@ test("withEdge adds an edge, and updates one on a host already listed", () => {
   assert.deepEqual(edgeList(undefined), [])
 })
 
+test("withEdge keeps edges on one host apart", () => {
+  const a = { baseURL: "https://gw.example/team-a" }
+  const b = { baseURL: "https://gw.example/team-b", id: "team_b" }
+  // A second path is another edge, and needs an id.
+  assert.throws(() => withEdge([a], { baseURL: b.baseURL }), /already https:\/\/gw.example\/team-a; pass --id/)
+  assert.deepEqual(withEdge([a], b, true), [a, b])
+  // Running again for one leaves the other alone.
+  assert.deepEqual(withEdge([a, b], { ...a, name: "A" }), [b, { ...a, name: "A" }])
+  assert.deepEqual(withEdge([a, b], { baseURL: "https://gw.example/team-b/v1" }), [a, { baseURL: "https://gw.example/team-b/v1", id: "team_b" }])
+  // One address under two ids: the plain entry is the one updated.
+  const plain = { baseURL: "https://gw.example" }
+  const work = { baseURL: "https://gw.example", id: "work" }
+  assert.deepEqual(withEdge([work, plain], { ...plain, name: "A" }), [work, { ...plain, name: "A" }])
+  // --id replaces an entry whose address is no longer accepted.
+  assert.deepEqual(withEdge([{ baseURL: "https://gw.example?x=1", id: "work" }], work, true), [work])
+  // Moving an edge to https updates it.
+  assert.deepEqual(withEdge([{ baseURL: "http://gw.example", insecure: true, id: "lab" }], plain), [{ ...plain, id: "lab" }])
+})
+
 test("listModels sends the key to the edge and refuses a redirect", async (t) => {
   const seen = []
   t.mock.method(globalThis, "fetch", async (url, init) => {

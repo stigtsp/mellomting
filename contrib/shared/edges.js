@@ -138,19 +138,23 @@ export function edges(options) {
 // withEdge returns list with edge added, replacing an edge with the same
 // id; an id is written only where it differs from the one the host gives.
 //
-// Without an explicit id, an edge on a host already listed keeps that
-// entry's id, so a second run updates the edge rather than adding a
-// second provider for it. An edge on another host with the same id, which
-// only an id given by hand can bring about, is refused rather than
-// replaced unless explicit says the id was asked for.
+// Without an explicit id, an edge at an address already listed, http or
+// https, keeps that entry's id, so a second run updates the edge rather
+// than adding a second provider for it. Of several entries for one
+// address, the one without an id of its own is updated. An edge at
+// another address with the same id, such as a second path on one host, is
+// refused rather than replaced unless explicit says the id was asked for.
 export function withEdge(list, edge, explicit = false) {
   const idOf = (e) => e.id ?? defaultID(e.baseURL)
-  const host = (e) => new URL(e.baseURL).host
-  const listed = explicit ? undefined : list.find((e) => host(e) === host(edge) && e.id !== undefined)
-  if (listed) edge = { ...edge, id: listed.id }
-  const clash = list.find((e) => idOf(e) === idOf(edge) && host(e) !== host(edge))
-  if (clash && !explicit)
-    throw new Error(`id "${idOf(edge)}" is already ${clash.baseURL}; pass --id to name this edge, or --id ${idOf(edge)} to replace that one`)
+  const address = (e) => edgeURL(e.baseURL, true).root.replace(/^https?:/, "")
+  if (!explicit) {
+    const listed = list.filter((e) => address(e) === address(edge))
+    const kept = listed.find((e) => idOf(e) === idOf(edge)) ?? listed[0]
+    if (kept?.id !== undefined) edge = { ...edge, id: kept.id }
+    const clash = list.find((e) => idOf(e) === idOf(edge) && address(e) !== address(edge))
+    if (clash)
+      throw new Error(`id "${idOf(edge)}" is already ${clash.baseURL}; pass --id to name this edge, or --id ${idOf(edge)} to replace that one`)
+  }
   return [...list.filter((e) => idOf(e) !== idOf(edge)), edge]
 }
 
