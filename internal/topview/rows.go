@@ -706,7 +706,7 @@ func dayRows(m *Model) []row {
 	rows := make([]row, 0, len(days))
 	for i := len(days) - 1; i >= 0; i-- {
 		d := days[i]
-		t, _ := time.ParseInLocation("2006-01-02", d.ID, m.Loc)
+		t, _ := time.Parse("2006-01-02", d.ID) // UTC: every day has a midnight there
 		name := t.Format("Mon Jan 2")
 		var nameSt term.Style
 		if wd := t.Weekday(); wd == time.Saturday || wd == time.Sunday {

@@ -430,6 +430,44 @@ func TestDaily(t *testing.T) {
 	}
 }
 
+// Daylight saving starts at midnight in these zones, so the day has no
+// 00:00.
+func TestDailyAcrossMissingMidnight(t *testing.T) {
+	for zone, gap := range map[string]string{"America/Santiago": "2026-09-06", "America/Havana": "2026-03-08"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Skip(err)
+		}
+		noon, err := time.ParseInLocation("2006-01-02 15", gap+" 12", loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, after := range []int{0, 1, Days - 1} { // the last has the gap as the oldest day
+			now := noon.AddDate(0, 0, after)
+			p := filepath.Join(t.TempDir(), "usage.jsonl")
+			var lines []string
+			for i := range Days {
+				day := now.AddDate(0, 0, i-(Days-1))
+				lines = append(lines, line(day, "k", "m", "b", 0, 0, int64(100+i), "exact"))
+			}
+			write(t, p, lines...)
+			h, err := OpenIn(p, now, loc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, d := range h.Daily(ByKey, "k", now) {
+				want := now.AddDate(0, 0, i-(Days-1)).Format("2006-01-02")
+				if d.ID != want || d.Charged != int64(100+i) {
+					t.Errorf("%s, %d days after: row %d is %s with %d, want %s with %d", zone, after, i, d.ID, d.Charged, want, 100+i)
+				}
+				if on := h.OnDay(ByKey, want); len(on) != 1 || on[0].Charged != int64(100+i) {
+					t.Errorf("%s, %d days after: on %s: %+v", zone, after, want, on)
+				}
+			}
+		}
+	}
+}
+
 func TestRefreshAfterCopytruncateRegrows(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "usage.jsonl")
 	a := line(now, "k", "m", "s", 1, 1, 2, "exact")

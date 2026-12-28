@@ -141,8 +141,22 @@ func (h *History) dayKey(t time.Time) int32 {
 
 // dayBound is the start of the oldest day kept.
 func (h *History) dayBound(now time.Time) time.Time {
+	noon := h.noon(now, -(Days - 1))
+	y, m, d := noon.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, h.loc)
+	// Where daylight saving starts at midnight that day has none, and Date
+	// can answer with a time on the day before.
+	for h.dayKey(t) < h.dayKey(noon) {
+		t = t.Add(15 * time.Minute)
+	}
+	return t
+}
+
+// noon is 12:00 on the local day the given days after now's: a time every
+// day has, for walking days by.
+func (h *History) noon(now time.Time, days int) time.Time {
 	y, m, d := now.In(h.loc).Date()
-	return time.Date(y, m, d-(Days-1), 0, 0, 0, 0, h.loc)
+	return time.Date(y, m, d+days, 12, 0, 0, 0, h.loc)
 }
 
 func (h *History) load(now time.Time) error {
@@ -674,9 +688,8 @@ func (h *History) Daily(dim Dim, id string, now time.Time) [Days]Row {
 		src = h.days[dim][id]
 	}
 	var out [Days]Row
-	start := h.dayBound(now)
 	for i := range Days {
-		t := start.AddDate(0, 0, i)
+		t := h.noon(now, i-(Days-1))
 		if b := src[h.dayKey(t)]; b != nil {
 			out[i] = *b
 		}
@@ -688,7 +701,7 @@ func (h *History) Daily(dim Dim, id string, now time.Time) [Days]Row {
 // OnDay is each name's totals on date (2006-01-02, as Daily names its
 // rows) in dim, largest charge first; nil for a date not kept.
 func (h *History) OnDay(dim Dim, date string) []Row {
-	t, err := time.ParseInLocation("2006-01-02", date, h.loc)
+	t, err := time.ParseInLocation("2006-01-02 15", date+" 12", h.loc)
 	if err != nil {
 		return nil
 	}
