@@ -713,3 +713,28 @@ func TestQuotaReplayRotations(t *testing.T) {
 	write(".1", previous+current)
 	check(1<<20, 30, 70)
 }
+
+// Usage settled under a clock that ran ahead must not lock the key until
+// that time comes round again, nor be forgotten, and Usage shows what
+// Admit enforces.
+func TestQuotaAfterClockSetBack(t *testing.T) {
+	limit := WindowLimit{TokensPerDay: 100}
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, ahead := range []time.Duration{24 * time.Hour, 48 * time.Hour, 365 * 24 * time.Hour} {
+		q := NewQuota()
+		q.Settle("k", 100, now.Add(ahead))
+		if _, day, _, _ := q.Usage("k", now); day != 100 {
+			t.Errorf("%s ahead: usage shows %d of the 100 tokens enforced", ahead, day)
+		}
+		if ok, _ := q.Admit("k", limit, 10, now); ok {
+			t.Errorf("%s ahead: setting the clock back handed out a fresh quota", ahead)
+		}
+		_, _, _, resets := q.Usage("k", now)
+		if resets.Sub(now) > 48*time.Hour {
+			t.Errorf("%s ahead: locked until %s", ahead, resets)
+		}
+		if ok, why := q.Admit("k", limit, 10, resets); !ok {
+			t.Errorf("%s ahead: still refused by %s at the reset shown", ahead, why)
+		}
+	}
+}

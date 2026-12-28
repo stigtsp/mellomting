@@ -117,46 +117,57 @@ func (q *Quota) Usage(keyID string, now time.Time) (hour, day int64, hourResets,
 	if !ok {
 		return 0, 0, hourResets, dayResets
 	}
-	if st.hourKey == hourKey(now) {
-		hour = st.hour
-	}
-	if st.dayKey == dayKey(now) {
-		day = st.day
-	}
-	return hour, day, hourResets, dayResets
+	at := st.at(now)
+	// A window just ahead of now (see at) is the one that is enforced.
+	return at.hour, at.day, time.Unix(at.hourKey, 0).UTC().Add(time.Hour), time.Unix(at.dayKey, 0).UTC().AddDate(0, 0, 1)
 }
 
-// stateFor returns (creating if needed) the key's quota state, resetting
-// the windows when they have rolled into a new fixed period.
+// stateFor returns (creating if needed) the key's quota state, moved to
+// the windows that hold now.
 func (q *Quota) stateFor(keyID string, now time.Time) *keyQuota {
 	if q.states == nil {
 		q.states = map[string]*keyQuota{}
 	}
-	h := hourKey(now)
-	d := dayKey(now)
 	st, ok := q.states[keyID]
 	if !ok {
-		st = &keyQuota{hourKey: h, dayKey: d}
+		st = &keyQuota{hourKey: hourKey(now), dayKey: dayKey(now)}
 		q.states[keyID] = st
 		return st
 	}
-	// Windows only ever advance. Comparing with != would also roll on an
-	// EARLIER timestamp, zeroing the counter and handing out a fresh
-	// quota — and that needs no clock change to happen: Admit and Settle
-	// each sample time.Now() at the call site and then contend for this
-	// lock, so a goroutine that sampled just before an hour boundary can
-	// take the lock after one that sampled just after it. A late or
-	// backwards-stamped settle now lands in the current window, which
-	// over-counts slightly: the fail-closed direction.
-	if h > st.hourKey {
-		st.hour = 0
-		st.hourKey = h
-	}
-	if d > st.dayKey {
-		st.day = 0
-		st.dayKey = d
-	}
+	*st = st.at(now)
 	return st
+}
+
+// at is the state as now sees it.
+//
+// Windows normally only advance. Comparing with != would also roll on an
+// EARLIER timestamp, zeroing the counter and handing out a fresh
+// quota — and that needs no clock change to happen: Admit and Settle
+// each sample time.Now() at the call site and then contend for the
+// lock, so a goroutine that sampled just before an hour boundary can
+// take the lock after one that sampled just after it. A late or
+// backwards-stamped settle lands in the current window, which
+// over-counts slightly: the fail-closed direction.
+//
+// A window further ahead than the next one comes from a clock that ran
+// ahead and was set back. It moves back to now with its count, so the key
+// waits for the end of this window rather than for the clock to reach that
+// one again. A clock that was right and is set back for a while looks
+// the same, and there the count is forgotten once it is corrected.
+func (st keyQuota) at(now time.Time) keyQuota {
+	st.hour, st.hourKey = moveWindow(st.hour, st.hourKey, hourKey(now), 3600)
+	st.day, st.dayKey = moveWindow(st.day, st.dayKey, dayKey(now), 86400)
+	return st
+}
+
+func moveWindow(tokens, key, now, period int64) (int64, int64) {
+	switch {
+	case now > key:
+		return 0, now
+	case key > now+period:
+		return tokens, now
+	}
+	return tokens, key
 }
 
 // now returns the injected clock time, defaulting to the real time.
