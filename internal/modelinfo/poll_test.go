@@ -5,6 +5,7 @@ import (
 	"maps"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mellomting/internal/discovery"
@@ -55,6 +56,31 @@ func TestPoll(t *testing.T) {
 	f.routes["GET /v1/models"] = `{"object":"list","data":[{"object":"model","id":"other"}]}`
 	f.mu.Unlock()
 	waitUntil(t, func() bool { return snapshot()["b1"] == (discovery.Model{}) })
+}
+
+// A server that never answers does not hold up the models of the others.
+func TestPollReadsServersAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		start := time.Now()
+		hung := func(ctx context.Context, _, _ string, _ []byte, _ int64) (int, []byte, error) {
+			<-ctx.Done()
+			return 0, nil, ctx.Err()
+		}
+		up := &fake{routes: map[string]string{"GET /v1/models": `{"object":"list","data":[{"object":"model","id":"m"}]}`}}
+		var took time.Duration
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			Poll(ctx, []Server{
+				{Name: "a", Do: hung, Discovered: func(map[string]discovery.Model) {}},
+				{Name: "b", Do: up.do, Discovered: func(map[string]discovery.Model) { took = time.Since(start); cancel() }},
+			}, time.Minute, nil, func(string, discovery.Model) {}, testsupport.DiscardLogger())
+		})
+		wg.Wait()
+		if took != 0 {
+			t.Fatalf("the healthy server's models took %s", took)
+		}
+	})
 }
 
 func waitUntil(t *testing.T, cond func() bool) {

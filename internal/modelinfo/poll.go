@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"time"
 
 	"mellomting/internal/discovery"
@@ -41,35 +42,49 @@ func Poll(ctx context.Context, servers []Server, interval time.Duration, refresh
 		caches[i] = &Cache{}
 		last[i] = map[string]discovery.Model{}
 	}
-	for {
-		for i, s := range servers {
-			cards, err := Read(ctx, s.Do, caches[i], func(id string) bool { return s.Discovered != nil || s.Backends[id] != nil })
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				log.Debug("model details unavailable", "server", s.Name, "error", err)
+	// The callbacks and the log see one server at a time.
+	var mu sync.Mutex
+	poll := func(i int, s Server) {
+		cards, err := Read(ctx, s.Do, caches[i], func(id string) bool { return s.Discovered != nil || s.Backends[id] != nil })
+		if ctx.Err() != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			log.Debug("model details unavailable", "server", s.Name, "error", err)
+			return
+		}
+		if s.Discovered != nil {
+			s.Discovered(cards)
+		}
+		for upstream, backends := range s.Backends {
+			card := cards[upstream]
+			if card == last[i][upstream] {
 				continue
 			}
-			if s.Discovered != nil {
-				s.Discovered(cards)
+			last[i][upstream] = card
+			for _, b := range backends {
+				set(b, card)
 			}
-			for upstream, backends := range s.Backends {
-				card := cards[upstream]
-				if card == last[i][upstream] {
-					continue
-				}
-				last[i][upstream] = card
-				for _, b := range backends {
-					set(b, card)
-				}
-				if card.ID == "" {
-					log.Info("server no longer lists model", "server", s.Name, "model", upstream)
-				} else {
-					log.Info("model details", "server", s.Name, "model", upstream,
-						"context_length", card.ContextLength, "capabilities", capsText(card.Caps))
-				}
+			if card.ID == "" {
+				log.Info("server no longer lists model", "server", s.Name, "model", upstream)
+			} else {
+				log.Info("model details", "server", s.Name, "model", upstream,
+					"context_length", card.ContextLength, "capabilities", capsText(card.Caps))
 			}
+		}
+	}
+	for {
+		// At once, so one that does not answer keeps no other's models
+		// from being routed.
+		var wg sync.WaitGroup
+		for i, s := range servers {
+			wg.Go(func() { poll(i, s) })
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return
 		}
 		// Jittered so edges restarted together do not read in step.
 		d := interval + time.Duration(rand.Int64N(int64(interval)/10+1))
