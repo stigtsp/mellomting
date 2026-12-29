@@ -4658,7 +4658,9 @@ The connector recovers without operator action:
   gone is closed outright.
 - Both ends send HTTP/2 keepalive pings (15 s interval, 15 s timeout). A
   silent network loss is detected on both sides: the proxy drops the
-  models and the connector reconnects.
+  models and the connector reconnects. Both ends advertise the
+  protocol's minimum frame size (16 KiB): only complete frames count as
+  activity, so a large one on a slow link would pass for silence.
 - Reconnects back off exponentially from 1 to 30 seconds, jittered over
   [d/2, d). The backoff resets after a connection that held for a minute,
   or after a detach the connector chose.

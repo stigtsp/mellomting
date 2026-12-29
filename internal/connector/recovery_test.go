@@ -113,7 +113,8 @@ func TestConnectorReconnectsAfterEdgeDropsIt(t *testing.T) {
 type relay struct {
 	ln        net.Listener
 	paused    atomic.Bool
-	refuseNew atomic.Bool // new connections are closed at once; existing ones keep working
+	refuseNew atomic.Bool  // new connections are closed at once; existing ones keep working
+	rate      atomic.Int64 // bytes per second from target to client; 0 is unlimited
 }
 
 func newRelay(t *testing.T, target string) *relay {
@@ -152,8 +153,8 @@ func (r *relay) serve(c net.Conn, target string) {
 		_ = c.Close()
 		return
 	}
-	pipe := func(dst, src net.Conn) {
-		buf := make([]byte, 32<<10)
+	pipe := func(dst, src net.Conn, rate *atomic.Int64) {
+		buf := make([]byte, 4<<10)
 		for {
 			n, err := src.Read(buf)
 			if err != nil {
@@ -164,14 +165,78 @@ func (r *relay) serve(c net.Conn, target string) {
 			if r.paused.Load() {
 				continue
 			}
+			if rate != nil && rate.Load() > 0 {
+				time.Sleep(time.Duration(n) * time.Second / time.Duration(rate.Load()))
+			}
 			if _, err := dst.Write(buf[:n]); err != nil {
 				_ = src.Close()
 				return
 			}
 		}
 	}
-	go pipe(u, c)
-	go pipe(c, u)
+	go pipe(u, c, nil)
+	go pipe(c, u, &r.rate)
+}
+
+// A large prompt on a slow link is not a silent peer: the connection must
+// outlast an upload that takes many times the keepalive timeouts.
+func TestConnectorSlowUploadKeepsConnection(t *testing.T) {
+	t.Cleanup(connector.SetTimingsForTest(500 * time.Millisecond))
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("beside_stream=%t", streaming), func(t *testing.T) {
+			be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/models" {
+					fmt.Fprint(w, `{"object":"list","data":[{"id":"m1","object":"model"}]}`)
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return
+				}
+				if !strings.Contains(string(body), `"stream":true`) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"id":"c1","object":"chat.completion","choices":[]}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				for r.Context().Err() == nil {
+					fmt.Fprint(w, "data: {\"choices\":[]}\n\n")
+					w.(http.Flusher).Flush()
+					time.Sleep(50 * time.Millisecond)
+				}
+			}))
+			t.Cleanup(be.Close)
+			e := newEdge(t, config.Connectors{}, map[string]auth.Key{"gpu": {Connector: "lab"}, "alice": {Models: []string{"lab/*"}}})
+			rl := newRelay(t, e.url.Host)
+			via, _ := url.Parse("http://" + rl.ln.Addr().String())
+			e.runConnectorVia(t, "gpu", be.URL, via)
+			waitFor(t, "model to register", func() bool { return e.router.Has("lab/m1") })
+
+			if streaming {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				req, _ := http.NewRequestWithContext(ctx, "POST", e.url.String()+"/v1/chat/completions", strings.NewReader(chat("lab/m1", true)))
+				req.Header.Set("Authorization", "Bearer "+e.keys["alice"])
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				go func() { _, _ = io.Copy(io.Discard, resp.Body) }()
+			}
+
+			// A 512 KiB frame would take 2 s; a 16 KiB one takes 64 ms.
+			rl.rate.Store(256 << 10)
+			prompt := fmt.Sprintf(`{"model":"lab/m1","messages":[{"role":"user","content":%q}]}`, strings.Repeat("a", 768<<10))
+			if code, body := e.do(t, "POST", "/v1/chat/completions", "alice", prompt); code != 200 {
+				t.Fatalf("upload over a slow link: %d %s", code, body)
+			}
+			if _, ok := e.registry.Client("connector-gpu-1"); !ok {
+				t.Fatal("the connection was replaced during the upload")
+			}
+		})
+	}
 }
 
 func TestConnectorSurvivesSilentNetworkLoss(t *testing.T) {

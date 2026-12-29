@@ -554,6 +554,11 @@ func attach(ctx context.Context, o Options, handler http.Handler, models []disco
 			MaxConcurrentStreams: 4096,
 			SendPingTimeout:      pingInterval,
 			PingTimeout:          pingTimeout,
+			// Only a complete frame counts as activity, and a ping's
+			// answer waits behind the frame being sent. With the default
+			// (1 MiB) one prompt over a slow link looked like a silent
+			// peer, and the connection was closed while data arrived.
+			MaxReadFrameSize: 16 << 10,
 		},
 		ErrorLog: slog.NewLogLogger(o.Log.Handler(), slog.LevelDebug),
 	}
