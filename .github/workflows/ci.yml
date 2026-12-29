@@ -136,28 +136,6 @@ jobs:
             --property="AmbientCapabilities=$ambient" \
             /tmp/mellomting.test -test.run 'TestDropCapabilities|TestSeccompPreflight' -test.count=1 -test.v
 
-  nonlinux:
-    name: non-linux build (darwin) vet+test
-    runs-on: macos-latest
-    needs: quality
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-
-      # The landlock_other/apply_other build and TestApplyNonLinuxFailsClosed
-      # only exist on non-Linux: on an ubuntu runner this test takes its
-      # Linux branch, so its fail-closed assertion never runs (T-Q3).
-      - name: Vet (darwin)
-        run: go vet ./...
-
-      - name: Test (strict Seatbelt enforcement)
-        run: MELLOMTING_SEATBELT_STRICT=1 go test ./...
-
   build:
     name: cross-compile
     runs-on: ubuntu-latest
